@@ -143,9 +143,9 @@ export const LocationGate: React.FC<LocationGateProps> = ({
               </p>
               <div className="w-full text-left bg-[#F7F3EB] border border-[#E5DDD1] rounded-xl p-3.5 mb-6 text-xs text-[#6B6157] space-y-1.5">
                 <p className="font-medium text-[#29231F]">How to enable:</p>
-                <p>1. Tap the lock/tune icon in your browser address bar.</p>
-                <p>2. Set <strong>Location</strong> to <strong>Allow</strong>.</p>
-                <p>3. Tap <strong>Try Again</strong> below.</p>
+                <p>1. Tap the location request button below.</p>
+                <p>2. Choose <strong>Allow</strong> when your browser asks.</p>
+                <p>If no prompt appears, open this site’s browser settings, change <strong>Location</strong> from <strong>Block</strong> to <strong>Ask</strong> or <strong>Allow</strong>, then return here.</p>
               </div>
             </>
           )}
@@ -203,7 +203,13 @@ export const LocationGate: React.FC<LocationGateProps> = ({
                 size={16}
                 className={status === "checking" ? "animate-spin" : ""}
               />
-              <span>{status === "checking" ? "Checking location…" : "Try Again"}</span>
+              <span>
+                {status === "checking"
+                  ? "Checking location…"
+                  : status === "denied"
+                    ? "Request Location Access Again"
+                    : "Try Again"}
+              </span>
             </Button>
           </div>
         </motion.div>

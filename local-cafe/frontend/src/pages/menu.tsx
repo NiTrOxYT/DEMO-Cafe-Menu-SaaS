@@ -16,7 +16,6 @@ import {
   verifyCustomerLocation,
   requestScanLink,
   redeemScanLink,
-  getAdminMe,
   getMenuItemReviews,
   submitMenuItemReview,
   type MenuItemReview,
@@ -503,7 +502,6 @@ export default function MenuPage() {
   const [gateAccuracy, setGateAccuracy] = useState<number | null>(null);
   const [gateDirectionsUrl, setGateDirectionsUrl] = useState<string | null>(null);
   const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
-  const [isAdminUser, setIsAdminUser] = useState(false);
 
   const [currentTableNumber, setCurrentTableNumber] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -521,19 +519,7 @@ export default function MenuPage() {
     }
 
     try {
-      // 1. Admin bypass: if user is authenticated admin, grant full access
-      try {
-        const me = await getAdminMe();
-        if (me && me.user) {
-          setIsAdminUser(true);
-          setGateStatus("granted");
-          return true;
-        }
-      } catch {
-        // Not admin, proceed with customer proximity checks
-      }
-
-      // 2. Discover cafe coordinates & location configuration
+      // Discover cafe coordinates and location configuration.
       const statusRes = await getLocationStatus();
       if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
         setGateStatus("not_configured");
@@ -654,21 +640,77 @@ export default function MenuPage() {
     }
   }, []);
 
+  // Recheck only proximity after access is granted. Do not repeat QR redemption here:
+  // the initial QR flow has already consumed its one-time link and normalized the URL.
+  const recheckCurrentProximity = useCallback(async () => {
+    if (document.visibilityState !== "visible") return;
+
+    try {
+      const statusRes = await getLocationStatus();
+      if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
+        setGateStatus("not_configured");
+        return;
+      }
+      if (statusRes.directionsUrl) setGateDirectionsUrl(statusRes.directionsUrl);
+
+      const coords = await getDeviceCoordinates();
+      setGateAccuracy(coords.accuracy);
+      if (coords.accuracy > MAX_ACCURACY_METRES) {
+        setGateStatus("accuracy_too_low");
+        return;
+      }
+
+      const distance = calculateHaversineDistance(
+        coords.latitude,
+        coords.longitude,
+        statusRes.latitude,
+        statusRes.longitude,
+      );
+      setGateDistance(distance);
+      setGateStatus(distance <= MAX_DISTANCE_METRES ? "granted" : "out_of_range");
+      setGateErrorMessage(null);
+    } catch (error: any) {
+      if (error?.reason === "PERMISSION_DENIED") {
+        setGateStatus("denied");
+      } else {
+        setGateStatus("error");
+        setGateErrorMessage(error?.message || "Unable to confirm your current location. Please retry.");
+      }
+    }
+  }, []);
+
   // Initial location gate check
   useEffect(() => {
     verifyLocationAndAccess(false);
   }, [verifyLocationAndAccess]);
 
-  // Re-verify when tab becomes active again
+  // Keep the menu gated by current proximity, not by the location at first scan.
+  // Recheck every 10 seconds while open and immediately when returning to the tab.
   useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        verifyLocationAndAccess(true);
+    if (gateStatus !== "granted") return;
+
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        await recheckCurrentProximity();
+      } finally {
+        checking = false;
       }
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void check();
+      }
+    };
+    const interval = window.setInterval(() => void check(), 10_000);
     document.addEventListener("visibilitychange", handleVisibility);
-    return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [verifyLocationAndAccess]);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [gateStatus, recheckCurrentProximity]);
 
   // Refetch menu items and categories once location access is granted
   useEffect(() => {
@@ -1417,7 +1459,6 @@ export default function MenuPage() {
         directionsUrl={gateDirectionsUrl}
         errorMessage={gateErrorMessage}
         onRetry={() => verifyLocationAndAccess(false)}
-        isAdmin={isAdminUser}
       />
     );
   }

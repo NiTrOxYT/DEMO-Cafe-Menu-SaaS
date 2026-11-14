@@ -619,24 +619,24 @@ export default function AdminDashboard() {
     <div className="min-h-[100dvh] bg-background flex flex-col">
       {/* Header */}
       <header className="border-b border-border/80 bg-card/95 backdrop-blur-md sticky top-0 z-20 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-8">
-            <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="flex shrink-0 items-center gap-2">
               <img
                 src="/kusum-kunja-cafe-logo.png"
                 alt="Kusum Kunja Café logo"
                 className="w-9 h-9 rounded-full object-cover border border-[#ECD7A9] shadow-2xs"
               />
-              <h1 className="text-xl font-serif font-bold text-foreground tracking-tight">
+              <h1 className="whitespace-nowrap text-base sm:text-lg xl:text-xl font-serif font-bold text-foreground tracking-tight">
                 Kusum Kunja Café
               </h1>
             </div>
-            <nav className="hidden md:flex items-center gap-1.5">
+            <nav className="hidden 2xl:flex items-center gap-0.5">
               {NAV_ITEMS.map(({ tab, label, icon }) => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all ${
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-all ${
                     activeTab === tab
                       ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] shadow-2xs"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-transparent"
@@ -653,7 +653,7 @@ export default function AdminDashboard() {
             </nav>
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden sm:block text-xs font-medium text-muted-foreground px-2.5 py-1 rounded-md bg-muted/50 border border-border/60">
+            <span className="hidden 2xl:block text-xs font-medium text-muted-foreground px-2.5 py-1 rounded-md bg-muted/50 border border-border/60">
               {me.email}
             </span>
             <Button
@@ -668,7 +668,7 @@ export default function AdminDashboard() {
           </div>
         </div>
         {/* Mobile nav */}
-        <div className="md:hidden flex overflow-x-auto gap-1 px-4 pb-2 scrollbar-none">
+        <div className="2xl:hidden flex overflow-x-auto gap-1 px-4 pb-2 scrollbar-none">
           {NAV_ITEMS.map(({ tab, label, icon }) => (
             <button
               key={tab}

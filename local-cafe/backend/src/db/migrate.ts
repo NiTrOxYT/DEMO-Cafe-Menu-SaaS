@@ -14,6 +14,22 @@ export async function runMigrations() {
         created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
       );
 
+      -- Single-cafe local deployments use cafe_id = 1 throughout the schema.
+      -- Seed that parent row before creating or seeding any dependent records.
+      INSERT INTO cafes (id, name, slug)
+      VALUES (1, 'Kusum Kunja Café', 'kusum-kunja')
+      ON CONFLICT (id) DO NOTHING;
+
+      -- Keep the SERIAL sequence ahead of the explicitly seeded ID without moving it backwards.
+      SELECT setval(
+        pg_get_serial_sequence('cafes', 'id'),
+        GREATEST(
+          COALESCE((SELECT MAX(id) FROM cafes), 1),
+          COALESCE(pg_sequence_last_value(pg_get_serial_sequence('cafes', 'id')), 1)
+        ),
+        TRUE
+      );
+
       CREATE TABLE IF NOT EXISTS restaurant_tables (
         id SERIAL PRIMARY KEY,
         cafe_id INTEGER NOT NULL REFERENCES cafes(id) ON DELETE CASCADE,

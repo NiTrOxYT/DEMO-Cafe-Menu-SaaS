@@ -70,10 +70,24 @@ This folder (`local-cafe/`) contains the self-hosted, dedicated server implement
 
 ## 2. One-Command Automated Startup
 
-For devices that already have **Docker** and **Docker Compose** installed, dedicated startup scripts automate environment generation, secret creation, tunnel validation, container builds, and health verification.
+The `local-cafe/` directory is a self-contained deployment folder. Copy the whole folder to a supported Windows 10/11 x64 laptop, then use the one-click launcher below. The launcher can install Docker Desktop through WinGet, create local secrets, build the containers, and verify health.
 
 > [!IMPORTANT]
-> **Prerequisite**: Docker Engine (with the Compose plugin) or Docker Desktop **must be installed separately on each machine** before running these scripts. The scripts do not install Docker itself.
+> A first setup may require Windows administrator approval (UAC), enabling hardware virtualization/WSL 2, a Windows restart, and accepting Docker Desktop's first-run terms in its window. No script can safely bypass those Windows requirements. Docker Desktop must remain running for the café app to be available.
+
+### Windows: One-Click Setup (`start-local-cafe.bat`)
+1. Copy the complete `local-cafe/` folder to the Windows laptop. Do not copy a `.env` from another device; the launcher creates device-specific secrets.
+2. Double-click `start-local-cafe.bat`.
+3. Choose **N** for an isolated local test. Choose **Y** only when this Windows laptop should serve the public Cloudflare Tunnel. Public mode asks for the tunnel token securely if it is not already configured.
+4. If Windows asks for a restart or Docker Desktop first-run confirmation, complete that step and click the BAT again.
+5. For local testing, open `http://localhost:8080`. The database and API remain private inside Docker.
+
+The launcher asks you to confirm that the Arch host has stopped before starting the same public tunnel token on Windows. This avoids sending live traffic to two separate databases during the migration. It never overwrites an existing `.env`, never prints secrets, and does not delete Docker volumes.
+
+Requirements: supported 64-bit Windows 10/11, enabled CPU virtualization, internet access for Docker and image downloads, and administrator approval for first-time installation. WinGet is used to install Docker Desktop; if WinGet is unavailable, install Docker Desktop manually and click the BAT again.
+
+### Linux / macOS: Existing Docker Installation
+For a device that already has Docker and Compose installed, the existing startup script is available:
 
 ### Linux / macOS: `start-local-cafe.sh`
 ```bash
@@ -82,7 +96,7 @@ chmod +x start-local-cafe.sh
 ./start-local-cafe.sh
 ```
 
-### Windows (PowerShell): `start-local-cafe.ps1`
+### Windows (PowerShell): Existing Docker Installation
 ```powershell
 cd local-cafe
 .\start-local-cafe.ps1

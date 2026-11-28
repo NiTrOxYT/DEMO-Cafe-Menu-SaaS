@@ -9,7 +9,6 @@ const PLACEHOLDER_PATTERNS = [
   "dummy",
   "placeholder",
   "admin123",
-  "S0urik123",
 ];
 
 export function validateEnvironment(): void {

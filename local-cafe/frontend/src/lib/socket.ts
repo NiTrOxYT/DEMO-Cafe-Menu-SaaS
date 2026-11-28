@@ -141,3 +141,9 @@ export function onSessionFinished(callback: (data: { sessionId: number; tableNum
   s.on("session:finished", callback);
   return () => { s.off("session:finished", callback); };
 }
+
+export function onPrintJobUpdated(callback: (job: any) => void): () => void {
+  const s = getSocket();
+  s.on("print:job_updated", callback);
+  return () => { s.off("print:job_updated", callback); };
+}

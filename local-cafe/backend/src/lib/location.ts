@@ -2,13 +2,19 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
 import { query } from "../db/index.js";
-import { verifyAdminToken } from "./auth.js";
+import { isHttpsCookie, verifyAdminToken } from "./auth.js";
 
 export const MAX_DISTANCE_METRES = 50;
 export const MAX_ACCURACY_METRES = 65;
 export const CUSTOMER_ACCESS_COOKIE = "customer_access";
 
-const JWT_SECRET = process.env.JWT_SECRET || "customer-location-gate-secret-key-default";
+function requireJwtSecret(): string {
+  const secret = process.env.JWT_SECRET || "";
+  if (!secret) {
+    throw new Error("JWT_SECRET environment variable is required.");
+  }
+  return secret;
+}
 
 /**
  * Computes great-circle distance in metres between two coordinates using the Haversine formula.
@@ -172,7 +178,7 @@ export function signCustomerAccessToken(tableNumber?: string | null): string {
     tableNumber: tableNumber ? String(tableNumber).trim() : null,
     verifiedAt: Date.now(),
   };
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "30m" });
+  return jwt.sign(payload, requireJwtSecret(), { algorithm: "HS256", expiresIn: "30m" });
 }
 
 /**
@@ -180,7 +186,7 @@ export function signCustomerAccessToken(tableNumber?: string | null): string {
  */
 export function verifyCustomerAccessToken(token: string): CustomerAccessPayload | null {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    const decoded = jwt.verify(token, requireJwtSecret(), { algorithms: ["HS256"] }) as any;
     if (decoded && decoded.type === "customer_location_verified") {
       return decoded as CustomerAccessPayload;
     }
@@ -196,7 +202,7 @@ export function verifyCustomerAccessToken(token: string): CustomerAccessPayload 
 export function setCustomerAccessCookie(res: Response, token: string) {
   res.cookie(CUSTOMER_ACCESS_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttpsCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: 30 * 60 * 1000, // 30 minutes

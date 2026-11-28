@@ -1,6 +1,8 @@
 # Environment and secrets
 .env
 .env.local
+printer-service/.env
+printer-service/data/
 
 # Node modules & build artifacts
 node_modules/

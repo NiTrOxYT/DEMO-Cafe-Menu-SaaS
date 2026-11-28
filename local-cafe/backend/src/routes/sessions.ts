@@ -1,6 +1,12 @@
 import { Router, Request, Response } from "express";
 import { query, pool } from "../db/index.js";
-import { generateGuestToken, hashGuestToken, verifyGuestToken } from "../lib/tokens.js";
+import {
+  generateGuestToken,
+  getGuestTokenFromRequest,
+  hashGuestToken,
+  setGuestTokenCookies,
+  verifyGuestToken,
+} from "../lib/tokens.js";
 import { verifyAdminToken } from "../lib/auth.js";
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
 import {
@@ -28,7 +34,7 @@ function isAdminRequest(req: Request): boolean {
 router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
   try {
     const tableNumber = String(req.params.tableNumber).trim();
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.query.guestToken as string);
+    const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await query(
       `SELECT id, cafe_id, table_number, party_size, status, created_at
@@ -166,6 +172,7 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
       createdAt: session.created_at,
     });
 
+    setGuestTokenCookies(res, session.table_number, plainToken);
     res.status(201).json({
       session: {
         id: session.id,
@@ -202,7 +209,7 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
   try {
     const tableNumber = String(req.params.tableNumber).trim();
     const { guestName } = req.body || {};
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.body?.guestToken as string);
+    const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await client.query(
       `SELECT id, table_number, party_size, status, created_at
@@ -235,6 +242,7 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
           "SELECT count(*) as count FROM table_session_members WHERE session_id = $1",
           [session.id]
         );
+        setGuestTokenCookies(res, session.table_number, guestToken);
         res.json({
           session: {
             id: session.id,
@@ -314,6 +322,7 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
       status: session.status,
     });
 
+    setGuestTokenCookies(res, session.table_number, plainToken);
     res.status(200).json({
       session: {
         id: session.id,
@@ -347,7 +356,6 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
 router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
   try {
     const sessionId = parseInt(String(req.params.id), 10);
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.query.guestToken as string);
     const isAdmin = isAdminRequest(req);
 
     // Verify session exists
@@ -357,6 +365,7 @@ router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
       return;
     }
     const session = sessionRes.rows[0];
+    const guestToken = getGuestTokenFromRequest(req, String(session.table_number));
 
     let currentMemberId: number | null = null;
 
@@ -463,7 +472,10 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
         COALESCE(m.members_count, 0) AS members_count,
         COALESCE(o.orders_count, 0) AS orders_count,
         COALESCE(o.total_amount, 0) AS total_amount,
-        COALESCE(o.unserved_orders_count, 0) AS unserved_orders_count
+        COALESCE(o.unserved_orders_count, 0) AS unserved_orders_count,
+        COALESCE(k.unprinted_items_count, 0) AS unprinted_items_count,
+        COALESCE(kr.kots_count, 0) AS kots_count,
+        inv.invoice_number AS latest_invoice_number
       FROM table_sessions s
       LEFT JOIN (
         SELECT session_id, COUNT(*) AS members_count
@@ -480,6 +492,21 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
         WHERE status != 'cancelled'
         GROUP BY session_id
       ) o ON s.id = o.session_id
+      LEFT JOIN (
+        SELECT ord.session_id, COUNT(oi.id) AS unprinted_items_count
+        FROM order_items oi
+        JOIN orders ord ON oi.order_id = ord.id
+        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
+        WHERE ord.status != 'cancelled' AND koi.order_item_id IS NULL
+        GROUP BY ord.session_id
+      ) k ON s.id = k.session_id
+      LEFT JOIN (
+        SELECT session_id, COUNT(*) AS kots_count
+        FROM kot_records
+        WHERE is_reprint = FALSE
+        GROUP BY session_id
+      ) kr ON s.id = kr.session_id
+      LEFT JOIN invoice_records inv ON s.id = inv.session_id AND inv.is_superseded = FALSE
       WHERE s.status = 'active'
       ORDER BY s.table_number ASC, s.created_at DESC
     `);
@@ -496,6 +523,9 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
         ordersCount: parseInt(r.orders_count || "0", 10),
         totalAmount: parseFloat(r.total_amount || "0"),
         unservedOrdersCount: parseInt(r.unserved_orders_count || "0", 10),
+        unprintedItemsCount: parseInt(r.unprinted_items_count || "0", 10),
+        kotsCount: parseInt(r.kots_count || "0", 10),
+        latestInvoiceNumber: r.latest_invoice_number || null,
       }))
     );
   } catch (err: any) {
@@ -518,6 +548,16 @@ router.post("/sessions/:id/pay", async (req: Request, res: Response) => {
     }
 
     const sessionId = parseInt(String(req.params.id), 10);
+    const rawMethod = req.body?.paymentMethod ? String(req.body.paymentMethod).trim() : null;
+    if (rawMethod && !["Cash", "UPI"].includes(rawMethod)) {
+      res.status(400).json({ error: "Invalid payment method. Choose Cash or UPI." });
+      return;
+    }
+    const rawDiscount = req.body?.discount !== undefined ? Number(req.body.discount) : 0;
+    if (isNaN(rawDiscount) || rawDiscount < 0) {
+      res.status(400).json({ error: "Discount must be a non-negative number." });
+      return;
+    }
 
     const sessionRes = await query(
       "SELECT * FROM table_sessions WHERE id = $1 AND status = 'active'",
@@ -545,11 +585,30 @@ router.post("/sessions/:id/pay", async (req: Request, res: Response) => {
       return;
     }
 
-    // Mark session as paid and finished
+    const totalsRes = await query(
+      "SELECT COALESCE(SUM(total), 0) AS total_amount FROM orders WHERE session_id = $1 AND status != 'cancelled'",
+      [sessionId]
+    );
+    const maxDiscountable = Number(totalsRes.rows[0]?.total_amount || 0);
+    const appliedManualDiscount = Math.min(maxDiscountable, Math.round(rawDiscount * 100) / 100);
+
+    // Mark session as paid and finished (including syncing active invoice payment status)
     await query(
       `UPDATE table_sessions
-       SET status = 'finished', is_paid = true, finished_at = NOW()
+       SET status = 'finished',
+           is_paid = true,
+           payment_method = COALESCE($2, payment_method),
+           manual_discount = $3,
+           finished_at = NOW()
        WHERE id = $1`,
+      [sessionId, rawMethod, appliedManualDiscount]
+    );
+
+    // Supersede any unpaid prior invoice so generating the paid bill produces a fresh PAID copy with payment method & discount
+    await query(
+      `UPDATE invoice_records
+       SET is_superseded = TRUE, updated_at = NOW()
+       WHERE session_id = $1 AND is_superseded = FALSE AND payment_status = 'unpaid'`,
       [sessionId]
     );
 
@@ -566,9 +625,11 @@ router.post("/sessions/:id/pay", async (req: Request, res: Response) => {
 
     res.json({
       success: true,
-      message: `Table ${session.table_number} session marked as Paid and closed successfully`,
+      message: `Table ${session.table_number} session marked as Paid (${rawMethod || "Paid"}) and closed successfully`,
       sessionId: session.id,
       tableNumber: session.table_number,
+      paymentMethod: rawMethod,
+      manualDiscount: appliedManualDiscount,
     });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to mark table session as paid", details: err.message });
@@ -618,6 +679,13 @@ router.post("/sessions/:id/finish", async (req: Request, res: Response) => {
       `UPDATE table_sessions
        SET status = 'finished', is_paid = true, finished_at = NOW()
        WHERE id = $1`,
+      [sessionId]
+    );
+
+    await query(
+      `UPDATE invoice_records
+       SET payment_status = 'paid', updated_at = NOW()
+       WHERE session_id = $1 AND is_superseded = FALSE`,
       [sessionId]
     );
 
@@ -691,6 +759,13 @@ router.post("/tables/:tableNumber/pay-session", async (req: Request, res: Respon
     );
 
     await query(
+      `UPDATE invoice_records
+       SET payment_status = 'paid', updated_at = NOW()
+       WHERE session_id = $1 AND is_superseded = FALSE`,
+      [session.id]
+    );
+
+    await query(
       `UPDATE orders
        SET is_paid = true, is_active = false
        WHERE session_id = $1 AND status != 'cancelled'`,
@@ -750,6 +825,13 @@ router.post("/tables/:tableNumber/finish-session", async (req: Request, res: Res
       `UPDATE table_sessions
        SET status = 'finished', is_paid = true, finished_at = NOW()
        WHERE id = $1`,
+      [session.id]
+    );
+
+    await query(
+      `UPDATE invoice_records
+       SET payment_status = 'paid', updated_at = NOW()
+       WHERE session_id = $1 AND is_superseded = FALSE`,
       [session.id]
     );
 

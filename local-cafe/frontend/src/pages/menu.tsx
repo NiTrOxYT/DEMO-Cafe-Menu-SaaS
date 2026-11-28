@@ -44,7 +44,16 @@ import {
   onSessionUpdated,
   onSocketConnect,
 } from "@/lib/socket";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  animateStaggerIn,
+  gsap,
+  prefersReducedMotion,
+  scrollToTarget,
+  ScrollTrigger,
+  setupBatchReveal,
+  triggerCartDropAnimation,
+  useGSAP,
+} from "@/lib/gsap";
 import {
   Search,
   X,
@@ -283,7 +292,7 @@ const FoodCard = memo(function FoodCard({
 }: {
   item: MenuItem;
   cartQty: number;
-  onAdd: () => void;
+  onAdd: (sourceEl?: HTMLElement | null) => void;
   onRemove: () => void;
   onClick: () => void;
   isFavorite: boolean;
@@ -306,7 +315,7 @@ const FoodCard = memo(function FoodCard({
   return (
     <div
       onClick={onClick}
-      className="group flex flex-col bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] overflow-hidden shadow-[0_2px_8px_rgba(41,35,31,0.03)] hover:shadow-[0_6px_16px_rgba(41,35,31,0.06)] cursor-pointer min-w-0 card-smooth-press"
+      className="menu-food-card group flex flex-col bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] overflow-hidden shadow-[0_2px_8px_rgba(41,35,31,0.03)] hover:border-[#C9B79C] cursor-pointer min-w-0 card-smooth-press"
     >
       {/* Top Image Container */}
       <div className="relative aspect-[1/0.88] w-full overflow-hidden bg-[#EFE7DA]">
@@ -343,14 +352,14 @@ const FoodCard = memo(function FoodCard({
         <button
           type="button"
           onClick={onToggleFavorite}
-          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/25 backdrop-blur-xs flex items-center justify-center text-white hover:text-[#D84040] transition-colors z-10 btn-smooth-press-sm"
+          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#29231F]/65 flex items-center justify-center text-white hover:text-[#D84040] transition-colors z-10 btn-smooth-press-sm"
           aria-label="Favorite"
         >
           <Heart size={14} fill={isFavorite ? "#D84040" : "none"} strokeWidth={2} />
         </button>
 
         {!item.available && (
-          <div className="absolute inset-0 bg-[#F8F5EF]/85 backdrop-blur-xs flex items-center justify-center z-10 pointer-events-none">
+          <div className="absolute inset-0 bg-[#F8F5EF]/92 flex items-center justify-center z-10 pointer-events-none">
             <span className="text-[10px] uppercase font-semibold text-[#766B61] bg-white px-2.5 py-1 rounded-full border border-[#E5DDD1]">
               Sold Out
             </span>
@@ -412,14 +421,14 @@ const FoodCard = memo(function FoodCard({
               cartQty === 0 ? (
                 <button
                   type="button"
-                  onClick={onAdd}
+                  onClick={(e) => onAdd(e.currentTarget)}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#7B4E35] text-white flex items-center justify-center hover:bg-[#633D28] transition-colors shadow-2xs btn-smooth-press"
                   aria-label={`Add ${item.name}`}
                 >
                   <Plus size={15} />
                 </button>
               ) : (
-                <div className="flex items-center gap-1.5 bg-[#EFE7DA] border border-[#D8CEBF] rounded-full px-1.5 py-0.5 shadow-2xs">
+                <div className="cafe-stepper-in flex items-center gap-1.5 bg-[#EFE7DA] border border-[#D8CEBF] rounded-full px-1.5 py-0.5 shadow-2xs">
                   <button
                     type="button"
                     onClick={onRemove}
@@ -427,12 +436,15 @@ const FoodCard = memo(function FoodCard({
                   >
                     <Minus size={11} />
                   </button>
-                  <span className="text-xs font-bold text-[#29231F] min-w-3 text-center">
+                  <span
+                    key={cartQty}
+                    className="cafe-qty-pop text-xs font-bold text-[#29231F] min-w-3 text-center tabular-nums"
+                  >
                     {cartQty}
                   </span>
                   <button
                     type="button"
-                    onClick={onAdd}
+                    onClick={(e) => onAdd(e.currentTarget)}
                     className="w-5 h-5 rounded-full flex items-center justify-center text-[#7B4E35] btn-smooth-press-sm"
                   >
                     <Plus size={11} />
@@ -502,6 +514,8 @@ export default function MenuPage() {
   const [gateAccuracy, setGateAccuracy] = useState<number | null>(null);
   const [gateDirectionsUrl, setGateDirectionsUrl] = useState<string | null>(null);
   const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
+  const lastLocationVerifiedAtRef = useRef<number>(0);
+  const cafeLocationRef = useRef<{ latitude: number; longitude: number; directionsUrl?: string | null } | null>(null);
 
   const [currentTableNumber, setCurrentTableNumber] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -522,10 +536,17 @@ export default function MenuPage() {
       // Discover cafe coordinates and location configuration.
       const statusRes = await getLocationStatus();
       if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
+        lastLocationVerifiedAtRef.current = 0;
+        cafeLocationRef.current = null;
         setGateStatus("not_configured");
         return false;
       }
 
+      cafeLocationRef.current = {
+        latitude: statusRes.latitude,
+        longitude: statusRes.longitude,
+        directionsUrl: statusRes.directionsUrl,
+      };
       if (statusRes.directionsUrl) {
         setGateDirectionsUrl(statusRes.directionsUrl);
       }
@@ -631,9 +652,11 @@ export default function MenuPage() {
         });
       }
 
+      lastLocationVerifiedAtRef.current = Date.now();
       setGateStatus("granted");
       return true;
     } catch (err: any) {
+      lastLocationVerifiedAtRef.current = 0;
       setGateStatus("error");
       setGateErrorMessage(err.message || "Location verification failed.");
       return false;
@@ -642,42 +665,65 @@ export default function MenuPage() {
 
   // Recheck only proximity after access is granted. Do not repeat QR redemption here:
   // the initial QR flow has already consumed its one-time link and normalized the URL.
-  const recheckCurrentProximity = useCallback(async () => {
-    if (document.visibilityState !== "visible") return;
+  const recheckCurrentProximity = useCallback(async (maxAgeMs = 15_000): Promise<boolean> => {
+    if (document.visibilityState !== "visible") return true;
 
     try {
-      const statusRes = await getLocationStatus();
-      if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
-        setGateStatus("not_configured");
-        return;
+      let cafeLoc = cafeLocationRef.current;
+      if (!cafeLoc) {
+        const statusRes = await getLocationStatus();
+        if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
+          lastLocationVerifiedAtRef.current = 0;
+          setGateStatus("not_configured");
+          return false;
+        }
+        cafeLoc = {
+          latitude: statusRes.latitude,
+          longitude: statusRes.longitude,
+          directionsUrl: statusRes.directionsUrl,
+        };
+        cafeLocationRef.current = cafeLoc;
+        if (statusRes.directionsUrl) setGateDirectionsUrl(statusRes.directionsUrl);
       }
-      if (statusRes.directionsUrl) setGateDirectionsUrl(statusRes.directionsUrl);
 
-      const coords = await getDeviceCoordinates();
+      const coords = await getDeviceCoordinates(maxAgeMs);
       setGateAccuracy(coords.accuracy);
       if (coords.accuracy > MAX_ACCURACY_METRES) {
+        lastLocationVerifiedAtRef.current = 0;
         setGateStatus("accuracy_too_low");
-        return;
+        return false;
       }
 
       const distance = calculateHaversineDistance(
         coords.latitude,
         coords.longitude,
-        statusRes.latitude,
-        statusRes.longitude,
+        cafeLoc.latitude,
+        cafeLoc.longitude,
       );
       setGateDistance(distance);
-      setGateStatus(distance <= MAX_DISTANCE_METRES ? "granted" : "out_of_range");
+      const allowed = distance <= MAX_DISTANCE_METRES;
+      lastLocationVerifiedAtRef.current = allowed ? Date.now() : 0;
+      setGateStatus(allowed ? "granted" : "out_of_range");
       setGateErrorMessage(null);
+      return allowed;
     } catch (error: any) {
+      lastLocationVerifiedAtRef.current = 0;
       if (error?.reason === "PERMISSION_DENIED") {
         setGateStatus("denied");
       } else {
         setGateStatus("error");
         setGateErrorMessage(error?.message || "Unable to confirm your current location. Please retry.");
       }
+      return false;
     }
   }, []);
+
+  const ensureFreshProximity = useCallback(async (): Promise<boolean> => {
+    if (gateStatus === "granted" && Date.now() - lastLocationVerifiedAtRef.current < 30_000) {
+      return true;
+    }
+    return recheckCurrentProximity(15_000);
+  }, [gateStatus, recheckCurrentProximity]);
 
   // Initial location gate check
   useEffect(() => {
@@ -1043,10 +1089,9 @@ export default function MenuPage() {
     return map;
   }, [cart.items]);
 
-  const fetchSessionOrders = useCallback(async (sessionId: number, token?: string) => {
-    const guestToken = token || localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
+  const fetchSessionOrders = useCallback(async (sessionId: number, _token?: string) => {
     try {
-      const orders = await getSessionOrders(sessionId, guestToken);
+      const orders = await getSessionOrders(sessionId, "");
       setSessionOrders(orders);
       const active = orders.filter((o) => o.status !== "cancelled" && o.status !== "completed");
       if (active.length > 0) {
@@ -1070,10 +1115,9 @@ export default function MenuPage() {
       return;
     }
     setSessionStatus("loading");
-    const storedToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
 
     try {
-      const res = await getTableSession(tableNumber, storedToken);
+      const res = await getTableSession(tableNumber, "");
 
       // Case 1: No active session exists for this table -> first guest sets party size
       if (!res.active) {
@@ -1091,8 +1135,8 @@ export default function MenuPage() {
         setSessionMember(res.member || null);
         setSessionMembersCount(res.membersCount || 1);
         setSessionStatus("active");
-        joinSessionRoom(res.session.id, storedToken);
-        fetchSessionOrders(res.session.id, storedToken);
+        joinSessionRoom(res.session.id, "");
+        fetchSessionOrders(res.session.id);
         return;
       }
 
@@ -1105,16 +1149,15 @@ export default function MenuPage() {
           return;
         }
 
-        // Join existing session without asking party size
+        // Join existing session without asking party size (backend sets HttpOnly guest cookie)
         try {
-          const joinRes = await joinTableSession(tableNumber, storedToken);
-          localStorage.setItem(`table_guest_token_${tableNumber}`, joinRes.guestToken);
+          const joinRes = await joinTableSession(tableNumber, "");
           setSessionData(joinRes.session);
           setSessionMember(joinRes.member);
           setSessionMembersCount(joinRes.membersCount);
           setSessionStatus("active");
-          joinSessionRoom(joinRes.session.id, joinRes.guestToken);
-          fetchSessionOrders(joinRes.session.id, joinRes.guestToken);
+          joinSessionRoom(joinRes.session.id, "");
+          fetchSessionOrders(joinRes.session.id);
         } catch (joinErr: any) {
           if (joinErr?.message?.includes("full") || joinErr?.code === "SESSION_FULL") {
             setSessionData(res.session);
@@ -1134,21 +1177,24 @@ export default function MenuPage() {
     const chosenSize = size ?? selectedPartySize;
     if (!chosenSize || chosenSize < 1 || chosenSize > 4 || isJoiningSession) return;
 
-    const isProximityOk = await verifyLocationAndAccess(true);
-    if (!isProximityOk) return;
-
+    setIsJoiningSession(true);
     try {
-      setIsJoiningSession(true);
-      setSessionStatus("loading");
+      const isProximityOk = await ensureFreshProximity();
+      if (!isProximityOk) return;
+
       const createRes = await createTableSession(tableNumber, chosenSize);
-      localStorage.setItem(`table_guest_token_${tableNumber}`, createRes.guestToken);
       setSessionData(createRes.session);
       setSessionMember(createRes.member);
       setSessionMembersCount(1);
       setSessionStatus("active");
-      joinSessionRoom(createRes.session.id, createRes.guestToken);
-      fetchSessionOrders(createRes.session.id, createRes.guestToken);
+      joinSessionRoom(createRes.session.id, "");
+      fetchSessionOrders(createRes.session.id);
     } catch (err: any) {
+      if (err?.code === "LOCATION_REQUIRED" || /visit our café|location/i.test(err?.message || "")) {
+        lastLocationVerifiedAtRef.current = 0;
+        await verifyLocationAndAccess(false);
+        return;
+      }
       // If session was created concurrently, re-init to join it
       initSession();
     } finally {
@@ -1160,10 +1206,9 @@ export default function MenuPage() {
     if (!window.confirm("Are you sure you want to cancel your order?")) return;
     try {
       setCancellingOrderId(orderId);
-      const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-      await cancelOrder(orderId, guestToken);
+      await cancelOrder(orderId, "");
       if (sessionData?.id) {
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
     } catch (err: any) {
       alert(err.message || "Failed to cancel order");
@@ -1178,18 +1223,18 @@ export default function MenuPage() {
       return;
     }
 
-    const isProximityOk = await verifyLocationAndAccess(true);
-    if (!isProximityOk) {
-      return;
-    }
-
     // Synchronous submit lock blocks accidental double-taps immediately
     if (isSubmittingOrderRef.current || cart.items.length === 0) return;
     isSubmittingOrderRef.current = true;
     setIsPlacingOrder(true);
 
     try {
-      const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
+      const isProximityOk = await ensureFreshProximity();
+      if (!isProximityOk) {
+        return;
+      }
+
+      const guestToken = "";
       const currentSignature = computeCheckoutSignature(
         tableNumber,
         cart.items,
@@ -1248,9 +1293,8 @@ export default function MenuPage() {
         } catch (e) {}
       }
 
-      if (order?.orderAccessToken) {
-        localStorage.setItem(`orderAccessToken_${order.id}`, order.orderAccessToken);
-        joinOrderRoom(order.id, order.orderAccessToken);
+      if (order?.id) {
+        joinOrderRoom(order.id, "");
       }
       localStorage.setItem(`activeOrderId_${tableNumber}`, order.id.toString());
       localStorage.setItem("lastKnownOrderId", order.id.toString());
@@ -1258,7 +1302,7 @@ export default function MenuPage() {
       setActiveOrderData(order);
 
       if (sessionData?.id) {
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
 
       cart.clear();
@@ -1269,6 +1313,11 @@ export default function MenuPage() {
       setTimeout(() => setOrderPlaced(false), 4000);
     } catch (err: any) {
       console.error(err);
+      if (err?.code === "LOCATION_REQUIRED" || /visit our café|location/i.test(err?.message || "")) {
+        lastLocationVerifiedAtRef.current = 0;
+        await verifyLocationAndAccess(false);
+        return;
+      }
       // Retain pendingCheckoutRef and sessionStorage intact on error/lost response for retry
       alert(err.message || "Failed to place order. Please try again.");
     } finally {
@@ -1308,16 +1357,14 @@ export default function MenuPage() {
     // Realtime order creation
     const unsubOrderCreated = onOrderCreated((order) => {
       if (sessionData?.id && (order.session_id === sessionData.id || order.table_number === tableNumber)) {
-        const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
     });
 
     // Realtime order update
     const unsubOrderUpdated = onOrderUpdated((order) => {
       if (sessionData?.id && (order.session_id === sessionData.id || order.table_number === tableNumber)) {
-        const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
     });
 
@@ -1336,23 +1383,20 @@ export default function MenuPage() {
         )
       );
       if (sessionData?.id && (payload.session_id === sessionData.id || sessionOrders.some(o => o.id === payload.id))) {
-        const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
     });
 
     const unsubConnect = onSocketConnect(() => {
-      const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-      if (sessionData?.id && guestToken) {
-        joinSessionRoom(sessionData.id, guestToken);
-        fetchSessionOrders(sessionData.id, guestToken);
+      if (sessionData?.id) {
+        joinSessionRoom(sessionData.id, "");
+        fetchSessionOrders(sessionData.id);
       }
     });
 
     const interval = setInterval(() => {
       if (sessionData?.id) {
-        const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
-        fetchSessionOrders(sessionData.id, guestToken);
+        fetchSessionOrders(sessionData.id);
       }
     }, 20000);
 
@@ -1448,6 +1492,111 @@ export default function MenuPage() {
     ...sortedCategories.map((c) => ({ id: c.id, name: c.name, icon: c.name.toLowerCase() })),
   ], [sortedCategories]);
 
+  const menuScopeRef = useRef<HTMLDivElement>(null);
+  const heroPlayedRef = useRef(false);
+  const searchBarRef = useRef<HTMLDivElement>(null);
+  const cartDrawerRef = useRef<HTMLDivElement>(null);
+  const floatingCartBarRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (gateStatus !== "granted" || heroPlayedRef.current) return;
+      heroPlayedRef.current = true;
+      animateStaggerIn(".menu-hero-stagger", { y: 12, duration: 0.44, stagger: 0.055 });
+      if (sortedCategories.length > 0) {
+        animateStaggerIn(".menu-cat-pill", { y: 8, duration: 0.34, stagger: 0.025, delay: 0.1 });
+      }
+    },
+    { scope: menuScopeRef, dependencies: [gateStatus, sortedCategories.length > 0] },
+  );
+
+  useGSAP(
+    () => {
+      if (gateStatus !== "granted") return;
+      const rafId = requestAnimationFrame(() => {
+        setupBatchReveal(".menu-food-card", {
+          y: 14,
+          duration: 0.34,
+          stagger: 0.035,
+          batchMax: 6,
+          start: "top 95%",
+        });
+        ScrollTrigger.refresh();
+      });
+      return () => cancelAnimationFrame(rafId);
+    },
+    {
+      scope: menuScopeRef,
+      dependencies: [
+        gateStatus,
+        selectedCategory,
+        vegFilter,
+        searchQuery,
+        menuSort,
+        showAllChefPicks,
+        sortedFiltered.length,
+      ],
+      revertOnUpdate: true,
+    },
+  );
+
+  useGSAP(
+    () => {
+      if (!searchOpen || !searchBarRef.current) return;
+      if (prefersReducedMotion()) {
+        gsap.fromTo(searchBarRef.current, { opacity: 0 }, { opacity: 1, duration: 0.14 });
+        return;
+      }
+      gsap.fromTo(
+        searchBarRef.current,
+        { opacity: 0, y: -8 },
+        { opacity: 1, y: 0, duration: 0.22, ease: "power3.out", clearProps: "transform" },
+      );
+    },
+    { scope: menuScopeRef, dependencies: [searchOpen] },
+  );
+
+  useGSAP(
+    () => {
+      if (!cartOpen || !cartDrawerRef.current) return;
+      if (prefersReducedMotion()) {
+        gsap.fromTo(cartDrawerRef.current, { opacity: 0 }, { opacity: 1, duration: 0.16 });
+        return;
+      }
+      gsap.fromTo(
+        cartDrawerRef.current,
+        { x: 28, opacity: 0.6 },
+        { x: 0, opacity: 1, duration: 0.28, ease: "power3.out", clearProps: "transform" },
+      );
+    },
+    { scope: menuScopeRef, dependencies: [cartOpen] },
+  );
+
+  const showFloatingCartBar = cart.count > 0 && !cartOpen;
+  useGSAP(
+    () => {
+      if (!showFloatingCartBar || !floatingCartBarRef.current) return;
+      if (prefersReducedMotion()) {
+        gsap.fromTo(floatingCartBarRef.current, { opacity: 0 }, { opacity: 1, duration: 0.14 });
+        return;
+      }
+      gsap.fromTo(
+        floatingCartBarRef.current,
+        { y: 14, scale: 0.96, opacity: 0 },
+        { y: 0, scale: 1, opacity: 1, duration: 0.26, ease: "power3.out", clearProps: "transform" },
+      );
+    },
+    { scope: menuScopeRef, dependencies: [showFloatingCartBar] },
+  );
+
+  const handleQuickAdd = useCallback(
+    (item: MenuItem, sourceEl?: HTMLElement | null) => {
+      triggerCartDropAnimation(sourceEl, getImageSrc(item.imageUrl, item.name));
+      cart.add(item);
+    },
+    [cart],
+  );
+
   // Customer Proximity Gate: fail-closed if not within 50m of configured coordinates
   if (gateStatus !== "granted") {
     return (
@@ -1464,11 +1613,11 @@ export default function MenuPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]">
+    <div ref={menuScopeRef} className="min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]">
       {/* ==================================================== */}
       {/* 1. TOP HEADER (Exact Match to Reference Mockup)       */}
       {/* ==================================================== */}
-      <header className="sticky top-0 z-40 bg-[#F8F5EF]/95 backdrop-blur-md px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between border-b border-[#E5DDD1]">
+      <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between border-b border-[#E5DDD1]">
         {/* Left Café Logo */}
         <div className="flex items-center gap-2.5">
           <img
@@ -1514,6 +1663,7 @@ export default function MenuPage() {
 
           {/* Cart Button with Count Badge */}
           <button
+            data-cafe-cart-fallback-target="true"
             onClick={() => setCartOpen(true)}
             className="relative w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
             aria-label="Shopping Cart"
@@ -1548,37 +1698,32 @@ export default function MenuPage() {
       </header>
 
       {/* Expandable Search Input Bar */}
-      <AnimatePresence>
-        {searchOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            className="overflow-hidden px-4 py-2.5 bg-[#FFFDF9] border-b border-[#E5DDD1]"
-          >
-            <div className="relative max-w-md mx-auto">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#766B61]" />
-              <input
-                type="text"
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search food, coffee, desserts..."
-                className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-xs outline-none focus:border-[#7B4E35]"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {searchOpen && (
+        <div
+          ref={searchBarRef}
+          className="px-4 py-2.5 bg-[#FFFDF9] border-b border-[#E5DDD1]"
+        >
+          <div className="relative max-w-md mx-auto">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#766B61]" />
+            <input
+              type="text"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search food, coffee, desserts..."
+              className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-xs outline-none focus:border-[#7B4E35]"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
         {/* ==================================================== */}
@@ -1604,27 +1749,25 @@ export default function MenuPage() {
           {/* Foreground Hero Content (Left Aligned - High Contrast) */}
           <div className="relative z-10 px-5 sm:px-8 py-5 sm:py-7 max-w-[250px] sm:max-w-[340px] md:max-w-[440px] space-y-2.5 sm:space-y-3.5">
             {/* Tagline */}
-            <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#524135]">
+            <p className="menu-hero-stagger text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#524135]">
               GOOD FOOD • GOOD PEOPLE
             </p>
 
             {/* Main Heading */}
-            <h2 className="font-serif text-[30px] sm:text-[40px] md:text-[48px] font-bold text-[#191410] leading-[1.02] tracking-tight">
+            <h2 className="menu-hero-stagger font-serif text-[30px] sm:text-[40px] md:text-[48px] font-bold text-[#191410] leading-[1.02] tracking-tight">
               More Than <br />
               Just a Meal
             </h2>
 
             {/* Subtitle */}
-            <p className="text-[12px] sm:text-[13.5px] text-[#3D322A] font-medium leading-snug sm:leading-relaxed font-sans max-w-[220px] sm:max-w-xs">
+            <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3D322A] font-medium leading-snug sm:leading-relaxed font-sans max-w-[220px] sm:max-w-xs">
               {tagline}
             </p>
 
             {/* Explore Menu Button */}
-            <div className="pt-0.5">
+            <div className="menu-hero-stagger pt-0.5">
               <button
-                onClick={() => {
-                  document.getElementById("category-scroller")?.scrollIntoView({ behavior: "smooth" });
-                }}
+                onClick={() => scrollToTarget("#category-scroller", 72)}
                 className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#54321E] text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#3D2314] shadow-sm btn-smooth-press"
               >
                 <span>Explore Menu</span>
@@ -1633,7 +1776,7 @@ export default function MenuPage() {
             </div>
 
             {/* Script below button */}
-            <div className="pt-1 space-y-0.5">
+            <div className="menu-hero-stagger pt-1 space-y-0.5">
               <div className="w-7 h-[2px] bg-[#6B4226]" />
               <p className="font-script text-[18px] sm:text-[22px] text-[#54321E] font-bold -rotate-2 select-none leading-snug">
                 Food Tastes Better <br /> Together
@@ -1680,7 +1823,7 @@ export default function MenuPage() {
                   <button
                     key={cat.name + idx}
                     onClick={() => setSelectedCategory(cat.id)}
-                    className={`flex flex-col items-center justify-center min-w-[72px] sm:min-w-[80px] h-[74px] sm:h-[80px] rounded-2xl p-2 flex-shrink-0 btn-smooth-press ${isSelected
+                    className={`menu-cat-pill flex flex-col items-center justify-center min-w-[72px] sm:min-w-[80px] h-[74px] sm:h-[80px] rounded-2xl p-2 flex-shrink-0 btn-smooth-press ${isSelected
                         ? "bg-[#7B4E35] text-white shadow-xs"
                         : "bg-[#FFFDF9] text-[#29231F] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
                       }`}
@@ -1810,7 +1953,7 @@ export default function MenuPage() {
                     key={item.id}
                     item={item}
                     cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={() => cart.add(item)}
+                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
                     onRemove={() => cart.remove(item.id)}
                     onClick={() => setSelectedItem(item)}
                     isFavorite={favoritesSet.has(item.id)}
@@ -1846,7 +1989,7 @@ export default function MenuPage() {
                     key={item.id}
                     item={item}
                     cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={() => cart.add(item)}
+                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
                     onRemove={() => cart.remove(item.id)}
                     onClick={() => setSelectedItem(item)}
                     isFavorite={favoritesSet.has(item.id)}
@@ -1885,7 +2028,7 @@ export default function MenuPage() {
                     key={item.id}
                     item={item}
                     cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={() => cart.add(item)}
+                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
                     onRemove={() => cart.remove(item.id)}
                     onClick={() => setSelectedItem(item)}
                     isFavorite={favoritesSet.has(item.id)}
@@ -1966,7 +2109,7 @@ export default function MenuPage() {
                           key={item.id}
                           item={item}
                           cartQty={cartQtyMap.get(item.id) ?? 0}
-                          onAdd={() => cart.add(item)}
+                          onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
                           onRemove={() => cart.remove(item.id)}
                           onClick={() => setSelectedItem(item)}
                           isFavorite={favoritesSet.has(item.id)}
@@ -1991,7 +2134,7 @@ export default function MenuPage() {
                       key={item.id}
                       item={item}
                       cartQty={cartQtyMap.get(item.id) ?? 0}
-                      onAdd={() => cart.add(item)}
+                      onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
                       onRemove={() => cart.remove(item.id)}
                       onClick={() => setSelectedItem(item)}
                       isFavorite={favoritesSet.has(item.id)}
@@ -2012,7 +2155,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       <nav
         aria-label="Customer Navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E5DDD1] pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+        className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/98 border-t border-[#E5DDD1] pb-[max(0.625rem,env(safe-area-inset-bottom))]"
       >
         <div className="max-w-md mx-auto grid grid-cols-3 items-center px-2 py-1 sm:py-1.5">
           {[
@@ -2020,16 +2163,13 @@ export default function MenuPage() {
               id: "home",
               label: "Home",
               icon: HomeIcon,
-              action: () => window.scrollTo({ top: 0, behavior: "smooth" }),
+              action: () => scrollToTarget(0, 0),
             },
             {
               id: "menu",
               label: "Menu",
               icon: Utensils,
-              action: () =>
-                document
-                  .getElementById("category-scroller")
-                  ?.scrollIntoView({ behavior: "smooth" }),
+              action: () => scrollToTarget("#category-scroller", 72),
             },
             {
               id: "offers",
@@ -2080,37 +2220,46 @@ export default function MenuPage() {
       {/* Floating Active Order Quick Bar */}
       {cart.count > 0 && !cartOpen && (
         <div
+          ref={floatingCartBarRef}
+          data-cafe-cart-dock="true"
           className="fixed bottom-[max(4.5rem,calc(3.75rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
         >
-          <button
-            type="button"
-            onClick={() => setCartOpen(true)}
-            className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#29231F] text-white shadow-xl cursor-pointer hover:bg-[#1E150F] btn-smooth-press text-left"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-full bg-[#7B4E35] flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
-                {cart.count}
+          <div data-cafe-cart-bar="true" className="w-full">
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#29231F] text-white shadow-xl cursor-pointer hover:bg-[#1E150F] btn-smooth-press text-left"
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  key={cart.count}
+                  data-cafe-cart-drop-target="true"
+                  className="cafe-qty-pop w-7 h-7 rounded-full bg-[#7B4E35] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 tabular-nums"
+                >
+                  {cart.count}
+                </div>
+                <div>
+                  <p className="text-xs font-bold leading-tight">View Current Order</p>
+                  <p className="text-[10px] text-stone-300">Tap to review & checkout</p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs font-bold leading-tight">View Current Order</p>
-                <p className="text-[10px] text-stone-300">Tap to review & checkout</p>
+              <div className="flex items-center gap-2">
+                <span className="font-serif font-bold text-sm">{formatINR(cart.total)}</span>
+                <ArrowRight size={14} className="text-[#D4A84D]" />
               </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-serif font-bold text-sm">{formatINR(cart.total)}</span>
-              <ArrowRight size={14} className="text-[#D4A84D]" />
-            </div>
-          </button>
+            </button>
+          </div>
         </div>
       )}
 
       {/* Cart Drawer */}
       {cartOpen && (
         <div
-          className="fixed inset-0 z-[120] flex justify-end bg-black/50 backdrop-blur-xs overscroll-contain"
+          className="fixed inset-0 z-[120] flex justify-end bg-black/50 overscroll-contain"
           onClick={() => setCartOpen(false)}
         >
           <div
+            ref={cartDrawerRef}
             className="w-full max-w-md bg-[#FFFDF9] h-[100dvh] max-h-[100dvh] flex flex-col shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2315,7 +2464,9 @@ export default function MenuPage() {
           onClick={() => setSelectedItem(null)}
         >
           <div
-            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
+            role="dialog"
+            aria-modal="true"
+            className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFE7DA]">
@@ -2437,11 +2588,12 @@ export default function MenuPage() {
             <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1]">
               <span className="font-extrabold text-xl">{formatINR(selectedItem.price)}</span>
               <button
-                onClick={() => {
-                  cart.add(selectedItem);
+                type="button"
+                onClick={(e) => {
+                  handleQuickAdd(selectedItem, e.currentTarget);
                   setSelectedItem(null);
                 }}
-                className="px-5 py-2.5 rounded-full bg-[#7B4E35] text-white text-xs font-semibold"
+                className="px-5 py-2.5 rounded-full bg-[#7B4E35] hover:bg-[#633D28] text-white text-xs font-semibold btn-smooth-press cursor-pointer"
               >
                 Add to Order
               </button>
@@ -2931,7 +3083,7 @@ export default function MenuPage() {
                   <button
                     onClick={() => {
                       setShowActiveOrderModal(false);
-                      document.getElementById("category-scroller")?.scrollIntoView({ behavior: "smooth" });
+                      scrollToTarget("#category-scroller", 72);
                     }}
                     className="w-full py-3 rounded-full bg-[#7B4E35] text-white font-medium text-xs hover:bg-[#633D28] transition-colors shadow-xs btn-smooth-press"
                   >
@@ -2976,7 +3128,7 @@ export default function MenuPage() {
                     <button
                       onClick={() => {
                         setShowActiveOrderModal(false);
-                        document.getElementById("category-scroller")?.scrollIntoView({ behavior: "smooth" });
+                        scrollToTarget("#category-scroller", 72);
                       }}
                       className="px-6 py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] btn-smooth-press"
                     >

@@ -56,7 +56,7 @@ export function calculateHaversineDistance(
 /**
  * Requests device coordinates from browser Geolocation API with high accuracy.
  */
-export function getDeviceCoordinates(): Promise<DeviceCoordinates> {
+export function getDeviceCoordinates(maxAgeMs = 0): Promise<DeviceCoordinates> {
   return new Promise((resolve, reject) => {
     if (typeof window === "undefined" || !navigator.geolocation) {
       reject({
@@ -98,7 +98,7 @@ export function getDeviceCoordinates(): Promise<DeviceCoordinates> {
       {
         enableHighAccuracy: true,
         timeout: 10000,
-        maximumAge: 0,
+        maximumAge: maxAgeMs,
       }
     );
   });

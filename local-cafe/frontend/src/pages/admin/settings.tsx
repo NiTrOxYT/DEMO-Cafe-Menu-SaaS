@@ -108,6 +108,7 @@ export default function SettingsPage() {
     tagline: "",
     address: "",
     gstin: "",
+    phoneNumber: "",
     whatsappNumber: "",
     openingHours: "",
     logoUrl: "",
@@ -125,6 +126,7 @@ export default function SettingsPage() {
           tagline: data.tagline ?? "",
           address: data.address ?? "",
           gstin: data.gstin ?? "",
+          phoneNumber: data.phoneNumber ?? "",
           whatsappNumber: data.whatsappNumber ?? "",
           openingHours: data.openingHours ?? "",
           logoUrl: data.logoUrl ?? "",
@@ -367,6 +369,19 @@ export default function SettingsPage() {
             maxLength={15}
           />
           <p className="text-xs text-muted-foreground">Shown on customer receipts when provided.</p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="phoneNumber">Receipt Phone Number(s)</Label>
+          <Input
+            id="phoneNumber"
+            value={form.phoneNumber}
+            onChange={(e) => setForm((f) => ({ ...f, phoneNumber: e.target.value }))}
+            placeholder="+91 7291904356 / +91 9271660756"
+          />
+          <p className="text-xs text-muted-foreground">
+            Printed in the header of Customer Bills. Falls back to WhatsApp number if left blank.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

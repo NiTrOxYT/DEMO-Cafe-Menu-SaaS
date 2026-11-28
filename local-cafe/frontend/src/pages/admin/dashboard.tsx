@@ -4,7 +4,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { getAdminOrders } from "@/lib/api";
 import { joinAdminRoom, onOrderCreated, onOrderUpdated } from "@/lib/socket";
+import { initOrderNotificationSound, playOrderNotificationSound } from "@/lib/orderSound";
 import * as z from "zod";
+import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
   useGetMe,
   useLogout,
@@ -49,6 +51,7 @@ import {
   Boxes,
   AlertTriangle,
   MapPin,
+  Printer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,6 +102,7 @@ import QRPage from "./qr";
 import AnalyticsPage from "./analytics";
 import SettingsPage from "./settings";
 import RawMaterialsDashboard from "./raw-materials";
+import { PrinterManagementPanel } from "@/components/PrinterManagementPanel";
 
 const menuItemSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -244,7 +248,7 @@ function ImageUploadField({
   );
 }
 
-type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "qr" | "settings";
+type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "qr" | "printers" | "settings";
 
 export default function AdminDashboard() {
   const [, setLocation] = useLocation();
@@ -259,8 +263,8 @@ export default function AdminDashboard() {
   const [latestOrder, setLatestOrder] = useState<any>(null);
   // const [audioEnabled, setAudioEnabled] = useState(false);
   const [notificationTitle, setNotificationTitle] = useState("");
-  const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  const adminMainRef = useRef<HTMLElement>(null);
   async function fetchOrders() {
     try {
       const data = await getAdminOrders();
@@ -325,34 +329,22 @@ export default function AdminDashboard() {
     if (!meLoading && !me) setLocation("/admin/login");
   }, [meLoading, me, setLocation]);
 
+  useGSAP(
+    () => {
+      if (meLoading || !me || !adminMainRef.current) return;
+      const targets = Array.from(adminMainRef.current.children);
+      if (targets.length === 0) return;
+      animateStaggerIn(targets, {
+        y: 10,
+        duration: 0.34,
+        stagger: 0.04,
+      });
+    },
+    { scope: adminMainRef, dependencies: [meLoading, Boolean(me), activeTab], revertOnUpdate: true },
+  );
+
   React.useEffect(() => {
-    audioRef.current = new Audio("/sounds/order.mp3");
-    audioRef.current.preload = "auto";
-
-    const unlock = () => {
-      const audio = audioRef.current;
-
-      if (!audio) return;
-
-      audio.muted = true;
-
-      audio
-        .play()
-        .then(() => {
-          audio.pause();
-          audio.currentTime = 0;
-          audio.muted = false;
-        })
-        .catch(console.error);
-
-      window.removeEventListener("click", unlock);
-    };
-
-    window.addEventListener("click", unlock);
-
-    return () => {
-      window.removeEventListener("click", unlock);
-    };
+    initOrderNotificationSound();
   }, []);
 
   React.useEffect(() => {
@@ -367,10 +359,7 @@ export default function AdminDashboard() {
         description: `Order #${newOrder.id}`,
       });
 
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
-        audioRef.current.play().catch(console.error);
-      }
+      playOrderNotificationSound();
 
       setTimeout(() => {
         setNewOrderPopup(false);
@@ -386,10 +375,7 @@ export default function AdminDashboard() {
         description: `Items added to Order #${updatedOrder.id}`,
       });
 
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
-        audioRef.current.play().catch(console.error);
-      }
+      playOrderNotificationSound();
 
       setTimeout(() => {
         setNewOrderPopup(false);
@@ -612,13 +598,14 @@ export default function AdminDashboard() {
       icon: <BarChart3 size={16} />,
     },
     { tab: "qr", label: "QR Codes", icon: <QrCode size={16} /> },
+    { tab: "printers", label: "Printers", icon: <Printer size={16} /> },
     { tab: "settings", label: "Settings", icon: <Settings size={16} /> },
   ];
 
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
       {/* Header */}
-      <header className="border-b border-border/80 bg-card/95 backdrop-blur-md sticky top-0 z-20 shadow-xs">
+      <header className="border-b border-border/80 bg-card/98 sticky top-0 z-20 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-4">
             <div className="flex shrink-0 items-center gap-2">
@@ -685,7 +672,7 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
+      <main ref={adminMainRef} className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
         {/* Location Gate Setup Alert */}
         {settings && (!settings.hasLocationConfigured || settings.latitude == null || settings.longitude == null) && (
           <div className="mb-6 rounded-2xl border border-amber-300 bg-amber-50/90 p-4 shadow-sm">
@@ -1474,6 +1461,7 @@ export default function AdminDashboard() {
         {activeTab === "raw_materials" && <RawMaterialsDashboard />}
         {activeTab === "analytics" && <AnalyticsPage />}
         {activeTab === "qr" && <QRPage />}
+        {activeTab === "printers" && <PrinterManagementPanel />}
         {activeTab === "settings" && <SettingsPage />}
       </main>
       {newOrderPopup && (

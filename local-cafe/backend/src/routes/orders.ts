@@ -3,8 +3,11 @@ import crypto from "crypto";
 import { query, pool } from "../db/index.js";
 import {
   generateOrderAccessToken,
+  getGuestTokenFromRequest,
+  getOrderTokenFromRequest,
   verifyOrderAccessToken,
   hashGuestToken,
+  setOrderTokenCookie,
 } from "../lib/tokens.js";
 import { verifyAdminToken } from "../lib/auth.js";
 import {
@@ -16,8 +19,17 @@ import {
 import { validateOfferCode, calculateBestEligibleOffer } from "./offers.js";
 import { deductOrderRawMaterials, reverseOrderRawMaterials } from "./rawMaterials.js";
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
+import { createRateLimiter } from "../lib/security.js";
+import { enqueueOrderKotJob } from "../lib/kotQueue.js";
 
 const router = Router();
+
+// ponytail: generous ceiling accommodates up to ~20 shared-WiFi tables while stopping spam floods
+const orderCreateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 120,
+  message: "Too many order submissions from this network. Please wait a moment.",
+});
 
 // Helper to check if request is from authenticated admin
 function isAdminRequest(req: Request): boolean {
@@ -311,6 +323,9 @@ router.get("/orders", async (req: Request, res: Response) => {
               'item_name', oi.item_name,
               'quantity', oi.quantity,
               'price', oi.price,
+              'variations', oi.variations,
+              'special_instructions', oi.special_instructions,
+              'kot_id', koi.kot_id,
               'created_at', oi.created_at
             )
           ) FILTER (WHERE oi.id IS NOT NULL),
@@ -320,6 +335,7 @@ router.get("/orders", async (req: Request, res: Response) => {
       LEFT JOIN table_session_members m ON o.guest_member_id = m.id
       LEFT JOIN table_sessions s ON o.session_id = s.id
       LEFT JOIN order_items oi ON o.id = oi.order_id
+      LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
       GROUP BY o.id, m.guest_name, s.status, s.is_paid
       ORDER BY o.created_at DESC
     `);
@@ -334,8 +350,8 @@ router.get("/orders", async (req: Request, res: Response) => {
 router.get("/orders/:id", async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
-    const orderToken = (req.headers["x-order-token"] as string) || (req.query.token as string);
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.query.guestToken as string);
+    const orderToken = getOrderTokenFromRequest(req, id);
+    const guestToken = getGuestTokenFromRequest(req);
 
     const ordersRes = await query(`
       SELECT 
@@ -496,7 +512,7 @@ export function computeCanonicalPayloadHash(payload: {
 }
 
 // POST /api/orders (Create new independent order + line items; links to session if guestToken provided)
-router.post("/orders", requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
+router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
   const client = await pool.connect();
   let incomingPayloadHash: string | null = null;
   try {
@@ -518,7 +534,10 @@ router.post("/orders", requireCustomerLocationOrAdmin, async (req: Request, res:
       idempotencyKey: bodyIdempKey,
     } = req.body || {};
 
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.body?.guestToken as string);
+    const guestToken = getGuestTokenFromRequest(
+      req,
+      tableNumber ? String(tableNumber).trim() : tableId ? String(tableId).trim() : undefined,
+    );
     const idempotencyKey = ((req.headers["x-idempotency-key"] as string) || bodyIdempKey || "").trim();
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -785,10 +804,12 @@ router.post("/orders", requireCustomerLocationOrAdmin, async (req: Request, res:
     // 2. Insert line items
     const insertedItems: any[] = [];
     for (const item of items) {
+      const variationsVal = item.variations ?? item.addons ?? null;
+      const instructionsVal = item.specialInstructions || item.special_instructions || null;
       const itemRes = await client.query(
         `INSERT INTO order_items (
-          order_id, menu_item_id, item_name, quantity, price, created_at
-        ) VALUES ($1, $2, $3, $4, $5, NOW())
+          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
         RETURNING *`,
         [
           order.id,
@@ -796,6 +817,8 @@ router.post("/orders", requireCustomerLocationOrAdmin, async (req: Request, res:
           item.name || item.item_name || "Item",
           Number(item.quantity) || 1,
           Number(item.price) || 0,
+          variationsVal ? JSON.stringify(variationsVal) : null,
+          instructionsVal,
         ]
       );
       insertedItems.push(itemRes.rows[0]);
@@ -827,6 +850,7 @@ router.post("/orders", requireCustomerLocationOrAdmin, async (req: Request, res:
       });
     }
 
+    setOrderTokenCookie(res, order.id, plainToken);
     res.status(201).json(responsePayload);
   } catch (err: any) {
     await client.query("ROLLBACK");
@@ -929,8 +953,8 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
   try {
     const orderId = parseInt(String(req.params.id), 10);
     const { items } = req.body || {};
-    const orderToken = (req.headers["x-order-token"] as string) || (req.query.token as string);
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.body?.guestToken as string);
+    const orderToken = getOrderTokenFromRequest(req, orderId);
+    const guestToken = getGuestTokenFromRequest(req);
 
     if (!Array.isArray(items) || items.length === 0) {
       res.status(400).json({ error: "At least one item is required to append." });
@@ -979,10 +1003,13 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
       appendedCost += (qty * price);
       latestDescriptions.push(`${qty}x ${item.name || item.item_name}`);
 
+      const variationsVal = item.variations ?? item.addons ?? null;
+      const instructionsVal = item.specialInstructions || item.special_instructions || null;
+
       const itemRes = await client.query(
         `INSERT INTO order_items (
-          order_id, menu_item_id, item_name, quantity, price, created_at
-        ) VALUES ($1, $2, $3, $4, $5, NOW())
+          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
         RETURNING *`,
         [
           orderId,
@@ -990,6 +1017,8 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
           item.name || item.item_name || "Item",
           qty,
           price,
+          variationsVal ? JSON.stringify(variationsVal) : null,
+          instructionsVal,
         ]
       );
       insertedItems.push(itemRes.rows[0]);
@@ -1047,7 +1076,7 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
 router.post("/orders/:id/cancel", async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
-    const guestToken = (req.headers["x-guest-token"] as string) || (req.body?.guestToken as string);
+    const guestToken = getGuestTokenFromRequest(req);
     const isAdmin = isAdminRequest(req);
 
     const orderRes = await query("SELECT * FROM orders WHERE id = $1", [id]);
@@ -1204,6 +1233,20 @@ router.patch("/orders/:id/status", async (req: Request, res: Response) => {
       await client.query("COMMIT");
 
       const order = result.rows[0];
+
+      // Automatically enqueue Kitchen Order Ticket (KOT) when order reaches "accepted"
+      if (status === "accepted") {
+        try {
+          const settingsRes = await query(
+            "SELECT auto_print_kot FROM restaurant_settings LIMIT 1"
+          );
+          if (settingsRes.rows[0]?.auto_print_kot !== false) {
+            await enqueueOrderKotJob(id, { auto: true });
+          }
+        } catch (kotErr: any) {
+          console.error("[auto-kot] Failed to queue KOT for order", id, kotErr?.message || kotErr);
+        }
+      }
 
       // Broadcast status change over Socket.IO to admin and session room
       broadcastOrderStatusChanged(id, status, order.is_active, order.is_paid, order.session_id);

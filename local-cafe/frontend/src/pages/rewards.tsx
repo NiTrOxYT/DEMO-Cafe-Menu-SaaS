@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { enrollRewards } from "@/lib/api";
-import { motion, AnimatePresence } from "framer-motion";
 import { Star, ArrowLeft, Gift, Leaf, Coffee, ChevronRight } from "lucide-react";
+import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 
 const DARK = "#080706";
 const DARK_CARD = "#141210";
@@ -29,6 +29,14 @@ export default function RewardsPage() {
   const [loading, setLoading] = useState(false);
   const [joined, setJoined] = useState(false);
   const [error, setError] = useState("");
+  const rewardsScopeRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      animateStaggerIn(".rewards-stagger", { y: 12, duration: 0.38, stagger: 0.05 });
+    },
+    { scope: rewardsScopeRef, dependencies: [joined, otpSent], revertOnUpdate: true },
+  );
 
   useEffect(() => {
     if (joined) {
@@ -71,6 +79,7 @@ export default function RewardsPage() {
   if (joined) {
     return (
       <div
+        ref={rewardsScopeRef}
         style={{ background: DARK, minHeight: "100dvh" }}
         className="flex items-center justify-center px-6"
       >
@@ -78,11 +87,8 @@ export default function RewardsPage() {
           className="pointer-events-none fixed inset-0"
           style={{ background: "radial-gradient(ellipse 70% 60% at 50% 30%, rgba(201,169,110,0.18), transparent 70%)" }}
         />
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: "spring", stiffness: 240, damping: 20 }}
-          className="relative w-full max-w-sm text-center rounded-3xl p-10"
+        <div
+          className="rewards-stagger relative w-full max-w-sm text-center rounded-3xl p-10"
           style={{
             background: DARK_CARD,
             border: `1px solid rgba(201,169,110,0.25)`,
@@ -90,14 +96,9 @@ export default function RewardsPage() {
           }}
         >
           <div className="absolute top-0 left-0 right-0 h-0.5 rounded-t-3xl" style={{ background: GOLD_GRADIENT }} />
-          <motion.div
-            initial={{ rotate: -15, scale: 0 }}
-            animate={{ rotate: 0, scale: 1 }}
-            transition={{ delay: 0.2, type: "spring", stiffness: 280 }}
-            className="text-6xl mb-5"
-          >
+          <div className="rewards-stagger text-6xl mb-5">
             🎉
-          </motion.div>
+          </div>
           <h2 className="font-serif text-3xl font-bold mb-2" style={{ color: CREAM }}>
             Welcome, {name.split(" ")[0]}!
           </h2>
@@ -106,29 +107,26 @@ export default function RewardsPage() {
           </p>
           <div className="flex justify-center gap-2 mb-6">
             {Array.from({ length: MAX_STARS }).map((_, i) => (
-              <motion.div
+              <div
                 key={i}
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: 0.4 + i * 0.1, type: "spring" }}
-                className="w-9 h-9 rounded-xl flex items-center justify-center"
+                className="rewards-stagger w-9 h-9 rounded-xl flex items-center justify-center"
                 style={{
                   background: i === 0 ? GOLD_GRADIENT : "rgba(255,255,255,0.04)",
                   border: `1px solid ${i === 0 ? AMBER : BORDER}`,
                 }}
               >
                 <Star size={15} style={{ color: i === 0 ? DARK : "rgba(255,255,255,0.2)" }} fill={i === 0 ? DARK : "none"} />
-              </motion.div>
+              </div>
             ))}
           </div>
           <p className="text-xs" style={{ color: MUTED }}>Redirecting to your dashboard...</p>
-        </motion.div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-12">
+    <div ref={rewardsScopeRef} style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-12">
       {/* Ambient glow */}
       <div
         className="pointer-events-none fixed inset-0 z-0"
@@ -139,14 +137,13 @@ export default function RewardsPage() {
       <header
         className="sticky top-0 z-20 flex items-center gap-4 px-5 h-16 border-b"
         style={{
-          background: "rgba(8,7,6,0.85)",
-          backdropFilter: "blur(20px)",
+          background: "rgba(8,7,6,0.96)",
           borderColor: BORDER,
         }}
       >
         <button
           onClick={() => (window.location.href = "/")}
-          className="flex items-center justify-center w-9 h-9 rounded-full transition-all hover:opacity-70"
+          className="flex items-center justify-center w-9 h-9 rounded-full btn-smooth-press hover:opacity-70"
           style={{ background: "rgba(255,255,255,0.05)", border: `1px solid ${BORDER}` }}
         >
           <ArrowLeft size={16} style={{ color: AMBER }} />
@@ -160,11 +157,7 @@ export default function RewardsPage() {
 
       <div className="relative z-10 max-w-sm mx-auto px-5 pt-8 space-y-5">
         {/* Hero */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="text-center py-2"
-        >
+        <div className="rewards-stagger text-center py-2">
           <div
             className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-5"
             style={{
@@ -184,14 +177,11 @@ export default function RewardsPage() {
           <p className="text-sm leading-relaxed" style={{ color: MUTED }}>
             Collect stars and unlock discounts on every visit.
           </p>
-        </motion.div>
+        </div>
 
         {/* Perks */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="rounded-2xl overflow-hidden"
+        <div
+          className="rewards-stagger rounded-2xl overflow-hidden"
           style={{ background: DARK_CARD, border: `1px solid ${BORDER}` }}
         >
           {PERKS.map((perk, i) => (
@@ -209,84 +199,28 @@ export default function RewardsPage() {
               <p className="text-sm" style={{ color: CREAM }}>{perk.text}</p>
             </div>
           ))}
-        </motion.div>
+        </div>
 
         {/* Form */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15 }}
-          className="rounded-2xl p-5 space-y-4"
+        <div
+          className="rewards-stagger rounded-2xl p-5 space-y-4"
           style={{ background: DARK_CARD, border: `1px solid ${BORDER}` }}
         >
           <p className="text-[10px] uppercase tracking-[0.2em] font-semibold" style={{ color: MUTED }}>
             {otpSent ? "Verify your email" : "Create your account"}
           </p>
 
-          <AnimatePresence mode="wait">
-            {!otpSent ? (
-              <motion.div
-                key="form"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="space-y-3"
-              >
-                <div>
-                  <label className="block text-xs font-semibold mb-1.5" style={{ color: MUTED }}>
-                    Your Name
-                  </label>
-                  <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="w-full px-4 py-3 rounded-xl outline-none text-sm transition-all focus:ring-1"
-                    style={{
-                      background: DARK_ELEVATED,
-                      color: CREAM,
-                      border: `1px solid ${BORDER}`,
-                      caretColor: AMBER,
-                    }}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1.5" style={{ color: MUTED }}>
-                    Email Address
-                  </label>
-                  <input
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="your@email.com"
-                    type="email"
-                    className="w-full px-4 py-3 rounded-xl outline-none text-sm transition-all"
-                    style={{
-                      background: DARK_ELEVATED,
-                      color: CREAM,
-                      border: `1px solid ${BORDER}`,
-                      caretColor: AMBER,
-                    }}
-                  />
-                </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="otp"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="space-y-3"
-              >
-                <p className="text-xs" style={{ color: MUTED }}>
-                  We sent a code to <span style={{ color: CREAM }}>{email}</span>
-                </p>
+          {!otpSent ? (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: MUTED }}>
+                  Your Name
+                </label>
                 <input
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="6-digit code"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  className="w-full px-4 py-3 rounded-xl outline-none text-sm tracking-[0.3em] text-center"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your name"
+                  className="w-full px-4 py-3 rounded-xl outline-none text-sm transition-colors focus:ring-1"
                   style={{
                     background: DARK_ELEVATED,
                     color: CREAM,
@@ -294,16 +228,55 @@ export default function RewardsPage() {
                     caretColor: AMBER,
                   }}
                 />
-                <button
-                  onClick={() => setOtpSent(false)}
-                  className="text-xs"
-                  style={{ color: MUTED }}
-                >
-                  ← Change email
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: MUTED }}>
+                  Email Address
+                </label>
+                <input
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="your@email.com"
+                  type="email"
+                  className="w-full px-4 py-3 rounded-xl outline-none text-sm transition-colors"
+                  style={{
+                    background: DARK_ELEVATED,
+                    color: CREAM,
+                    border: `1px solid ${BORDER}`,
+                    caretColor: AMBER,
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs" style={{ color: MUTED }}>
+                We sent a code to <span style={{ color: CREAM }}>{email}</span>
+              </p>
+              <input
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                placeholder="6-digit code"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                className="w-full px-4 py-3 rounded-xl outline-none text-sm tracking-[0.3em] text-center"
+                style={{
+                  background: DARK_ELEVATED,
+                  color: CREAM,
+                  border: `1px solid ${BORDER}`,
+                  caretColor: AMBER,
+                }}
+              />
+              <button
+                onClick={() => setOtpSent(false)}
+                className="text-xs"
+                style={{ color: MUTED }}
+              >
+                ← Change email
+              </button>
+            </div>
+          )}
 
           {error && (
             <p className="text-xs px-3 py-2 rounded-lg" style={{ color: "#f87171", background: "rgba(248,113,113,0.1)" }}>
@@ -314,7 +287,7 @@ export default function RewardsPage() {
           <button
             onClick={otpSent ? verifyOtp : sendOtp}
             disabled={loading}
-            className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+            className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 btn-smooth-press hover:brightness-110 disabled:opacity-60"
             style={{
               background: GOLD_GRADIENT,
               color: DARK,
@@ -328,15 +301,10 @@ export default function RewardsPage() {
                 : "Send Verification Code"}
             {!loading && <ChevronRight size={16} />}
           </button>
-        </motion.div>
+        </div>
 
         {/* Already enrolled? */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.3 }}
-          className="text-center"
-        >
+        <div className="rewards-stagger text-center">
           <button
             onClick={() => (window.location.href = "/rewards-dashboard")}
             className="text-xs underline underline-offset-4"
@@ -344,7 +312,7 @@ export default function RewardsPage() {
           >
             Already a member? View my rewards →
           </button>
-        </motion.div>
+        </div>
       </div>
     </div>
   );

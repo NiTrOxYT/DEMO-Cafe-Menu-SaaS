@@ -1,10 +1,11 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
+import { requireAdmin } from "../lib/auth.js";
 
 const router = Router();
 
-// GET /api/analytics
-router.get("/analytics", async (req: Request, res: Response) => {
+// GET /api/analytics (Admin only)
+router.get("/analytics", requireAdmin, async (req: Request, res: Response) => {
   try {
     const { range = "all" } = req.query;
     const now = new Date();

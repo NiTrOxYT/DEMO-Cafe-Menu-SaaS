@@ -150,53 +150,107 @@
   padding-top: max(0.625rem, env(safe-area-inset-top));
 }
 
-/* Fast, Hardware-Accelerated Click & Tap Physics */
+/* Fast, Compositor-Only Click & Tap Physics */
 .btn-smooth-press {
-  transform: translateZ(0);
-  will-change: transform;
-  transition: transform 0.08s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 .btn-smooth-press:active {
-  transform: scale(0.95) translateZ(0);
+  transform: scale(0.96);
 }
 
 .btn-smooth-press-sm {
-  transform: translateZ(0);
-  will-change: transform;
-  transition: transform 0.08s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.12s ease;
+  transition: transform 0.1s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.12s ease, color 0.12s ease;
 }
 .btn-smooth-press-sm:active {
-  transform: scale(0.88) translateZ(0);
+  transform: scale(0.9);
 }
 
 .card-smooth-press {
-  transform: translateZ(0);
-  will-change: transform, box-shadow;
-  transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.15s ease;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease;
 }
 .card-smooth-press:active {
-  transform: scale(0.975) translateZ(0);
+  transform: scale(0.98);
 }
 
-/* Performance containment for list sections */
+/* Layout containment without content-visibility height jumps during fast scroll */
 .content-auto {
-  content-visibility: auto;
-  contain-intrinsic-size: 320px;
+  contain: layout style;
 }
 
-/* Subtle organic paper texture */
+/* Subtle static ambient paper wash (zero SVG turbulence filter repaint on scroll) */
 .noise-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0;
   pointer-events: none;
-  opacity: 0.018;
-  z-index: 9999;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 180px 180px;
+  opacity: 0.04;
+  z-index: 10;
+  background: radial-gradient(circle at 20% 15%, rgba(181, 132, 40, 0.18), transparent 55%),
+    radial-gradient(circle at 80% 85%, rgba(123, 78, 53, 0.16), transparent 55%);
+}
+
+@keyframes cafe-qty-pop {
+  0% {
+    transform: scale3d(0.75, 0.75, 1);
+  }
+  55% {
+    transform: scale3d(1.16, 1.16, 1);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes cafe-stepper-in {
+  0% {
+    opacity: 0.72;
+    transform: scale3d(0.88, 0.92, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cafe-modal-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale3d(0.98, 0.98, 1);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cafe-qty-pop {
+  animation: cafe-qty-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.cafe-stepper-in {
+  animation: cafe-stepper-in 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.cafe-modal-enter {
+  transform-origin: center 42%;
+  animation: cafe-modal-enter 250ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-smooth-press,
+  .btn-smooth-press-sm,
+  .card-smooth-press {
+    transition: none;
+  }
+  .btn-smooth-press:active,
+  .btn-smooth-press-sm:active,
+  .card-smooth-press:active {
+    transform: none;
+  }
+  .cafe-qty-pop,
+  .cafe-stepper-in,
+  .cafe-modal-enter {
+    animation: none;
+  }
 }
 
 .material-symbols-outlined {
@@ -242,11 +296,10 @@
 
 .gold-accent-border {
   border-color: #E8E2D8;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.18s ease;
 }
 .gold-accent-border:hover {
   border-color: #D4A84D;
-  box-shadow: 0 4px 20px -2px rgba(181, 132, 40, 0.08);
 }
 
 html,

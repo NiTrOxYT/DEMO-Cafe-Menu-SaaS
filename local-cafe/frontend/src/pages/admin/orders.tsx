@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
   getAdminOrders,
   updateOrderStatus as apiUpdateOrderStatus,
@@ -7,6 +8,8 @@ import {
   payTableSession,
   closeTableSession,
   finishTableSession,
+  getPrinterStatus,
+  PrinterStatusResponse,
   ActiveTableSessionSummary,
   Order,
 } from "@/lib/api";
@@ -19,6 +22,7 @@ import {
   onSessionCreated,
   onSessionUpdated,
   onSessionFinished,
+  onPrintJobUpdated,
 } from "@/lib/socket";
 import {
   Loader2,
@@ -34,7 +38,15 @@ import {
   Receipt,
   Utensils,
   Download,
+  Printer,
+  History,
+  FileText,
+  RotateCcw,
+  Banknote,
+  Smartphone,
 } from "lucide-react";
+import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
+import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -45,6 +57,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { initOrderNotificationSound, playOrderNotificationSound } from "@/lib/orderSound";
 
 const STATUS_CONFIG: Record<
   string,
@@ -115,12 +128,7 @@ function formatOrderTime(dateStr: string) {
   });
 }
 
-function playNotificationSound() {
-  try {
-    const audio = new Audio("/sound/order-notification.mp3");
-    audio.play().catch(() => {});
-  } catch {}
-}
+// Audio helper centralized in @/lib/orderSound (plays /sound/order.mp3)
 
 interface SessionGroup {
   groupKey: string;
@@ -161,7 +169,22 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [activeSessions, setActiveSessions] = useState<ActiveTableSessionSummary[]>([]);
   const [payingSessionId, setPayingSessionId] = useState<number | null>(null);
+  const [payModal, setPayModal] = useState<{
+    sessionId: number;
+    tableNumber: string;
+    totalAmount: number;
+    existingDiscount: number;
+    paymentMethod: "Cash" | "UPI" | null;
+    discountInput: string;
+  } | null>(null);
   const [closingSessionId, setClosingSessionId] = useState<number | null>(null);
+  const [printPreviewTarget, setPrintPreviewTarget] = useState<PrintPreviewTarget | null>(null);
+  const [printerStatus, setPrinterStatus] = useState<PrinterStatusResponse | null>(null);
+  const [printHistoryModal, setPrintHistoryModal] = useState<{
+    open: boolean;
+    sessionId?: number;
+    tableNumber?: string;
+  }>({ open: false });
   const [closeSessionModal, setCloseSessionModal] = useState<{
     isOpen: boolean;
     sessionId: number;
@@ -178,6 +201,36 @@ export default function OrdersPage() {
   const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const { toast } = useToast();
+  const ordersScopeRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (isLoading) return;
+      animateStaggerIn(".orders-stat-card", { y: 10, duration: 0.34, stagger: 0.035 });
+    },
+    { scope: ordersScopeRef, dependencies: [isLoading] },
+  );
+
+  useGSAP(
+    () => {
+      if (isLoading) return;
+      animateStaggerIn(".orders-session-card", { y: 10, duration: 0.3, stagger: 0.035 });
+    },
+    {
+      scope: ordersScopeRef,
+      dependencies: [
+        isLoading,
+        filter,
+        dateRange,
+        tableFilter,
+        paymentFilter,
+        searchQuery,
+        orders.length,
+        activeSessions.length,
+      ],
+      revertOnUpdate: true,
+    },
+  );
 
   async function fetchOrders() {
     try {
@@ -196,6 +249,15 @@ export default function OrdersPage() {
       setActiveSessions(sessions);
     } catch (err) {
       console.error("Failed to load active sessions:", err);
+    }
+  }
+
+  async function fetchPrinterStatus() {
+    try {
+      const status = await getPrinterStatus();
+      setPrinterStatus(status);
+    } catch {
+      // Leave prior status or null if unreachable
     }
   }
 
@@ -233,24 +295,47 @@ export default function OrdersPage() {
     }
   }
 
-  async function handlePaySession(sessionId: number, tableNumber: string, totalAmount: number) {
-    if (
-      !window.confirm(
-        `Confirm payment of ${formatINR(totalAmount)} for Table ${tableNumber}?\n\nThis marks the session as Paid and closes it for guests. All order records and history are preserved in the system.`
-      )
-    ) {
+  function openPayModal(sessionId: number, tableNumber: string, totalAmount: number, existingDiscount: number) {
+    setPayModal({
+      sessionId,
+      tableNumber,
+      totalAmount,
+      existingDiscount,
+      paymentMethod: null,
+      discountInput: "",
+    });
+  }
+
+  async function handleConfirmPayAndGenerateBill() {
+    if (!payModal || !payModal.paymentMethod) return;
+    const extraDiscount = Math.max(0, Number(payModal.discountInput) || 0);
+    if (extraDiscount > payModal.totalAmount) {
+      toast({
+        variant: "destructive",
+        title: "Invalid discount",
+        description: `Discount cannot exceed payable total (${formatINR(payModal.totalAmount)}).`,
+      });
       return;
     }
 
+    const { sessionId, tableNumber, paymentMethod } = payModal;
+    const finalCollected = Math.max(0, payModal.totalAmount - extraDiscount);
+
     try {
       setPayingSessionId(sessionId);
-      await payTableSession(sessionId);
+      await payTableSession(sessionId, { paymentMethod, discount: extraDiscount });
       toast({
-        title: `Table ${tableNumber} Paid & Closed`,
-        description: `Session closed successfully. Total ${formatINR(totalAmount)} marked as paid. All orders preserved in history.`,
+        title: `Table ${tableNumber} Marked Paid (${paymentMethod})`,
+        description: `Collected ${formatINR(finalCollected)}. Opening customer bill preview...`,
       });
+      setPayModal(null);
       fetchSessions();
       fetchOrders();
+      setPrintPreviewTarget({
+        type: "INVOICE",
+        sessionId,
+        tableNumber,
+      });
     } catch (err: any) {
       toast({
         variant: "destructive",
@@ -263,15 +348,19 @@ export default function OrdersPage() {
   }
 
   useEffect(() => {
+    initOrderNotificationSound();
     fetchOrders();
     fetchSessions();
+    fetchPrinterStatus();
+
+    const statusPoll = setInterval(fetchPrinterStatus, 20000);
 
     // Join admin realtime updates room
     joinAdminRoom();
 
     // Listen to Socket.IO order events
     const unsubCreated = onOrderCreated((newOrder) => {
-      playNotificationSound();
+      playOrderNotificationSound();
       toast({
         title: "⚡ New Order Received!",
         description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${newOrder.id}`,
@@ -281,7 +370,7 @@ export default function OrdersPage() {
     });
 
     const unsubUpdated = onOrderUpdated((updatedOrder) => {
-      playNotificationSound();
+      playOrderNotificationSound();
       toast({
         title: "⚡ Order Updated!",
         description: `Items added to Table ${updatedOrder.table_number || updatedOrder.table_id || 1} (Order #${updatedOrder.id})`,
@@ -314,7 +403,13 @@ export default function OrdersPage() {
       fetchOrders();
     });
 
+    const unsubPrintJob = onPrintJobUpdated(() => {
+      fetchPrinterStatus();
+      fetchSessions();
+    });
+
     return () => {
+      clearInterval(statusPoll);
       unsubCreated();
       unsubUpdated();
       unsubStatus();
@@ -322,6 +417,7 @@ export default function OrdersPage() {
       unsubSessionCreated();
       unsubSessionUpdated();
       unsubSessionFinished();
+      unsubPrintJob();
     };
   }, []);
 
@@ -573,18 +669,60 @@ export default function OrdersPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div ref={ordersScopeRef} className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-serif font-bold text-foreground">
             Table Orders & Kitchen Workflow
           </h2>
           <p className="text-xs text-muted-foreground">
-            Accept individual guest orders, track kitchen progression, and settle table bills.
+            Accept individual guest orders, print KOTs & bills, and settle table sessions.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Printer Status Pill */}
+          <button
+            type="button"
+            onClick={() => setPrintHistoryModal({ open: true })}
+            title={printerStatus?.printer?.reason || "Click to open Print Queue & History"}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+              printerStatus?.serviceOnline && printerStatus?.printer?.online
+                ? "bg-emerald-500/10 text-emerald-800 border-emerald-500/30 hover:bg-emerald-500/15"
+                : "bg-rose-500/10 text-rose-800 border-rose-500/30 hover:bg-rose-500/15"
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                printerStatus?.serviceOnline && printerStatus?.printer?.online
+                  ? "bg-emerald-500"
+                  : "bg-rose-500 animate-pulse"
+              }`}
+            />
+            <Printer size={13} />
+            <span>
+              {printerStatus === null
+                ? "Checking Printer..."
+                : printerStatus.serviceOnline && printerStatus.printer.online
+                ? `Printer Online`
+                : `Printer Offline`}
+            </span>
+            {printerStatus && printerStatus.dbQueue.failedCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                {printerStatus.dbQueue.failedCount} Failed
+              </span>
+            )}
+          </button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPrintHistoryModal({ open: true })}
+            className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
+          >
+            <History size={14} className="mr-2" />
+            Print History
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -601,6 +739,7 @@ export default function OrdersPage() {
             onClick={() => {
               fetchOrders();
               fetchSessions();
+              fetchPrinterStatus();
             }}
             className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
           >
@@ -612,26 +751,26 @@ export default function OrdersPage() {
 
       {/* Dashboard Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-card border border-border rounded-xl p-4">
+        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">Active Tables</p>
           <p className="text-2xl font-bold">{activeSessions.length}</p>
         </div>
 
-        <div className="bg-card border border-border rounded-xl p-4">
+        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">In Progress Orders</p>
           <p className="text-2xl font-bold text-amber-600">
             {orders.filter((o) => ["pending", "accepted", "preparing", "ready"].includes(o.status)).length}
           </p>
         </div>
 
-        <div className="bg-card border border-border rounded-xl p-4">
+        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">Served (Ready for Bill)</p>
           <p className="text-2xl font-bold text-teal-600">
             {orders.filter((o) => o.status === "served").length}
           </p>
         </div>
 
-        <div className="bg-card border border-border rounded-xl p-4">
+        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">Total Revenue</p>
           <p className="text-2xl font-bold">
             ₹{orders.filter(o => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0)}
@@ -778,6 +917,7 @@ export default function OrdersPage() {
             // Calculate true table bill without duplicate joins
             const validSessionOrders = group.orders.filter((o) => o.status !== "cancelled");
             const tableTotal = validSessionOrders.reduce((sum, o) => sum + Number(o.total || 0), 0);
+            const tableDiscount = validSessionOrders.reduce((sum, o) => sum + Number(o.discount || 0), 0);
 
             // Check unserved orders count
             const unservedCount = validSessionOrders.filter(
@@ -789,7 +929,7 @@ export default function OrdersPage() {
             return (
               <div
                 key={group.groupKey}
-                className="bg-card border border-border rounded-2xl p-5 space-y-4 shadow-xs"
+                className="orders-session-card bg-card border border-border rounded-2xl p-5 space-y-4 shadow-xs"
               >
                 {/* Table Header with Session Status & Paid Action */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
@@ -825,10 +965,45 @@ export default function OrdersPage() {
                     </div>
                   </div>
 
-                  {/* Session Actions (Close Session & Paid) */}
-                  {activeSession && (
+                  {/* Session Actions (Generate Bill, History, Close Session & Paid) */}
+                  {activeSession ? (
                     <div className="flex flex-col sm:items-end gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
+                        {/* Generate Bill */}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={validSessionOrders.length === 0}
+                          onClick={() =>
+                            setPrintPreviewTarget({
+                              type: "INVOICE",
+                              sessionId: activeSession.id,
+                              tableNumber: group.tableNumber,
+                            })
+                          }
+                          className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
+                        >
+                          <FileText size={13} className="mr-1.5 text-[#8E6314]" />
+                          Generate Bill
+                        </Button>
+
+                        {/* Session Print History / Reprints */}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setPrintHistoryModal({
+                              open: true,
+                              sessionId: activeSession.id,
+                              tableNumber: group.tableNumber,
+                            })
+                          }
+                          className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                        >
+                          <History size={13} className="mr-1" />
+                          Prints
+                        </Button>
+
                         {/* Close Session (Unpaid) */}
                         <Button
                           size="sm"
@@ -845,7 +1020,7 @@ export default function OrdersPage() {
                         <Button
                           size="sm"
                           disabled={!canPay || payingSessionId === activeSession.id}
-                          onClick={() => handlePaySession(activeSession.id, group.tableNumber, tableTotal)}
+                          onClick={() => openPayModal(activeSession.id, group.tableNumber, tableTotal, tableDiscount)}
                           className={
                             canPay
                               ? "bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
@@ -855,7 +1030,7 @@ export default function OrdersPage() {
                           <Receipt size={14} className="mr-1.5" />
                           {payingSessionId === activeSession.id
                             ? "Processing Payment..."
-                            : `Mark Paid & Close (${formatINR(tableTotal)})`}
+                            : `Mark Paid & Generate Bill (${formatINR(tableTotal)})`}
                         </Button>
                       </div>
 
@@ -868,7 +1043,41 @@ export default function OrdersPage() {
                         </p>
                       )}
                     </div>
-                  )}
+                  ) : group.sessionId ? (
+                    <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={validSessionOrders.length === 0}
+                        onClick={() =>
+                          setPrintPreviewTarget({
+                            type: "INVOICE",
+                            sessionId: group.sessionId!,
+                            tableNumber: group.tableNumber,
+                          })
+                        }
+                        className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
+                      >
+                        <FileText size={13} className="mr-1.5 text-[#8E6314]" />
+                        Generate Bill
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setPrintHistoryModal({
+                            open: true,
+                            sessionId: group.sessionId,
+                            tableNumber: group.tableNumber,
+                          })
+                        }
+                        className="text-xs font-medium"
+                      >
+                        <History size={13} className="mr-1.5" />
+                        Print History / Reprint
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Individual Orders for this Table */}
@@ -971,7 +1180,7 @@ export default function OrdersPage() {
                                   <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                                     <span>Subtotal: {formatINR(order.subtotal)}</span>
                                     <span className="text-emerald-600 font-semibold">
-                                      ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount)})
+                                      ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
                                     </span>
                                   </div>
                                   <p className="text-sm font-bold text-foreground">
@@ -1027,6 +1236,54 @@ export default function OrdersPage() {
                               </span>
                             )}
                           </div>
+
+                          {/* Per-Order KOT Print / Reprint Action */}
+                          {order.status !== "cancelled" && (order.order_items?.length ?? 0) > 0 && (() => {
+                            const items = order.order_items ?? [];
+                            const unprintedCount = items.filter((it) => !it.kot_id).length;
+                            const hasPrinted = items.some((it) => Boolean(it.kot_id));
+                            const orderTable = String(order.table_number || order.table_id || group.tableNumber);
+
+                            return (
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
+                                <span className="text-[11px] text-muted-foreground">
+                                  {unprintedCount > 0
+                                    ? hasPrinted
+                                      ? `${unprintedCount} new item(s) unprinted`
+                                      : "KOT not printed"
+                                    : "KOT Printed"}
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    setPrintPreviewTarget({
+                                      type: "KOT",
+                                      orderId: order.id,
+                                      tableNumber: orderTable,
+                                    })
+                                  }
+                                  className={`h-7 px-2.5 text-[11px] font-semibold ${
+                                    unprintedCount > 0
+                                      ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                                      : "border-stone-200 text-stone-700 hover:bg-stone-100"
+                                  }`}
+                                >
+                                  {unprintedCount > 0 ? (
+                                    <>
+                                      <ChefHat size={12} className="mr-1" />
+                                      {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <RotateCcw size={11} className="mr-1" />
+                                      Reprint KOT
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}
@@ -1142,6 +1399,162 @@ export default function OrdersPage() {
                 </>
               ) : (
                 `Close Session (Leave Unpaid)`
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <PrintHistoryDialog
+        open={printHistoryModal.open}
+        onOpenChange={(open) => setPrintHistoryModal((prev) => ({ ...prev, open }))}
+        sessionId={printHistoryModal.sessionId}
+        tableNumber={printHistoryModal.tableNumber}
+        onUpdated={() => {
+          fetchSessions();
+          fetchOrders();
+          fetchPrinterStatus();
+        }}
+      />
+
+      <PrintPreviewDialog
+        target={printPreviewTarget}
+        onClose={() => setPrintPreviewTarget(null)}
+        printerStatus={printerStatus}
+        onPrinted={() => {
+          fetchOrders();
+          fetchSessions();
+          fetchPrinterStatus();
+        }}
+      />
+
+      {/* Payment Method & Generate Bill Dialog */}
+      <Dialog
+        open={Boolean(payModal)}
+        onOpenChange={(open) => {
+          if (!open && !payingSessionId) setPayModal(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-lg flex items-center gap-2">
+              <Receipt className="text-emerald-700" size={20} />
+              Mark Paid & Generate Bill — Table {payModal?.tableNumber}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Select how the customer paid before generating the paid bill.
+            </DialogDescription>
+          </DialogHeader>
+
+          {payModal && (() => {
+            const extraDiscount = Math.max(0, Number(payModal.discountInput) || 0);
+            const finalTotal = Math.max(0, payModal.totalAmount - extraDiscount);
+
+            return (
+              <div className="space-y-4 py-2">
+                {/* Payment Method Selection */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-foreground">Payment Method *</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPayModal((prev) => prev ? { ...prev, paymentMethod: "Cash" } : null)}
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-4 text-sm font-semibold transition-all ${
+                        payModal.paymentMethod === "Cash"
+                          ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20"
+                          : "border-border bg-card hover:bg-muted/50 text-foreground"
+                      }`}
+                    >
+                      <Banknote size={22} className={payModal.paymentMethod === "Cash" ? "text-emerald-700" : "text-muted-foreground"} />
+                      <span>Cash</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayModal((prev) => prev ? { ...prev, paymentMethod: "UPI" } : null)}
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-4 text-sm font-semibold transition-all ${
+                        payModal.paymentMethod === "UPI"
+                          ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20"
+                          : "border-border bg-card hover:bg-muted/50 text-foreground"
+                      }`}
+                    >
+                      <Smartphone size={22} className={payModal.paymentMethod === "UPI" ? "text-emerald-700" : "text-muted-foreground"} />
+                      <span>UPI</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Optional Additional Discount */}
+                <div className="space-y-1.5">
+                  <label htmlFor="sessionDiscount" className="text-xs font-semibold text-foreground block">
+                    Additional Discount (₹, optional)
+                  </label>
+                  <input
+                    id="sessionDiscount"
+                    type="number"
+                    min="0"
+                    max={payModal.totalAmount}
+                    step="0.01"
+                    value={payModal.discountInput}
+                    onChange={(e) => setPayModal((prev) => prev ? { ...prev, discountInput: e.target.value } : null)}
+                    placeholder="0"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  />
+                  {payModal.existingDiscount > 0 && (
+                    <p className="text-[11px] text-emerald-700">
+                      Order offer discount already applied: -{formatINR(payModal.existingDiscount)}
+                    </p>
+                  )}
+                </div>
+
+                {/* Summary Box */}
+                <div className="rounded-xl border border-border bg-muted/40 p-3 space-y-1 text-xs">
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Session Bill Amount</span>
+                    <span>{formatINR(payModal.totalAmount)}</span>
+                  </div>
+                  {extraDiscount > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-medium">
+                      <span>Additional Discount</span>
+                      <span>-{formatINR(extraDiscount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-bold text-sm text-foreground pt-1 border-t border-border">
+                    <span>Amount Paid</span>
+                    <span>{formatINR(finalTotal)}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={Boolean(payingSessionId)}
+              onClick={() => setPayModal(null)}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!payModal?.paymentMethod || Boolean(payingSessionId)}
+              onClick={handleConfirmPayAndGenerateBill}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+            >
+              {payingSessionId ? (
+                <>
+                  <Loader2 size={13} className="mr-1.5 animate-spin" />
+                  Processing...
+                </>
+              ) : (
+                <>
+                  <Receipt size={13} className="mr-1.5" />
+                  Confirm Paid & Show Bill
+                </>
               )}
             </Button>
           </DialogFooter>

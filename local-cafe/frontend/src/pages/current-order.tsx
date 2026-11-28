@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getOrder } from "@/lib/api";
 import { joinOrderRoom, onOrderUpdated, onOrderStatusChanged, onSocketConnect, onSessionFinished } from "@/lib/socket";
-import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Clock, ChefHat, CheckCircle, Sparkles, Receipt } from "lucide-react";
+import { animateStaggerIn, gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
 
 const DARK = "#FAF8F5";
 const DARK_CARD = "#FFFFFF";
@@ -74,6 +74,26 @@ function formatINR(amount: number) {
 export default function CurrentOrder() {
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const orderScopeRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (!order) return;
+      animateStaggerIn(".order-stagger", { y: 12, duration: 0.38, stagger: 0.05 });
+      animateStaggerIn(".order-item-row", { y: 8, duration: 0.3, stagger: 0.035, delay: 0.1 });
+
+      if (!prefersReducedMotion()) {
+        gsap.to(".order-step-halo", {
+          scale: 1.38,
+          opacity: 0,
+          duration: 1.4,
+          repeat: -1,
+          ease: "power2.out",
+        });
+      }
+    },
+    { scope: orderScopeRef, dependencies: [order?.id, order?.status], revertOnUpdate: true },
+  );
 
   const getOrderContext = () => {
     if (typeof window === "undefined") {
@@ -86,10 +106,8 @@ export default function CurrentOrder() {
     const tableNumber = tableParam || "1";
     const storedOrderId = localStorage.getItem(`activeOrderId_${tableNumber}`) || localStorage.getItem("lastKnownOrderId");
     const orderId = orderParam || storedOrderId;
-    const token = orderId ? (localStorage.getItem(`orderAccessToken_${orderId}`) || "") : "";
-    const guestToken = localStorage.getItem(`table_guest_token_${tableNumber}`) || "";
 
-    return { tableNumber, orderId: orderId ? Number(orderId) : null, token, guestToken };
+    return { tableNumber, orderId: orderId ? Number(orderId) : null, token: "", guestToken: "" };
   };
 
   async function fetchLatestOrder() {
@@ -247,7 +265,7 @@ export default function CurrentOrder() {
   const total = order.total ?? subtotal + tax;
 
   return (
-    <div style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-24">
+    <div ref={orderScopeRef} style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-24">
       {/* Ambient glow */}
       <div
         className="pointer-events-none fixed inset-0 z-0"
@@ -260,8 +278,7 @@ export default function CurrentOrder() {
       <header
         className="sticky top-0 z-20 flex items-center gap-4 px-5 h-16 border-b shadow-2xs"
         style={{
-          background: "rgba(250,248,245,0.92)",
-          backdropFilter: "blur(20px)",
+          background: "rgba(250,248,245,0.97)",
           borderColor: BORDER,
         }}
       >
@@ -291,11 +308,8 @@ export default function CurrentOrder() {
 
       <div className="relative z-10 max-w-lg mx-auto px-5 pt-6 space-y-5">
         {/* Progress tracker */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="rounded-2xl p-5 shadow-xs"
+        <div
+          className="order-stagger rounded-2xl p-5 shadow-xs"
           style={{ background: DARK_CARD, border: `1px solid ${BORDER}` }}
         >
           <p className="text-[10px] uppercase tracking-[0.2em] font-semibold mb-4" style={{ color: MUTED }}>
@@ -311,28 +325,33 @@ export default function CurrentOrder() {
               return (
                 <div key={step.key} className="flex items-center flex-1">
                   <div className="flex flex-col items-center gap-2">
-                    <motion.div
-                      animate={{
-                        scale: active ? [1, 1.12, 1] : 1,
-                        boxShadow: active ? [`0 0 0 0px ${AMBER}40`, `0 0 0 8px ${AMBER}00`] : "none",
-                      }}
-                      transition={{ duration: 1.5, repeat: active ? Infinity : 0 }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center"
-                      style={{
-                        background: done ? (active ? GOLD_GRADIENT : "#FAF3E6") : "#F5F1EB",
-                        border: `2px solid ${done ? AMBER : "#E8E2D8"}`,
-                      }}
-                    >
-                      {done ? (
-                        active ? (
-                          <span style={{ color: "#FFFFFF", fontSize: 14 }}>{stepMeta.icon}</span>
-                        ) : (
-                          <CheckCircle size={14} style={{ color: AMBER }} />
-                        )
-                      ) : (
-                        <span className="w-2 h-2 rounded-full" style={{ background: "#D0C9BE" }} />
+                    <div className="relative flex items-center justify-center">
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="order-step-halo absolute inset-0 rounded-full pointer-events-none"
+                          style={{ border: `2px solid ${AMBER}`, opacity: 0.55 }}
+                        />
                       )}
-                    </motion.div>
+                      <div
+                        className="relative w-8 h-8 rounded-full flex items-center justify-center transition-transform duration-300"
+                        style={{
+                          background: done ? (active ? GOLD_GRADIENT : "#FAF3E6") : "#F5F1EB",
+                          border: `2px solid ${done ? AMBER : "#E8E2D8"}`,
+                          transform: active ? "scale(1.06)" : "scale(1)",
+                        }}
+                      >
+                        {done ? (
+                          active ? (
+                            <span style={{ color: "#FFFFFF", fontSize: 14 }}>{stepMeta.icon}</span>
+                          ) : (
+                            <CheckCircle size={14} style={{ color: AMBER }} />
+                          )
+                        ) : (
+                          <span className="w-2 h-2 rounded-full" style={{ background: "#D0C9BE" }} />
+                        )}
+                      </div>
+                    </div>
                     <span
                       className="text-[9px] uppercase tracking-[0.12em] font-semibold whitespace-nowrap"
                       style={{ color: done ? AMBER_LIGHT : MUTED }}
@@ -354,28 +373,22 @@ export default function CurrentOrder() {
               );
             })}
           </div>
-        </motion.div>
+        </div>
 
         {/* Table info */}
         {order.table_id && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="flex items-center justify-between px-5 py-3 rounded-xl shadow-2xs"
+          <div
+            className="order-stagger flex items-center justify-between px-5 py-3 rounded-xl shadow-2xs"
             style={{ background: "#FAF3E6", border: `1px solid #ECD7A9` }}
           >
             <span className="text-xs font-semibold uppercase tracking-[0.15em]" style={{ color: MUTED }}>Table</span>
             <span className="font-serif font-bold text-lg" style={{ color: AMBER_LIGHT }}>{order.table_id}</span>
-          </motion.div>
+          </div>
         )}
 
         {/* Order items */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15 }}
-          className="rounded-2xl overflow-hidden shadow-xs"
+        <div
+          className="order-stagger rounded-2xl overflow-hidden shadow-xs"
           style={{ background: DARK_CARD, border: `1px solid ${BORDER}` }}
         >
           <div className="px-5 py-4 border-b" style={{ borderColor: BORDER }}>
@@ -384,13 +397,10 @@ export default function CurrentOrder() {
             </p>
           </div>
           <div className="divide-y" style={{ borderColor: BORDER }}>
-            {order.order_items?.map((item: any, idx: number) => (
-              <motion.div
+            {order.order_items?.map((item: any) => (
+              <div
                 key={item.id}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.2 + idx * 0.05 }}
-                className="flex items-center justify-between px-5 py-4 gap-4"
+                className="order-item-row flex items-center justify-between px-5 py-4 gap-4"
                 style={{ borderColor: BORDER }}
               >
                 <div className="flex items-center gap-3">
@@ -407,17 +417,14 @@ export default function CurrentOrder() {
                 <span className="text-sm font-semibold font-serif flex-shrink-0" style={{ color: AMBER_LIGHT }}>
                   {formatINR(item.price * item.quantity)}
                 </span>
-              </motion.div>
+              </div>
             ))}
           </div>
-        </motion.div>
+        </div>
 
         {/* Bill summary */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.25 }}
-          className="rounded-2xl p-5 space-y-3 shadow-xs"
+        <div
+          className="order-stagger rounded-2xl p-5 space-y-3 shadow-xs"
           style={{ background: DARK_CARD, border: `1px solid ${BORDER}` }}
         >
           <p className="text-[10px] uppercase tracking-[0.2em] font-semibold mb-4" style={{ color: MUTED }}>
@@ -442,18 +449,13 @@ export default function CurrentOrder() {
               {formatINR(total)}
             </span>
           </div>
-        </motion.div>
+        </div>
 
         {/* Actions */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="flex flex-col gap-3"
-        >
+        <div className="order-stagger flex flex-col gap-3">
           <button
             onClick={() => (window.location.href = `/bill?id=${order.id}`)}
-            className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-105 active:scale-[0.98]"
+            className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 btn-smooth-press hover:brightness-105"
             style={{
               background: GOLD_GRADIENT,
               color: "#FFFFFF",
@@ -465,7 +467,7 @@ export default function CurrentOrder() {
           </button>
           <button
             onClick={() => (window.location.href = "/")}
-            className="w-full py-3.5 rounded-xl font-semibold text-sm transition-all hover:bg-muted/60"
+            className="w-full py-3.5 rounded-xl font-semibold text-sm btn-smooth-press hover:bg-muted/60"
             style={{
               background: "#FFFFFF",
               border: `1px solid ${BORDER}`,
@@ -474,7 +476,7 @@ export default function CurrentOrder() {
           >
             Add More Items
           </button>
-        </motion.div>
+        </div>
       </div>
     </div>
   );

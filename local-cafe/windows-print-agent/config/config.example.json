@@ -1,0 +1,20 @@
+{
+  "backendUrl": "https://YOUR_BACKEND_DOMAIN",
+  "agentId": "",
+  "agentToken": "",
+  "printerName": "",
+  "paperWidth": 80,
+  "printableWidthMm": 72,
+  "columns": 48,
+  "font": "A",
+  "leftMarginDots": 0,
+  "printableWidthDots": 0,
+  "horizontalOffsetMm": 0,
+  "marginLeft": 0,
+  "characterEncoding": "cp437",
+  "cutEnabled": true,
+  "pollingIntervalMs": 3000,
+  "heartbeatIntervalMs": 15000,
+  "maxRetries": 5,
+  "logLevel": "info"
+}

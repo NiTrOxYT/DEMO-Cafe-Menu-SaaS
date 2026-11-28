@@ -1,0 +1,25 @@
+{
+  "name": "local-cafe-windows-print-agent",
+  "version": "1.0.0",
+  "description": "Outbound HTTPS background print agent for 80mm USB thermal receipt printers on Windows.",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "tsx --test tests/agent.test.ts",
+    "list-printers": "node dist/index.js --list-printers",
+    "test-print": "node dist/index.js --test-print",
+    "calibrate": "node dist/index.js --calibrate",
+    "diagnose": "node dist/index.js --diagnose"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.50",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

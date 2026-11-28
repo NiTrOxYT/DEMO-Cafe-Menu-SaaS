@@ -54,9 +54,11 @@ function Ensure-Environment {
         $lines = @(Get-Content -LiteralPath ".env.example")
         $password = New-RandomHex 32
         $jwt = New-RandomHex 32
+        $printerToken = New-RandomHex 24
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^POSTGRES_PASSWORD=') { $lines[$i] = "POSTGRES_PASSWORD=$password" }
             if ($lines[$i] -match '^JWT_SECRET=') { $lines[$i] = "JWT_SECRET=$jwt" }
+            if ($lines[$i] -match '^PRINTER_SERVICE_TOKEN=') { $lines[$i] = "PRINTER_SERVICE_TOKEN=$printerToken" }
         }
         [IO.File]::WriteAllLines((Join-Path $PSScriptRoot ".env"), $lines, [Text.UTF8Encoding]::new($false))
         $identityName = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -229,4 +231,5 @@ if ($useTunnel) {
 }
 Write-Host "To check services later: docker compose ps"
 Write-Host "Docker volumes were preserved; this setup never runs down -v."
+Write-Host "To enable USB thermal printing, run: .\printer-service\start-printer-service.bat (or install-printer-service.ps1)." -ForegroundColor Cyan
 Start-Process "http://localhost:8080/admin/login"

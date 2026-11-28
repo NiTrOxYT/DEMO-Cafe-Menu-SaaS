@@ -1,13 +1,22 @@
+import fs from "fs/promises";
 import { Router, Request, Response } from "express";
 import { upload } from "../lib/storage.js";
 import { requireAdmin } from "../lib/auth.js";
+import { detectImageType } from "../lib/security.js";
 
 const router = Router();
 
 // Standard multipart form file upload
-router.post("/upload", requireAdmin, upload.single("file"), (req: Request, res: Response) => {
+router.post("/upload", requireAdmin, upload.single("file"), async (req: Request, res: Response) => {
   if (!req.file) {
     res.status(400).json({ error: "No image file provided." });
+    return;
+  }
+
+  const magicExt = await detectImageType(req.file.path).catch(() => null);
+  if (!magicExt) {
+    await fs.unlink(req.file.path).catch(() => {});
+    res.status(400).json({ error: "Invalid image content. Only real JPEG, PNG, or WebP images are allowed." });
     return;
   }
 

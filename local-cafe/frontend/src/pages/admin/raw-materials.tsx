@@ -476,7 +476,7 @@ export default function RawMaterialsDashboard() {
   return (
     <div className="min-h-screen bg-background text-foreground pb-20">
       {/* Top Header Bar */}
-      <header className="border-b border-border/80 bg-card/70 backdrop-blur-md sticky top-0 z-30">
+      <header className="border-b border-border/80 bg-card/98 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Button

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
 import { verifyAdminToken } from "../lib/auth.js";
+import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
 
@@ -561,6 +562,12 @@ router.post("/offers", async (req: Request, res: Response) => {
       return;
     }
 
+    const safeImageUrl = sanitizeSafeUrl(imageUrl);
+    if (!safeImageUrl.ok) {
+      res.status(400).json({ error: `Invalid imageUrl: ${safeImageUrl.error}` });
+      return;
+    }
+
     const cleanCode = code ? String(code).trim().toUpperCase() : null;
 
     // Check if code is already taken
@@ -597,7 +604,7 @@ router.post("/offers", async (req: Request, res: Response) => {
         Number(minOrderAmount) || 0,
         comboPrice !== undefined && comboPrice !== null ? Number(comboPrice) : null,
         JSON.stringify(comboItems || []),
-        imageUrl ? imageUrl.trim() : null,
+        safeImageUrl.value,
         startDate || null,
         endDate || null,
         startTime || null,
@@ -650,6 +657,12 @@ router.put("/offers/:id", async (req: Request, res: Response) => {
       return;
     }
 
+    const safeImageUrl = sanitizeSafeUrl(imageUrl);
+    if (!safeImageUrl.ok) {
+      res.status(400).json({ error: `Invalid imageUrl: ${safeImageUrl.error}` });
+      return;
+    }
+
     const cleanCode = code ? String(code).trim().toUpperCase() : null;
 
     if (cleanCode) {
@@ -693,7 +706,7 @@ router.put("/offers/:id", async (req: Request, res: Response) => {
         Number(minOrderAmount) || 0,
         comboPrice !== undefined && comboPrice !== null ? Number(comboPrice) : null,
         JSON.stringify(comboItems || []),
-        imageUrl !== undefined ? (imageUrl ? imageUrl.trim() : null) : null,
+        safeImageUrl.value,
         startDate || null,
         endDate || null,
         startTime || null,

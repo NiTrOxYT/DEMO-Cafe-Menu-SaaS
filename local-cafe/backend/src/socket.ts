@@ -4,13 +4,23 @@ import cookie from "cookie";
 import { verifyAdminToken } from "./lib/auth.js";
 import { query } from "./db/index.js";
 import { verifyOrderAccessToken, hashGuestToken } from "./lib/tokens.js";
+import { isAllowedOrigin } from "./lib/security.js";
 
 let io: SocketIOServer | null = null;
 
 export function initSocket(server: HTTPServer): SocketIOServer {
   io = new SocketIOServer(server, {
+    allowRequest: (req, callback) => {
+      const origin = req.headers.origin;
+      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+        .split(",")[0]
+        .trim();
+      callback(null, !origin || isAllowedOrigin(origin, host));
+    },
     cors: {
-      origin: "*", // LAN access
+      origin: (origin, callback) => {
+        callback(null, Boolean(origin));
+      },
       methods: ["GET", "POST"],
       credentials: true,
     },
@@ -33,7 +43,7 @@ export function initSocket(server: HTTPServer): SocketIOServer {
       socket.emit("error", { message: "Unauthorized admin session for realtime updates" });
     });
 
-    // 2. Join Order Room (requires matching 256-bit order capability token or valid admin session)
+    // 2. Join Order Room (requires matching 256-bit order capability token/cookie or valid admin session)
     socket.on("join:order", async (data: { orderId: number; token?: string }) => {
       try {
         const { orderId, token } = data || {};
@@ -42,19 +52,17 @@ export function initSocket(server: HTTPServer): SocketIOServer {
           return;
         }
 
-        // Allow authenticated admin to observe order room without token
         const rawCookie = socket.handshake.headers.cookie;
-        if (rawCookie) {
-          const parsed = cookie.parse(rawCookie);
-          const adminToken = parsed.admin_session;
-          if (adminToken && verifyAdminToken(adminToken)) {
-            socket.join(`order:${orderId}`);
-            socket.emit("joined:order", { orderId, success: true });
-            return;
-          }
+        const parsed = rawCookie ? cookie.parse(rawCookie) : {};
+        const adminToken = parsed.admin_session;
+        if (adminToken && verifyAdminToken(adminToken)) {
+          socket.join(`order:${orderId}`);
+          socket.emit("joined:order", { orderId, success: true });
+          return;
         }
 
-        if (!token) {
+        const effectiveOrderToken = token || parsed[`order_token_${orderId}`];
+        if (!effectiveOrderToken) {
           socket.emit("error", { message: "Capability token is required to join order room" });
           return;
         }
@@ -66,7 +74,7 @@ export function initSocket(server: HTTPServer): SocketIOServer {
         }
 
         const order = res.rows[0];
-        if (verifyOrderAccessToken(token, order.order_access_token_hash)) {
+        if (verifyOrderAccessToken(effectiveOrderToken, order.order_access_token_hash)) {
           socket.join(`order:${orderId}`);
           socket.emit("joined:order", { orderId, success: true });
         } else {
@@ -77,7 +85,7 @@ export function initSocket(server: HTTPServer): SocketIOServer {
       }
     });
 
-    // 3. Join Table Session Room (requires valid guest capability token or admin session)
+    // 3. Join Table Session Room (requires valid guest capability token/cookie or admin session)
     socket.on("join:session", async (data: { sessionId: number; guestToken?: string }) => {
       try {
         const { sessionId, guestToken } = data || {};
@@ -86,24 +94,22 @@ export function initSocket(server: HTTPServer): SocketIOServer {
           return;
         }
 
-        // Allow authenticated admin
         const rawCookie = socket.handshake.headers.cookie;
-        if (rawCookie) {
-          const parsed = cookie.parse(rawCookie);
-          const adminToken = parsed.admin_session;
-          if (adminToken && verifyAdminToken(adminToken)) {
-            socket.join(`session:${sessionId}`);
-            socket.emit("joined:session", { sessionId, success: true });
-            return;
-          }
+        const parsed = rawCookie ? cookie.parse(rawCookie) : {};
+        const adminToken = parsed.admin_session;
+        if (adminToken && verifyAdminToken(adminToken)) {
+          socket.join(`session:${sessionId}`);
+          socket.emit("joined:session", { sessionId, success: true });
+          return;
         }
 
-        if (!guestToken) {
+        const effectiveGuestToken = guestToken || parsed.guest_token;
+        if (!effectiveGuestToken) {
           socket.emit("error", { message: "guestToken is required to join session room" });
           return;
         }
 
-        const hash = hashGuestToken(guestToken);
+        const hash = hashGuestToken(effectiveGuestToken);
         const res = await query(`
           SELECT m.id, m.session_id, s.status, s.table_number
           FROM table_session_members m
@@ -204,5 +210,10 @@ export function broadcastOrderDeleted(id: number, sessionId?: number) {
   if (sessionId) {
     io.to(`session:${sessionId}`).emit("order:deleted", { id });
   }
+}
+
+export function broadcastPrintJobUpdated(job: any) {
+  if (!io) return;
+  io.to("admin").emit("print:job_updated", job);
 }
 

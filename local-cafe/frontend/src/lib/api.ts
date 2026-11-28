@@ -35,6 +35,7 @@ export interface RestaurantSettings {
   restaurantName: string;
   address: string | null;
   gstin?: string | null;
+  phoneNumber?: string | null;
   whatsappNumber: string | null;
   openingHours: string | null;
   logoUrl: string | null;
@@ -53,6 +54,9 @@ export interface OrderItem {
   item_name: string;
   quantity: number;
   price: number;
+  variations?: any;
+  special_instructions?: string | null;
+  kot_id?: number | null;
 }
 
 export interface Order {
@@ -116,6 +120,9 @@ export interface ActiveTableSessionSummary {
   ordersCount: number;
   totalAmount: number;
   unservedOrdersCount?: number;
+  unprintedItemsCount?: number;
+  kotsCount?: number;
+  latestInvoiceNumber?: string | null;
   isPaid?: boolean;
 }
 
@@ -505,8 +512,14 @@ export async function getActiveSessions(): Promise<ActiveTableSessionSummary[]> 
   return request("/api/sessions/active");
 }
 
-export async function payTableSession(sessionId: number): Promise<any> {
-  return request(`/api/sessions/${sessionId}/pay`, { method: "POST" });
+export async function payTableSession(
+  sessionId: number,
+  payload?: { paymentMethod?: "Cash" | "UPI"; discount?: number }
+): Promise<any> {
+  return request(`/api/sessions/${sessionId}/pay`, {
+    method: "POST",
+    body: JSON.stringify(payload || {}),
+  });
 }
 
 export async function closeTableSession(sessionId: number): Promise<any> {
@@ -1232,5 +1245,326 @@ export async function redeemScanLink(payload: {
   return request<RedeemScanLinkResponse>("/api/qr/redeem-scan-link", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+// ==========================================
+// USB THERMAL PRINTING (KOT, BILL & QUEUE)
+// ==========================================
+
+export interface PrinterLayoutProfile {
+  paperWidthMm: 80 | 58;
+  printableWidthMm: number;
+  columns: number;
+  font: "A" | "B";
+  leftMarginDots: number;
+  printableWidthDots: number;
+  horizontalOffsetMm: number;
+  marginLeftChars: number;
+  cutEnabled: boolean;
+}
+
+export interface PrinterStatusResponse {
+  serviceOnline: boolean;
+  agentOnline?: boolean;
+  driver?: string;
+  printer: {
+    online: boolean;
+    reason: string;
+    printerName: string;
+    portName?: string | null;
+  };
+  agent?: {
+    agentId: string;
+    label: string;
+    agentVersion: string | null;
+    lastHeartbeatAt: string | null;
+    availablePrinters: Array<{
+      name: string;
+      portName?: string;
+      driverName?: string;
+      isDefault?: boolean;
+      online?: boolean;
+      reason?: string;
+    }>;
+    printerName?: string | null;
+  } | null;
+  settings?: {
+    autoPrintKot: boolean;
+    allowCustomerBillPrint: boolean;
+    selectedPrinterName: string | null;
+    layout?: PrinterLayoutProfile;
+  };
+  dbQueue: {
+    pendingCount: number;
+    processingCount?: number;
+    failedCount: number;
+    printedCount: number;
+    uncertainCount?: number;
+    lastPrintedAt?: string | null;
+  };
+}
+
+export interface PrintAgentRecord {
+  id: number;
+  agent_id: string;
+  label: string;
+  printer_name: string | null;
+  printer_online: boolean;
+  printer_reason: string | null;
+  available_printers: any[];
+  status: string;
+  agent_version: string | null;
+  is_active: boolean;
+  is_live: boolean;
+  last_heartbeat_at: string | null;
+  created_at: string;
+}
+
+export interface PrintJobRecord {
+  id: number;
+  session_id: number | null;
+  table_number: string | null;
+  print_type: "KOT" | "INVOICE" | "TEST" | "CALIBRATION";
+  kot_id: number | null;
+  invoice_id: number | null;
+  kot_number?: string | null;
+  invoice_number?: string | null;
+  is_reprint: boolean;
+  status: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN";
+  printer_name: string | null;
+  created_at: string;
+  printed_at: string | null;
+  error_message: string | null;
+  uncertain_reason?: string | null;
+  claimed_by_agent_id?: string | null;
+  claimed_at?: string | null;
+  retry_count: number;
+  preview_text?: string | null;
+  invoice_items?: Array<{ itemName: string; quantity: number; unitPrice: number; lineTotal: number }> | null;
+  invoice_subtotal?: number | string | null;
+  invoice_discount?: number | string | null;
+  invoice_tax?: number | string | null;
+  invoice_total?: number | string | null;
+  invoice_payment_status?: "paid" | "unpaid" | null;
+  invoice_payment_method?: string | null;
+  invoice_discount_breakdown?: { promoCodes?: string[] } | null;
+  invoice_created_at?: string | null;
+}
+
+export interface PrintCafeBranding {
+  name: string;
+  tagline: string | null;
+  address: string | null;
+  phone: string | null;
+  gstin: string | null;
+  logoUrl: string | null;
+}
+
+export interface KotRecord {
+  id: number;
+  kot_number: string;
+  session_id: number;
+  table_number: string;
+  order_ids: number[];
+  items_snapshot: any;
+  status: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED";
+  is_reprint: boolean;
+  reprint_count: number;
+  created_at: string;
+}
+
+export interface InvoiceRecord {
+  id: number;
+  invoice_number: string;
+  session_id: number;
+  table_number: string;
+  subtotal: number;
+  discount_amount: number;
+  tax_amount: number;
+  grand_total: number;
+  payment_status: "unpaid" | "paid";
+  is_superseded: boolean;
+  reprint_count: number;
+  created_at: string;
+}
+
+export interface SessionPrintSummary {
+  cafe?: PrintCafeBranding;
+  kots: KotRecord[];
+  invoices: InvoiceRecord[];
+  jobs: PrintJobRecord[];
+  unprintedItemsCount: number;
+}
+
+export async function getPrinterStatus(): Promise<PrinterStatusResponse> {
+  return request<PrinterStatusResponse>("/api/printing/status");
+}
+
+export async function getPrintHistory(sessionId?: number): Promise<{ cafe?: PrintCafeBranding; jobs: PrintJobRecord[] }> {
+  const qs = sessionId ? `?sessionId=${sessionId}` : "";
+  return request<{ cafe?: PrintCafeBranding; jobs: PrintJobRecord[] }>(`/api/printing/history${qs}`);
+}
+
+export async function getSessionPrintSummary(sessionId: number): Promise<SessionPrintSummary> {
+  return request<SessionPrintSummary>(`/api/sessions/${sessionId}/print-summary`);
+}
+
+export interface KotPreviewResponse {
+  mode: "NEW" | "REPRINT";
+  orderId: number;
+  sessionId: number | null;
+  tableNumber: string;
+  kotId: number | null;
+  kotNumber: string | null;
+  unprintedCount: number;
+  totalItemsCount: number;
+  previewText: string;
+  printerLayout?: PrinterLayoutProfile;
+}
+
+export interface BillPreviewResponse {
+  mode: "NEW" | "EXISTING";
+  alreadyPrinted: boolean;
+  existingInvoiceId: number | null;
+  existingInvoiceNumber: string | null;
+  sessionId: number;
+  tableNumber: string;
+  createdAt: string;
+  cafe: {
+    name: string;
+    tagline: string | null;
+    address: string | null;
+    phone: string | null;
+    gstin: string | null;
+    logoUrl: string | null;
+  };
+  items: Array<{
+    itemName: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+  }>;
+  subtotal: number;
+  discountAmount: number;
+  promoCodes: string[];
+  taxAmount: number;
+  grandTotal: number;
+  paymentStatus: "paid" | "unpaid";
+  paymentMethod?: string | null;
+  previewText: string;
+  printerLayout?: PrinterLayoutProfile;
+}
+
+export async function getOrderKotPreview(orderId: number): Promise<KotPreviewResponse> {
+  return request<KotPreviewResponse>(`/api/orders/${orderId}/kot-preview`);
+}
+
+export async function printOrderKot(orderId: number): Promise<{ kot: KotRecord; printJob: PrintJobRecord }> {
+  return request(`/api/orders/${orderId}/kot`, { method: "POST" });
+}
+
+export async function getSessionBillPreview(sessionId: number): Promise<BillPreviewResponse> {
+  return request<BillPreviewResponse>(`/api/sessions/${sessionId}/bill-preview`);
+}
+
+export async function printSessionKot(sessionId: number): Promise<{ kot: KotRecord; printJob: PrintJobRecord }> {
+  return request(`/api/sessions/${sessionId}/kot`, { method: "POST" });
+}
+
+export async function reprintKot(kotId: number): Promise<{ kot: KotRecord; printJob: PrintJobRecord }> {
+  return request(`/api/kots/${kotId}/reprint`, { method: "POST" });
+}
+
+export async function generateSessionBill(
+  sessionId: number,
+  reprint = false
+): Promise<{
+  invoice: InvoiceRecord;
+  printJob: PrintJobRecord | null;
+  alreadyGenerated?: boolean;
+  message?: string;
+}> {
+  return request(`/api/sessions/${sessionId}/bill`, {
+    method: "POST",
+    body: JSON.stringify({ reprint }),
+  });
+}
+
+export async function reprintInvoice(invoiceId: number): Promise<{ invoice: InvoiceRecord; printJob: PrintJobRecord }> {
+  return request(`/api/invoices/${invoiceId}/reprint`, { method: "POST" });
+}
+
+export async function retryPrintJob(jobId: number): Promise<{ printJob: PrintJobRecord }> {
+  return request(`/api/print-jobs/${jobId}/retry`, { method: "POST" });
+}
+
+export async function getPrintAgents(): Promise<{ agents: PrintAgentRecord[] }> {
+  return request(`/api/printing/agents`);
+}
+
+export async function createPrintAgent(label?: string): Promise<{
+  agent: PrintAgentRecord;
+  agentId: string;
+  agentToken: string;
+  configTemplate: Record<string, any>;
+}> {
+  return request(`/api/printing/agents`, {
+    method: "POST",
+    body: JSON.stringify({ label }),
+  });
+}
+
+export async function deletePrintAgent(agentId: string): Promise<{ ok: boolean }> {
+  return request(`/api/printing/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
+}
+
+export async function updatePrinterSettings(payload: {
+  autoPrintKot?: boolean;
+  allowCustomerBillPrint?: boolean;
+  selectedPrinterName?: string | null;
+  paperWidthMm?: 80 | 58;
+  printableWidthMm?: number;
+  columns?: number;
+  leftMarginDots?: number;
+  printableWidthDots?: number;
+  horizontalOffsetMm?: number;
+  font?: "A" | "B";
+  cutEnabled?: boolean;
+}): Promise<{
+  autoPrintKot: boolean;
+  allowCustomerBillPrint: boolean;
+  selectedPrinterName: string | null;
+  layout?: PrinterLayoutProfile;
+}> {
+  return request(`/api/printing/settings`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function triggerTestPrint(printerName?: string): Promise<{ printJob: PrintJobRecord }> {
+  return request(`/api/printing/test-print`, {
+    method: "POST",
+    body: JSON.stringify({ printerName }),
+  });
+}
+
+export async function triggerCalibrationPrint(
+  profile?: Partial<PrinterLayoutProfile>,
+): Promise<{ printJob: PrintJobRecord; previewText: string; profile: PrinterLayoutProfile }> {
+  return request(`/api/printing/calibration-print`, {
+    method: "POST",
+    body: JSON.stringify({ profile }),
+  });
+}
+
+export async function resolveUncertainPrintJob(
+  jobId: number,
+  resolution: "MARK_PRINTED" | "REPRINT",
+): Promise<{ printJob: PrintJobRecord }> {
+  return request(`/api/print-jobs/${jobId}/resolve-uncertain`, {
+    method: "POST",
+    body: JSON.stringify({ resolution }),
   });
 }

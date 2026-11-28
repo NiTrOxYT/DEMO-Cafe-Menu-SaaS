@@ -10,8 +10,16 @@ import {
   MAX_DISTANCE_METRES,
   CUSTOMER_ACCESS_COOKIE,
 } from "../lib/location.js";
+import { createRateLimiter } from "../lib/security.js";
 
 const router = Router();
+
+// ponytail: generous per-IP ceiling because all café guests can share one café Wi-Fi NAT IP
+const qrAccessLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 120,
+  message: "Too many location verification attempts. Please try again shortly.",
+});
 
 /**
  * GET /api/customer/location-status
@@ -42,7 +50,7 @@ router.get("/customer/location-status", async (_req: Request, res: Response) => 
  * Customer location verification for direct menu browsing (without a table QR).
  * Verifies reported device coordinates are within 50 metres. Does NOT store device coordinates.
  */
-router.post("/customer/verify-location", async (req: Request, res: Response) => {
+router.post("/customer/verify-location", qrAccessLimiter, async (req: Request, res: Response) => {
   try {
     const { latitude, longitude, accuracy } = req.body || {};
 
@@ -82,7 +90,7 @@ router.post("/customer/verify-location", async (req: Request, res: Response) => 
  * A later scan for this table invalidates previous UNREDEEMED scan links, without invalidating
  * already-redeemed sessions for guests currently ordering at the table.
  */
-router.post("/qr/request-scan-link", async (req: Request, res: Response) => {
+router.post("/qr/request-scan-link", qrAccessLimiter, async (req: Request, res: Response) => {
   const client = await pool.connect();
   let inTransaction = false;
 

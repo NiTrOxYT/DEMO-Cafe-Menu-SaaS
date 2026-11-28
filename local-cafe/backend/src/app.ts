@@ -16,16 +16,28 @@ import offersRoutes from "./routes/offers.js";
 import inventoryRoutes from "./routes/inventory.js";
 import rawMaterialsRoutes from "./routes/rawMaterials.js";
 import customerAccessRoutes from "./routes/customerAccess.js";
+import printingRoutes from "./routes/printing.js";
+import printAgentRoutes from "./routes/printAgent.js";
 import { UPLOAD_DIR } from "./lib/storage.js";
+import { csrfOriginGuard, isAllowedOrigin, sanitizeServerErrors, securityHeaders } from "./lib/security.js";
 
 export function createApp() {
   const app = express();
+  app.disable("x-powered-by");
+  app.use(securityHeaders);
+  app.use(sanitizeServerErrors);
 
-  // Basic Middlewares
-  app.use(cors({
-    origin: true,
-    credentials: true,
-  }));
+  // Strict origin reflection check (same-host proxy/LAN or ALLOWED_ORIGINS allowlist)
+  app.use((req, res, next) => {
+    const hostHeader = (req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim();
+    return cors({
+      origin: (origin, cb) => {
+        if (!origin) return cb(null, false);
+        return cb(null, isAllowedOrigin(origin, hostHeader));
+      },
+      credentials: true,
+    })(req, res, next);
+  });
   app.use(cookieParser());
   app.use(express.json({ limit: "5mb" }));
   app.use(express.urlencoded({ extended: true, limit: "5mb" }));
@@ -48,8 +60,22 @@ export function createApp() {
     }));
   }
 
-  // Static uploads directory serving
-  app.use("/uploads", express.static(UPLOAD_DIR));
+  // Static uploads directory serving with MIME-sniff & script execution guards
+  app.use(
+    "/uploads",
+    express.static(UPLOAD_DIR, {
+      setHeaders: (res) => {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      },
+    }),
+  );
+
+  // CSRF origin check on authenticated mutating requests
+  app.use("/api", csrfOriginGuard);
+
+  // Outbound Windows Print Agent API (Bearer-authenticated, no browser cookies)
+  app.use("/api/print-agent", printAgentRoutes);
 
   // Mount API routes
   app.use("/api/auth", authRoutes);
@@ -60,6 +86,7 @@ export function createApp() {
   app.use("/api", rawMaterialsRoutes);
   app.use("/api", ordersRoutes);
   app.use("/api", sessionsRoutes);
+  app.use("/api", printingRoutes);
   app.use("/api/rewards", rewardsRoutes);
   app.use("/api", analyticsRoutes);
   app.use("/api", settingsRoutes);

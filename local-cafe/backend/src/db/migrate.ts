@@ -93,6 +93,7 @@ export async function runMigrations() {
       );
 
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS gstin TEXT;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS phone_number TEXT;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
 
@@ -208,8 +209,10 @@ export async function runMigrations() {
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS idempotency_payload_hash TEXT;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency_key ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
-      -- Add is_paid to table_sessions (idempotent)
+      -- Add is_paid, payment_method, and manual_discount to table_sessions (idempotent)
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS is_paid BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS payment_method TEXT;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS manual_discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       CREATE INDEX IF NOT EXISTS idx_table_sessions_is_paid ON table_sessions(is_paid);
 
       -- Update table_sessions status check to permit 'closed' alongside 'active' and 'finished' (idempotent)
@@ -466,6 +469,149 @@ export async function runMigrations() {
 
       CREATE INDEX IF NOT EXISTS idx_scan_links_token_hash ON table_scan_links(token_hash);
       CREATE INDEX IF NOT EXISTS idx_scan_links_table ON table_scan_links(table_number, is_superseded, redeemed_at);
+
+      -- 10. USB Thermal Printer Integration (KOT, Invoices & Print Jobs)
+      ALTER TABLE order_items ADD COLUMN IF NOT EXISTS variations JSONB;
+      ALTER TABLE order_items ADD COLUMN IF NOT EXISTS special_instructions TEXT;
+
+      CREATE SEQUENCE IF NOT EXISTS kot_number_seq START 1;
+      CREATE SEQUENCE IF NOT EXISTS invoice_number_seq START 1;
+
+      CREATE TABLE IF NOT EXISTS kot_records (
+        id SERIAL PRIMARY KEY,
+        kot_number TEXT NOT NULL UNIQUE,
+        session_id INTEGER REFERENCES table_sessions(id) ON DELETE CASCADE,
+        table_number TEXT NOT NULL,
+        order_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        items_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PROCESSING', 'PRINTED', 'FAILED')),
+        is_reprint BOOLEAN NOT NULL DEFAULT FALSE,
+        original_kot_id INTEGER REFERENCES kot_records(id) ON DELETE SET NULL,
+        reprint_count INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE kot_records ALTER COLUMN session_id DROP NOT NULL;
+
+      CREATE INDEX IF NOT EXISTS idx_kot_records_session_id ON kot_records(session_id);
+      CREATE INDEX IF NOT EXISTS idx_kot_records_created_at ON kot_records(created_at DESC);
+
+      -- Enforce at the DB level that an order_item belongs to at most one original KOT
+      CREATE TABLE IF NOT EXISTS kot_order_items (
+        order_item_id INTEGER PRIMARY KEY REFERENCES order_items(id) ON DELETE CASCADE,
+        kot_id INTEGER NOT NULL REFERENCES kot_records(id) ON DELETE CASCADE,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_kot_order_items_kot_id ON kot_order_items(kot_id);
+      CREATE INDEX IF NOT EXISTS idx_kot_order_items_order_id ON kot_order_items(order_id);
+
+      CREATE TABLE IF NOT EXISTS invoice_records (
+        id SERIAL PRIMARY KEY,
+        invoice_number TEXT NOT NULL UNIQUE,
+        session_id INTEGER NOT NULL REFERENCES table_sessions(id) ON DELETE CASCADE,
+        table_number TEXT NOT NULL,
+        bill_signature TEXT NOT NULL,
+        items_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+        subtotal NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        tax_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        tax_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+        discount_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+        grand_total NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'paid')),
+        payment_method TEXT,
+        is_superseded BOOLEAN NOT NULL DEFAULT FALSE,
+        reprint_count INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+        UNIQUE (session_id, bill_signature)
+      );
+
+      ALTER TABLE invoice_records ADD COLUMN IF NOT EXISTS payment_method TEXT;
+
+      CREATE INDEX IF NOT EXISTS idx_invoice_records_session_id ON invoice_records(session_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_invoice_active_per_session ON invoice_records(session_id) WHERE (is_superseded = FALSE);
+
+      CREATE TABLE IF NOT EXISTS print_jobs (
+        id SERIAL PRIMARY KEY,
+        session_id INTEGER REFERENCES table_sessions(id) ON DELETE CASCADE,
+        table_id INTEGER REFERENCES restaurant_tables(id) ON DELETE SET NULL,
+        table_number TEXT,
+        print_type TEXT NOT NULL CHECK (print_type IN ('KOT', 'INVOICE')),
+        order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+        kot_id INTEGER REFERENCES kot_records(id) ON DELETE CASCADE,
+        invoice_id INTEGER REFERENCES invoice_records(id) ON DELETE CASCADE,
+        is_reprint BOOLEAN NOT NULL DEFAULT FALSE,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PROCESSING', 'PRINTED', 'FAILED')),
+        printer_name TEXT,
+        idempotency_key TEXT UNIQUE,
+        escpos_payload TEXT,
+        preview_text TEXT,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+        printed_at TIMESTAMP WITH TIME ZONE,
+        error_message TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_session_id ON print_jobs(session_id);
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_status ON print_jobs(status);
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_created_at ON print_jobs(created_at DESC);
+
+      -- 11. Outbound Windows Background Print Agents & Printer Management Settings
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS auto_print_kot BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS allow_customer_bill_print BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS selected_printer_name TEXT;
+
+      CREATE TABLE IF NOT EXISTS print_agents (
+        id SERIAL PRIMARY KEY,
+        agent_id TEXT NOT NULL UNIQUE,
+        token_hash TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT 'Cafe Counter Windows PC',
+        printer_name TEXT,
+        printer_online BOOLEAN NOT NULL DEFAULT FALSE,
+        printer_reason TEXT,
+        available_printers JSONB NOT NULL DEFAULT '[]'::jsonb,
+        status TEXT NOT NULL DEFAULT 'OFFLINE' CHECK (status IN ('ONLINE', 'OFFLINE')),
+        last_heartbeat_at TIMESTAMP WITH TIME ZONE,
+        agent_version TEXT,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE kot_records DROP CONSTRAINT IF EXISTS kot_records_status_check;
+      ALTER TABLE kot_records ADD CONSTRAINT kot_records_status_check
+        CHECK (status IN ('PENDING', 'PROCESSING', 'PRINTED', 'FAILED', 'UNCERTAIN'));
+
+      ALTER TABLE print_jobs DROP CONSTRAINT IF EXISTS print_jobs_print_type_check;
+      ALTER TABLE print_jobs ADD CONSTRAINT print_jobs_print_type_check
+        CHECK (print_type IN ('KOT', 'INVOICE', 'TEST', 'CALIBRATION'));
+
+      ALTER TABLE print_jobs DROP CONSTRAINT IF EXISTS print_jobs_status_check;
+      ALTER TABLE print_jobs ADD CONSTRAINT print_jobs_status_check
+        CHECK (status IN ('PENDING', 'PROCESSING', 'PRINTED', 'FAILED', 'UNCERTAIN'));
+
+      ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS claimed_by_agent_id TEXT;
+      ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP WITH TIME ZONE;
+      ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMP WITH TIME ZONE;
+      ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS payload_json JSONB;
+      ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS uncertain_reason TEXT;
+
+      -- 12. 80mm Thermal Printer Calibration & Layout Profile
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_paper_width_mm INTEGER NOT NULL DEFAULT 80;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_printable_width_mm INTEGER NOT NULL DEFAULT 72;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_columns INTEGER NOT NULL DEFAULT 48;
+      ALTER TABLE restaurant_settings ALTER COLUMN printer_columns SET DEFAULT 48;
+      UPDATE restaurant_settings SET printer_columns = 48 WHERE printer_columns = 42;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_left_margin_dots INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_printable_width_dots INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_font TEXT NOT NULL DEFAULT 'A';
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_cut_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_horizontal_offset_mm NUMERIC(4, 1) NOT NULL DEFAULT -4.1;
+      ALTER TABLE restaurant_settings ALTER COLUMN printer_horizontal_offset_mm SET DEFAULT -4.1;
+      UPDATE restaurant_settings SET printer_horizontal_offset_mm = -4.1 WHERE printer_horizontal_offset_mm IN (0.0, -3.0, -3.1, -3.6);
     `);
 
     console.log("[Migration] Schema migration completed successfully with zero copied production rows.");

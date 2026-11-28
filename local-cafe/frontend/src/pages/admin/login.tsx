@@ -1,11 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import { adminLogin, firstRunSetup, getAuthStatus } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 
 export default function AdminLogin() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const loginScopeRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(false);
   const [checkingSetup, setCheckingSetup] = useState(true);
@@ -97,6 +99,14 @@ export default function AdminLogin() {
     }
   };
 
+  useGSAP(
+    () => {
+      if (checkingSetup) return;
+      animateStaggerIn(".login-stagger", { y: 12, duration: 0.42, stagger: 0.06 });
+    },
+    { scope: loginScopeRef, dependencies: [checkingSetup, isFirstRun] },
+  );
+
   if (checkingSetup) {
     return (
       <div className="min-h-[100dvh] bg-background flex items-center justify-center">
@@ -108,11 +118,11 @@ export default function AdminLogin() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-background flex items-center justify-center px-5">
+    <div ref={loginScopeRef} className="min-h-[100dvh] bg-background flex items-center justify-center px-5">
       <div className="noise-overlay" />
-      <div className="w-full max-w-sm">
+      <div className="w-full max-w-sm relative z-20">
         {/* Header */}
-        <div className="text-center mb-8">
+        <div className="text-center mb-8 login-stagger">
           <p className="font-manrope text-[11px] uppercase tracking-[0.18em] font-semibold text-secondary mb-3">
             {isFirstRun ? "Initial First-Run Setup" : "Admin Portal"}
           </p>
@@ -128,7 +138,7 @@ export default function AdminLogin() {
 
         {isFirstRun ? (
           /* First-Run Setup Form */
-          <form onSubmit={handleFirstRunSetup} className="space-y-4">
+          <form onSubmit={handleFirstRunSetup} className="space-y-4 login-stagger">
             <div>
               <label className="block font-manrope text-[11px] uppercase tracking-[0.15em] font-semibold text-muted-foreground mb-1">
                 Café / Restaurant Name
@@ -193,7 +203,7 @@ export default function AdminLogin() {
           </form>
         ) : (
           /* Standard Login Form */
-          <form onSubmit={handleLogin} className="space-y-6">
+          <form onSubmit={handleLogin} className="space-y-6 login-stagger">
             <div>
               <label className="block font-manrope text-[11px] uppercase tracking-[0.15em] font-semibold text-muted-foreground mb-1">
                 Email

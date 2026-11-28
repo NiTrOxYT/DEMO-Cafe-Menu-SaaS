@@ -3,6 +3,7 @@ import { validateEnvironment } from "./lib/envCheck.js";
 import { createApp } from "./app.js";
 import { initSocket } from "./socket.js";
 import { runMigrations } from "./db/migrate.js";
+import { startPrintJobRecoveryLoop } from "./lib/printerClient.js";
 
 const PORT = parseInt(process.env.PORT || "5000", 10);
 
@@ -20,6 +21,9 @@ async function startServer() {
 
     // 3. Initialize Socket.IO
     initSocket(server);
+
+    // 4. Start background reconciliation loop for pending print jobs across restarts
+    startPrintJobRecoveryLoop();
 
     // 4. Start listening
     server.listen(PORT, "0.0.0.0", () => {

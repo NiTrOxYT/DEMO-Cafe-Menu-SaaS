@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
 import { requireAdmin } from "../lib/auth.js";
+import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
 
@@ -35,6 +36,7 @@ router.get("/settings", async (_req: Request, res: Response) => {
       restaurantName: settings.restaurant_name,
       address: settings.address,
       gstin: settings.gstin,
+      phoneNumber: settings.phone_number,
       whatsappNumber: settings.whatsapp_number,
       openingHours: settings.opening_hours,
       logoUrl: settings.logo_url,
@@ -58,6 +60,7 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
       restaurantName,
       address,
       gstin,
+      phoneNumber,
       whatsappNumber,
       openingHours,
       logoUrl,
@@ -75,10 +78,27 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
     if (restaurantName !== undefined) { updates.push(`restaurant_name = $${idx++}`); values.push(restaurantName); }
     if (address !== undefined) { updates.push(`address = $${idx++}`); values.push(address); }
     if (gstin !== undefined) { updates.push(`gstin = $${idx++}`); values.push(gstin); }
+    if (phoneNumber !== undefined) { updates.push(`phone_number = $${idx++}`); values.push(phoneNumber); }
     if (whatsappNumber !== undefined) { updates.push(`whatsapp_number = $${idx++}`); values.push(whatsappNumber); }
     if (openingHours !== undefined) { updates.push(`opening_hours = $${idx++}`); values.push(openingHours); }
-    if (logoUrl !== undefined) { updates.push(`logo_url = $${idx++}`); values.push(logoUrl); }
-    if (bannerUrl !== undefined) { updates.push(`banner_url = $${idx++}`); values.push(bannerUrl); }
+    if (logoUrl !== undefined) {
+      const checked = sanitizeSafeUrl(logoUrl);
+      if (!checked.ok) {
+        res.status(400).json({ error: `Invalid logoUrl: ${checked.error}` });
+        return;
+      }
+      updates.push(`logo_url = $${idx++}`);
+      values.push(checked.value);
+    }
+    if (bannerUrl !== undefined) {
+      const checked = sanitizeSafeUrl(bannerUrl);
+      if (!checked.ok) {
+        res.status(400).json({ error: `Invalid bannerUrl: ${checked.error}` });
+        return;
+      }
+      updates.push(`banner_url = $${idx++}`);
+      values.push(checked.value);
+    }
     if (primaryColor !== undefined) { updates.push(`primary_color = $${idx++}`); values.push(primaryColor); }
     if (tagline !== undefined) { updates.push(`tagline = $${idx++}`); values.push(tagline); }
 
@@ -135,6 +155,7 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
       restaurantName: updated.restaurant_name,
       address: updated.address,
       gstin: updated.gstin,
+      phoneNumber: updated.phone_number,
       whatsappNumber: updated.whatsapp_number,
       openingHours: updated.opening_hours,
       logoUrl: updated.logo_url,

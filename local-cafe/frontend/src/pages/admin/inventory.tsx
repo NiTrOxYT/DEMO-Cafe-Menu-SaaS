@@ -355,7 +355,7 @@ export default function InventoryDashboard() {
       </div>
 
       {/* Date Range & Global Filters */}
-      <Card className="border-border/80 shadow-2xs bg-card/60 backdrop-blur-xs">
+      <Card className="border-border/80 shadow-2xs bg-card/98">
         <CardContent className="p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Date Preset Buttons */}

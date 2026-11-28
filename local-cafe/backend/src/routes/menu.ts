@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { query } from "../db/index.js";
 import { requireAdmin } from "../lib/auth.js";
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
+import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
 
@@ -110,8 +111,8 @@ router.delete("/categories/:id", requireAdmin, async (req: Request, res: Respons
 // MENU ITEMS
 // ==========================================
 
-// GET /api/menu/summary
-router.get("/menu/summary", async (_req: Request, res: Response) => {
+// GET /api/menu/summary (Admin only)
+router.get("/menu/summary", requireAdmin, async (_req: Request, res: Response) => {
   try {
     const itemsRes = await query("SELECT count(*) as total, count(*) FILTER (WHERE available = true) as available FROM menu_items");
     const catRes = await query("SELECT count(*) as total FROM categories");
@@ -308,6 +309,12 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
       return;
     }
 
+    const safeImageUrl = sanitizeSafeUrl(imageUrl);
+    if (!safeImageUrl.ok) {
+      res.status(400).json({ error: `Invalid imageUrl: ${safeImageUrl.error}` });
+      return;
+    }
+
     const qty = Math.max(0, Number(inventoryQuantity) || 0);
     const result = await query(
       `INSERT INTO menu_items (
@@ -323,7 +330,7 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
         name.trim(),
         description || null,
         Number(price),
-        imageUrl || null,
+        safeImageUrl.value,
         Number(categoryId),
         Boolean(available),
         Number(sortOrder),
@@ -384,7 +391,15 @@ router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
     if (name !== undefined) { updates.push(`name = $${idx++}`); values.push(String(name).trim()); }
     if (description !== undefined) { updates.push(`description = $${idx++}`); values.push(description); }
     if (price !== undefined) { updates.push(`price = $${idx++}`); values.push(Number(price)); }
-    if (imageUrl !== undefined) { updates.push(`image_url = $${idx++}`); values.push(imageUrl); }
+    if (imageUrl !== undefined) {
+      const safeImageUrl = sanitizeSafeUrl(imageUrl);
+      if (!safeImageUrl.ok) {
+        res.status(400).json({ error: `Invalid imageUrl: ${safeImageUrl.error}` });
+        return;
+      }
+      updates.push(`image_url = $${idx++}`);
+      values.push(safeImageUrl.value);
+    }
     if (categoryId !== undefined) { updates.push(`category_id = $${idx++}`); values.push(Number(categoryId)); }
     if (available !== undefined) { updates.push(`available = $${idx++}`); values.push(Boolean(available)); }
     if (sortOrder !== undefined) { updates.push(`sort_order = $${idx++}`); values.push(Number(sortOrder)); }

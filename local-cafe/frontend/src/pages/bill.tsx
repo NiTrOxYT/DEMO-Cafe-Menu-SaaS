@@ -1,13 +1,22 @@
-import React from "react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getOrder, getSettings, RestaurantSettings } from "@/lib/api";
 import jsPDF from "jspdf";
 import { Download, ArrowLeft } from "lucide-react";
 import autoTable from "jspdf-autotable";
+import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 
 const BillPage: React.FC = () => {
     const [order, setOrder] = useState<any>(null);
     const [settings, setSettings] = useState<RestaurantSettings | null>(null);
+    const billScopeRef = useRef<HTMLDivElement>(null);
+
+    useGSAP(
+        () => {
+            if (!order) return;
+            animateStaggerIn(".bill-stagger", { y: 14, duration: 0.4, stagger: 0.06 });
+        },
+        { scope: billScopeRef, dependencies: [Boolean(order)] },
+    );
 
     useEffect(() => {
         loadOrder();
@@ -19,10 +28,9 @@ const BillPage: React.FC = () => {
     async function loadOrder() {
         const id = new URLSearchParams(window.location.search).get("id");
         if (!id) return;
-        const token = localStorage.getItem(`orderAccessToken_${id}`) || "";
 
         try {
-            const data = await getOrder(Number(id), token);
+            const data = await getOrder(Number(id), "");
             setOrder(data);
         } catch (err) {
             console.error("Failed to load order for bill:", err);
@@ -214,9 +222,9 @@ const BillPage: React.FC = () => {
         );
     }
     return (
-        <div className="min-h-screen bg-[#FAF8F5] text-[#1F1B18] font-sans pb-24">
+        <div ref={billScopeRef} className="min-h-screen bg-[#FAF8F5] text-[#1F1B18] font-sans pb-24">
             {/* Top App Bar */}
-            <header className="sticky top-0 z-50 flex items-center w-full h-16 px-4 border-b bg-[#FAF8F5]/95 backdrop-blur-md border-[#E8E2D8]">
+            <header className="sticky top-0 z-50 flex items-center w-full h-16 px-4 border-b bg-[#FAF8F5]/98 border-[#E8E2D8]">
                 <button
                     onClick={() => window.history.back()}
                     className="p-2 transition-colors hover:bg-muted/70 rounded-full"
@@ -237,7 +245,7 @@ const BillPage: React.FC = () => {
                 {/* Invoice Card */}
                 <div
                     id="invoice-card"
-                    className="relative overflow-hidden border rounded-2xl bg-white border-[#E8E2D8] shadow-xs"
+                    className="bill-stagger relative overflow-hidden border rounded-2xl bg-white border-[#E8E2D8] shadow-xs"
                 >
                     {/* Decorative Gradient Background */}
                     <div className="absolute inset-0 opacity-20 bg-gradient-to-b from-[#B58428]/15 to-transparent pointer-events-none" />
@@ -381,7 +389,7 @@ const BillPage: React.FC = () => {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="space-y-3">
+                <div className="space-y-3 bill-stagger">
                     <div
                         className={`grid gap-3 ${order.is_paid ? "grid-cols-1" : "grid-cols-2"}`}
                     >

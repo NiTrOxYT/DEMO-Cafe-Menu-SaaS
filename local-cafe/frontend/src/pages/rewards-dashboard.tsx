@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getRewardsMember, claimReward as apiClaimReward } from "@/lib/api";
-import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Gift, Star, Sparkles, Trophy, Coffee } from "lucide-react";
+import { animateStaggerIn, gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
 
 const DARK = "#080706";
 const DARK_CARD = "#141210";
@@ -20,8 +20,25 @@ export default function RewardsDashboard() {
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState(false);
   const [claimed, setClaimed] = useState(false);
+  const rewardsDashRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { loadUser(); }, []);
+
+  useGSAP(
+    () => {
+      if (!user) return;
+      animateStaggerIn(".rewards-dash-stagger", { y: 12, duration: 0.38, stagger: 0.05 });
+      if (!prefersReducedMotion()) {
+        animateStaggerIn(".rewards-star-pill", { y: 8, duration: 0.3, stagger: 0.045, delay: 0.08 });
+        gsap.fromTo(
+          ".rewards-progress-bar",
+          { scaleX: 0 },
+          { scaleX: 1, transformOrigin: "left center", duration: 0.65, ease: "power3.out", delay: 0.2 },
+        );
+      }
+    },
+    { scope: rewardsDashRef, dependencies: [Boolean(user), claimed, user?.stars ?? 0] },
+  );
 
   async function loadUser() {
     try {
@@ -106,7 +123,7 @@ export default function RewardsDashboard() {
   const rewardReady = stars >= MAX_STARS;
 
   return (
-    <div style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-24">
+    <div ref={rewardsDashRef} style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-24">
       {/* Ambient glow */}
       <div
         className="pointer-events-none fixed inset-0 z-0"
@@ -119,8 +136,7 @@ export default function RewardsDashboard() {
       <header
         className="sticky top-0 z-20 flex items-center gap-4 px-5 h-16 border-b"
         style={{
-          background: "rgba(8,7,6,0.85)",
-          backdropFilter: "blur(20px)",
+          background: "rgba(8,7,6,0.96)",
           borderColor: BORDER,
         }}
       >
@@ -149,10 +165,8 @@ export default function RewardsDashboard() {
 
       <div className="relative z-10 max-w-lg mx-auto px-5 pt-6 space-y-5">
         {/* Star card */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="relative overflow-hidden rounded-3xl p-7"
+        <div
+          className="rewards-dash-stagger relative overflow-hidden rounded-3xl p-7"
           style={{
             background: DARK_CARD,
             border: `1px solid rgba(201,169,110,0.2)`,
@@ -178,12 +192,7 @@ export default function RewardsDashboard() {
             </p>
             <div className="flex items-center justify-center gap-2 my-4">
               {Array.from({ length: MAX_STARS }).map((_, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ delay: 0.1 + i * 0.08, type: "spring", stiffness: 300 }}
-                >
+                <div key={i} className="rewards-star-pill">
                   {i < stars ? (
                     <div
                       className="w-10 h-10 rounded-xl flex items-center justify-center"
@@ -199,7 +208,7 @@ export default function RewardsDashboard() {
                       <Star size={18} style={{ color: "rgba(255,255,255,0.15)" }} />
                     </div>
                   )}
-                </motion.div>
+                </div>
               ))}
             </div>
             <p className="text-sm" style={{ color: MUTED }}>
@@ -215,12 +224,9 @@ export default function RewardsDashboard() {
               className="h-2 rounded-full overflow-hidden"
               style={{ background: "rgba(255,255,255,0.06)" }}
             >
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${Math.min(progress, 100)}%` }}
-                transition={{ duration: 0.8, ease: "easeOut", delay: 0.4 }}
-                className="h-full rounded-full"
-                style={{ background: GOLD_GRADIENT }}
+              <div
+                className="rewards-progress-bar h-full rounded-full"
+                style={{ width: `${Math.min(progress, 100)}%`, background: GOLD_GRADIENT }}
               />
             </div>
             <div className="flex justify-between mt-2">
@@ -230,15 +236,10 @@ export default function RewardsDashboard() {
               </span>
             </div>
           </div>
-        </motion.div>
+        </div>
 
         {/* Stats */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15 }}
-          className="grid grid-cols-2 gap-3"
-        >
+        <div className="rewards-dash-stagger grid grid-cols-2 gap-3">
           {[
             { icon: <Coffee size={16} />, label: "Visits", value: user.total_visits || 0 },
             { icon: <Trophy size={16} />, label: "Rewards claimed", value: user.rewards_claimed || 0 },
@@ -260,16 +261,12 @@ export default function RewardsDashboard() {
               <p className="text-xs" style={{ color: MUTED }}>{stat.label}</p>
             </div>
           ))}
-        </motion.div>
+        </div>
 
         {/* Claim / earn more */}
-        <AnimatePresence mode="wait">
+        <div className="rewards-dash-stagger">
           {claimed ? (
-            <motion.div
-              key="claimed"
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
+            <div
               className="rounded-2xl p-7 text-center"
               style={{
                 background: "rgba(52,211,153,0.1)",
@@ -283,14 +280,10 @@ export default function RewardsDashboard() {
               <p className="text-sm" style={{ color: MUTED }}>
                 Show this to your server to enjoy 10% off.
               </p>
-            </motion.div>
+            </div>
           ) : rewardReady ? (
-            <motion.div
-              key="reward"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="rounded-2xl p-6"
+            <div
+              className="relative rounded-2xl p-6"
               style={{ background: DARK_CARD, border: `1px solid rgba(201,169,110,0.3)` }}
             >
               <div
@@ -309,7 +302,7 @@ export default function RewardsDashboard() {
               <button
                 onClick={claimReward}
                 disabled={claiming}
-                className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+                className="w-full py-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 btn-smooth-press hover:brightness-110 disabled:opacity-60"
                 style={{
                   background: GOLD_GRADIENT,
                   color: DARK,
@@ -319,13 +312,9 @@ export default function RewardsDashboard() {
                 <Sparkles size={16} />
                 {claiming ? "Claiming..." : "Claim Reward"}
               </button>
-            </motion.div>
+            </div>
           ) : (
-            <motion.div
-              key="earn"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
+            <div
               className="rounded-2xl p-5"
               style={{ background: "rgba(201,169,110,0.06)", border: `1px solid rgba(201,169,110,0.15)` }}
             >
@@ -345,16 +334,13 @@ export default function RewardsDashboard() {
                   </p>
                 </div>
               </div>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
+        </div>
 
-        <motion.button
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.35 }}
+        <button
           onClick={() => (window.location.href = "/")}
-          className="w-full py-3.5 rounded-xl font-semibold text-sm transition-all hover:opacity-80"
+          className="rewards-dash-stagger w-full py-3.5 rounded-xl font-semibold text-sm btn-smooth-press hover:opacity-80"
           style={{
             background: "rgba(255,255,255,0.04)",
             border: `1px solid ${BORDER}`,
@@ -362,7 +348,7 @@ export default function RewardsDashboard() {
           }}
         >
           Back to Menu
-        </motion.button>
+        </button>
       </div>
     </div>
   );

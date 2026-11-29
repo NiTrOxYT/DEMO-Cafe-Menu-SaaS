@@ -91,10 +91,10 @@ export const LocationGate: React.FC<LocationGateProps> = ({
           {status === "checking" && (
             <>
               <h2 className="text-xl font-serif font-semibold text-[#1F2D24] mb-2">
-                Verifying Café Proximity
+                Starting Table Session
               </h2>
               <p className="text-sm text-[#766B61] leading-relaxed max-w-xs">
-                Confirming you are seated at {restaurantName} to display our live menu and table ordering.
+                Preparing your live menu and dining session at {restaurantName}.
               </p>
             </>
           )}
@@ -164,10 +164,10 @@ export const LocationGate: React.FC<LocationGateProps> = ({
           {status === "error" && (
             <>
               <h2 className="text-xl font-serif font-semibold text-[#1F2D24] mb-2">
-                Proximity Check Unavailable
+                Unable to Start Session
               </h2>
               <p className="text-sm text-[#766B61] leading-relaxed mb-6">
-                {errorMessage || "Unable to confirm device proximity. Please check your network and GPS connection."}
+                {errorMessage || "Unable to connect right now. Please check your internet connection and tap Try Again."}
               </p>
             </>
           )}
@@ -205,10 +205,8 @@ export const LocationGate: React.FC<LocationGateProps> = ({
               />
               <span>
                 {status === "checking"
-                  ? "Checking location…"
-                  : status === "denied"
-                    ? "Request Location Access Again"
-                    : "Try Again"}
+                  ? "Connecting…"
+                  : "Try Again"}
               </span>
             </Button>
           </div>

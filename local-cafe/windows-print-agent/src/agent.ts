@@ -111,6 +111,8 @@ export class PrintAgentDaemon {
       }
     }
 
+    this.printer.warmup();
+
     await this.jobProcessor.recoverCrashedInFlightJobs();
 
     this.heartbeatTimer = setInterval(() => {
@@ -129,7 +131,7 @@ export class PrintAgentDaemon {
       const backoffFactor = Math.min(8, Math.pow(2, this.consecutiveNetworkFailures));
       const delay = this.consecutiveNetworkFailures > 0
         ? Math.min(30_000, this.config.pollingIntervalMs * backoffFactor)
-        : this.config.pollingIntervalMs;
+        : 50;
       this.pollTimer = setTimeout(() => {
         this.pollCycle().finally(scheduleNextPoll);
       }, delay);
@@ -144,7 +146,7 @@ export class PrintAgentDaemon {
     this.busyPolling = true;
     try {
       await this.jobProcessor.flushPendingAcks();
-      const jobs = await this.apiClient.claimJobs(5);
+      const jobs = await this.apiClient.claimJobs(5, 20000);
       this.setBackendConnected(true);
       this.consecutiveNetworkFailures = 0;
 
@@ -189,6 +191,7 @@ export class PrintAgentDaemon {
     }
 
     await this.jobProcessor.flushPendingAcks().catch(() => {});
+    this.printer.close();
     this.logger.info("Windows print agent stopped cleanly");
   }
 }

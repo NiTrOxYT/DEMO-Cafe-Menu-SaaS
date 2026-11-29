@@ -1,6 +1,35 @@
 import { query } from "../db/index.js";
 import { broadcastPrintJobUpdated } from "../socket.js";
 
+const jobWaiters = new Set<() => void>();
+
+export function notifyPrintAgentJobReady(): void {
+  if (jobWaiters.size === 0) return;
+  const waiters = Array.from(jobWaiters);
+  jobWaiters.clear();
+  for (const wake of waiters) wake();
+}
+
+export function waitForPrintAgentJob(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (timeoutMs <= 0 || signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (woken: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      jobWaiters.delete(onWake);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(woken);
+    };
+    const onWake = () => finish(true);
+    const onAbort = () => finish(false);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    jobWaiters.add(onWake);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export interface PrinterServiceStatus {
   serviceOnline: boolean;
   driver?: string;
@@ -117,6 +146,7 @@ export async function dispatchPrintJob(jobRow: {
   // When an outbound Windows Print Agent is registered (recommended for cloud-hosted Docker + café PC),
   // keep the job PENDING in PostgreSQL for the agent's HTTPS poller instead of pushing to host.docker.internal.
   if (process.env.DISABLE_LEGACY_PRINTER_PUSH === "true" || (await hasRegisteredOutboundAgents())) {
+    notifyPrintAgentJobReady();
     return {
       status: "PENDING",
       printerName: jobRow.printer_name,
@@ -220,6 +250,9 @@ export async function applyJobStatusToDb(
     );
   }
   if (job) {
+    if (result.status === "PENDING") {
+      notifyPrintAgentJobReady();
+    }
     broadcastPrintJobUpdated(job);
   }
   return job;

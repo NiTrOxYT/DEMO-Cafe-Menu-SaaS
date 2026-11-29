@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { Router, Request, Response, NextFunction } from "express";
 import { pool, query } from "../db/index.js";
-import { applyJobStatusToDb, reconcileStaleProcessingJobs } from "../lib/printerClient.js";
+import { applyJobStatusToDb, reconcileStaleProcessingJobs, waitForPrintAgentJob } from "../lib/printerClient.js";
 
 const router = Router();
 
@@ -196,10 +196,7 @@ router.get("/jobs/pending", requirePrintAgent, async (_req: Request, res: Respon
   }
 });
 
-// POST /api/print-agent/jobs/claim - Atomically claims PENDING -> PROCESSING jobs
-router.post("/jobs/claim", requirePrintAgent, async (req: Request, res: Response) => {
-  const agent = (req as any).printAgent;
-  const limit = Math.min(10, Math.max(1, parseInt(String(req.body?.limit || "5"), 10)));
+async function claimPendingJobs(agentId: string, limit: number) {
   const client = await pool.connect();
 
   try {
@@ -228,7 +225,7 @@ router.post("/jobs/claim", requirePrintAgent, async (req: Request, res: Response
        FROM next_jobs
        WHERE pj.id = next_jobs.id
        RETURNING pj.*`,
-      [limit, agent.agent_id],
+      [limit, agentId],
     );
 
     // Update kot_records status to PROCESSING for first-time KOT jobs
@@ -242,7 +239,7 @@ router.post("/jobs/claim", requirePrintAgent, async (req: Request, res: Response
 
     await client.query("COMMIT");
 
-    const jobs = claimRes.rows.map((job) => ({
+    return claimRes.rows.map((job) => ({
       id: job.id,
       idempotencyKey: job.idempotency_key,
       printType: job.print_type,
@@ -257,13 +254,44 @@ router.post("/jobs/claim", requirePrintAgent, async (req: Request, res: Response
       payloadJson: job.escpos_payload ? null : (job.payload_json || null),
       createdAt: job.created_at,
     }));
-
-    res.json({ jobs });
-  } catch (err: any) {
+  } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    res.status(500).json({ error: "Failed to claim print jobs", details: err.message });
+    throw err;
   } finally {
     client.release();
+  }
+}
+
+// POST /api/print-agent/jobs/claim - Atomically claims PENDING -> PROCESSING jobs (supports long-polling via waitMs)
+router.post("/jobs/claim", requirePrintAgent, async (req: Request, res: Response) => {
+  const agent = (req as any).printAgent;
+  const limit = Math.min(10, Math.max(1, parseInt(String(req.body?.limit || "5"), 10)));
+  const waitMs = Math.min(20000, Math.max(0, parseInt(String(req.body?.waitMs || "0"), 10) || 0));
+
+  try {
+    let jobs = await claimPendingJobs(agent.agent_id, limit);
+
+    if (jobs.length === 0 && waitMs > 0) {
+      const ac = new AbortController();
+      const onClose = () => ac.abort();
+      res.on("close", onClose);
+      try {
+        const woken = await waitForPrintAgentJob(waitMs, ac.signal);
+        if (woken && !ac.signal.aborted && !res.writableEnded) {
+          jobs = await claimPendingJobs(agent.agent_id, limit);
+        }
+      } finally {
+        res.off("close", onClose);
+      }
+    }
+
+    if (!res.writableEnded) {
+      res.json({ jobs });
+    }
+  } catch (err: any) {
+    if (!res.writableEnded) {
+      res.status(500).json({ error: "Failed to claim print jobs", details: err.message });
+    }
   }
 });
 

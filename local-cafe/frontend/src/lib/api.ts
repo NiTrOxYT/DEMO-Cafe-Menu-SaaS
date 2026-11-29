@@ -7,6 +7,11 @@ export interface Category {
   sort_order: number;
 }
 
+export interface MenuItemSize {
+  label: string;
+  price: number;
+}
+
 export interface MenuItem {
   id: number;
   name: string;
@@ -28,6 +33,7 @@ export interface MenuItem {
   inventoryUnit?: string;
   lowStockThreshold?: number;
   stockStatus?: "in_stock" | "low_stock" | "out_of_stock" | "untracked";
+  sizes?: MenuItemSize[];
 }
 
 export interface RestaurantSettings {
@@ -94,6 +100,7 @@ export interface TableSession {
   tableNumber: string;
   partySize: number;
   status: "active" | "finished" | "closed";
+  joinCode?: string | null;
   createdAt: string;
 }
 
@@ -103,6 +110,7 @@ export interface TableSessionStatusResponse {
   membersCount?: number;
   isFull?: boolean;
   isMember?: boolean;
+  requiresJoinCode?: boolean;
   member?: {
     id: number;
     isFirstGuest: boolean;
@@ -115,6 +123,7 @@ export interface ActiveTableSessionSummary {
   tableNumber: string;
   partySize: number;
   status: string;
+  joinCode?: string | null;
   createdAt: string;
   membersCount: number;
   ordersCount: number;
@@ -189,13 +198,49 @@ export interface ValidateOfferResponse {
   currentSubtotal?: number;
 }
 
+let inMemoryCustomerToken: string | null = null;
+const CUSTOMER_TOKEN_STORAGE_KEY = "local_cafe_customer_token";
+
+export function setCustomerAccessToken(token: string | null) {
+  inMemoryCustomerToken = token;
+  if (typeof window !== "undefined") {
+    try {
+      if (token) {
+        sessionStorage.setItem(CUSTOMER_TOKEN_STORAGE_KEY, token);
+      } else {
+        sessionStorage.removeItem(CUSTOMER_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors in restricted webviews
+    }
+  }
+}
+
+export function getCustomerAccessToken(): string | null {
+  if (inMemoryCustomerToken) return inMemoryCustomerToken;
+  if (typeof window !== "undefined") {
+    try {
+      const saved = sessionStorage.getItem(CUSTOMER_TOKEN_STORAGE_KEY);
+      if (saved) {
+        inMemoryCustomerToken = saved;
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  const customerToken = getCustomerAccessToken();
   const res = await fetch(url, {
     ...options,
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      ...(customerToken ? { "x-customer-token": customerToken } : {}),
       ...options.headers,
     },
   });
@@ -481,25 +526,40 @@ export async function createTableSession(
   tableNumber: string,
   partySize: number,
   guestName?: string
-): Promise<{ session: TableSession; guestToken: string; member: any; membersCount: number }> {
-  return request(`/api/tables/${encodeURIComponent(tableNumber)}/session`, {
-    method: "POST",
-    body: JSON.stringify({ partySize, guestName }),
-  });
+): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number }> {
+  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number }>(
+    `/api/tables/${encodeURIComponent(tableNumber)}/session`,
+    {
+      method: "POST",
+      body: JSON.stringify({ partySize, guestName }),
+    },
+  );
+  if (data.customerToken) {
+    setCustomerAccessToken(data.customerToken);
+  }
+  return data;
 }
 
 export async function joinTableSession(
   tableNumber: string,
   guestToken?: string,
-  guestName?: string
-): Promise<{ session: TableSession; guestToken: string; member: any; membersCount: number; alreadyMember?: boolean }> {
+  guestName?: string,
+  joinCode?: string
+): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; alreadyMember?: boolean }> {
   const headers: Record<string, string> = {};
   if (guestToken) headers["x-guest-token"] = guestToken;
-  return request(`/api/tables/${encodeURIComponent(tableNumber)}/session/join`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ guestName }),
-  });
+  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; alreadyMember?: boolean }>(
+    `/api/tables/${encodeURIComponent(tableNumber)}/session/join`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ guestName, joinCode }),
+    },
+  );
+  if (data.customerToken) {
+    setCustomerAccessToken(data.customerToken);
+  }
+  return data;
 }
 
 export async function getSessionOrders(sessionId: number, guestToken?: string): Promise<Order[]> {
@@ -692,6 +752,14 @@ export function useCreateCategory(options?: { mutation?: any }) {
   return useMutation({
     mutationFn: ({ data }: { data: { name: string; sortOrder?: number } }) =>
       createCategory(data.name, data.sortOrder),
+    ...options?.mutation,
+  });
+}
+
+export function useUpdateCategory(options?: { mutation?: any }) {
+  return useMutation({
+    mutationFn: ({ id, data }: { id: number; data: Partial<Category> }) =>
+      updateCategory(id, data),
     ...options?.mutation,
   });
 }
@@ -1214,14 +1282,19 @@ export function useLocationStatus() {
 }
 
 export async function verifyCustomerLocation(coords: {
-  latitude: number;
-  longitude: number;
+  tableNumber?: string;
+  latitude?: number;
+  longitude?: number;
   accuracy?: number;
-}): Promise<VerifyLocationResponse> {
-  return request<VerifyLocationResponse>("/api/customer/verify-location", {
+} = {}): Promise<VerifyLocationResponse> {
+  const data = await request<VerifyLocationResponse>("/api/customer/verify-location", {
     method: "POST",
     body: JSON.stringify(coords),
   });
+  if (data.token) {
+    setCustomerAccessToken(data.token);
+  }
+  return data;
 }
 
 export async function requestScanLink(payload: {
@@ -1242,10 +1315,14 @@ export async function redeemScanLink(payload: {
   longitude?: number;
   accuracy?: number;
 }): Promise<RedeemScanLinkResponse> {
-  return request<RedeemScanLinkResponse>("/api/qr/redeem-scan-link", {
+  const data = await request<RedeemScanLinkResponse>("/api/qr/redeem-scan-link", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  if (data.token) {
+    setCustomerAccessToken(data.token);
+  }
+  return data;
 }
 
 // ==========================================

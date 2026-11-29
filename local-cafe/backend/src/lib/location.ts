@@ -167,18 +167,20 @@ export interface CustomerAccessPayload {
   type: "customer_location_verified";
   tableNumber: string | null;
   verifiedAt: number;
+  sessionNonce?: string;
 }
 
 /**
- * Signs an opaque short-lived customer access token (30-minute validity).
+ * Signs a unique dynamic customer session token (4-hour validity).
  */
 export function signCustomerAccessToken(tableNumber?: string | null): string {
   const payload: CustomerAccessPayload = {
     type: "customer_location_verified",
     tableNumber: tableNumber ? String(tableNumber).trim() : null,
     verifiedAt: Date.now(),
+    sessionNonce: crypto.randomBytes(12).toString("hex"),
   };
-  return jwt.sign(payload, requireJwtSecret(), { algorithm: "HS256", expiresIn: "30m" });
+  return jwt.sign(payload, requireJwtSecret(), { algorithm: "HS256", expiresIn: "4h" });
 }
 
 /**
@@ -205,7 +207,7 @@ export function setCustomerAccessCookie(res: Response, token: string) {
     secure: isHttpsCookie(),
     sameSite: "lax",
     path: "/",
-    maxAge: 30 * 60 * 1000, // 30 minutes
+    maxAge: 4 * 60 * 60 * 1000, // 4 hours
   });
 }
 
@@ -233,28 +235,7 @@ export async function requireCustomerLocationOrAdmin(
     return next();
   }
 
-  // 2. Check for fresh coordinates sent via headers (re-verifies on sensitive actions)
-  const headerLat = req.headers["x-customer-lat"];
-  const headerLon = req.headers["x-customer-lng"];
-  const headerAcc = req.headers["x-customer-acc"];
-
-  if (headerLat !== undefined && headerLon !== undefined) {
-    const locResult = await verifyDeviceLocation(headerLat, headerLon, headerAcc);
-    if (!locResult.valid) {
-      res.status(403).json({
-        error: "LOCATION_REQUIRED",
-        reason: locResult.reason,
-        message: locResult.message,
-        distance: locResult.distance,
-        directionsUrl: locResult.directionsUrl,
-      });
-      return;
-    }
-    // Location is freshly verified
-    return next();
-  }
-
-  // 3. Check for verified customer access token in cookies or header
+  // 2. Check for dynamic customer session access token in cookies or header
   const token =
     req.cookies?.[CUSTOMER_ACCESS_COOKIE] ||
     (req.headers["x-customer-token"] as string) ||
@@ -268,17 +249,11 @@ export async function requireCustomerLocationOrAdmin(
     }
   }
 
-  // 4. Denied access
-  const cafe = await getCafeCoordinates();
+  // 3. Denied access
   res.status(403).json({
-    error: "LOCATION_REQUIRED",
-    reason: cafe.isConfigured ? "LOCATION_REQUIRED" : "NOT_CONFIGURED",
-    message: cafe.isConfigured
-      ? "Please visit our café to see the menu."
-      : "Café coordinates are not yet configured. Please ask staff for assistance.",
-    directionsUrl: cafe.isConfigured
-      ? `https://www.google.com/maps/dir/?api=1&destination=${cafe.latitude},${cafe.longitude}`
-      : undefined,
+    error: "SESSION_TOKEN_REQUIRED",
+    reason: "SESSION_TOKEN_REQUIRED",
+    message: "Please scan the table QR code to start a dining session.",
   });
 }
 

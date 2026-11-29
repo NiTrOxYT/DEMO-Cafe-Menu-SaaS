@@ -545,12 +545,13 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       return;
     }
 
+    const isAdmin = isAdminRequest(req);
     let resolvedSessionId: number | null = null;
     let resolvedGuestMemberId: number | null = null;
     let resolvedTableNumber = tableNumber ? String(tableNumber).trim() : (tableId ? String(tableId).trim() : null);
 
-    // If explicit sessionId is provided in request body
-    if (bodySessionId) {
+    // If explicit sessionId is provided by Admin, allow linking directly
+    if (bodySessionId && isAdmin) {
       const sessRes = await client.query(
         `SELECT id, table_number, status FROM table_sessions WHERE id = $1`,
         [Number(bodySessionId)]
@@ -567,7 +568,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       resolvedTableNumber = sessRes.rows[0].table_number;
     }
 
-    // If guest token is provided, verify active session membership
+    // If guest token is provided, verify active session membership and table binding
     if (guestToken) {
       const hash = hashGuestToken(guestToken);
       const memberRes = await client.query(
@@ -588,12 +589,31 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
         res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
         return;
       }
+      if (resolvedTableNumber && String(member.table_number) !== String(resolvedTableNumber)) {
+        res.status(403).json({
+          error: "Your session belongs to a different table. Please switch to your own table before ordering.",
+          code: "TABLE_MISMATCH",
+        });
+        return;
+      }
 
       resolvedSessionId = member.session_id;
       resolvedGuestMemberId = member.id;
       resolvedTableNumber = member.table_number;
-    } else if (!resolvedSessionId && resolvedTableNumber) {
-      // If no guest token but table has an active session, link order to the active session ID
+    } else if (!isAdmin && resolvedTableNumber) {
+      // Never allow outsiders without a verified guest token to piggyback onto an active table session
+      const activeSessionRes = await client.query(
+        `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
+        [resolvedTableNumber]
+      );
+      if (activeSessionRes.rows.length > 0) {
+        res.status(403).json({
+          error: `Table ${resolvedTableNumber} already has an active dining session. Enter the 4-digit Table Code from your companion's phone to join before ordering.`,
+          code: "SESSION_JOIN_REQUIRED",
+        });
+        return;
+      }
+    } else if (isAdmin && !resolvedSessionId && resolvedTableNumber) {
       const activeSessionRes = await client.query(
         `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
         [resolvedTableNumber]

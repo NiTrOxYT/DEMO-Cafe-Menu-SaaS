@@ -17,6 +17,7 @@ import {
   useUpdateMenuItem,
   useDeleteMenuItem,
   useCreateCategory,
+  useUpdateCategory,
   useDeleteCategory,
   useListOrders,
   useGetSettings,
@@ -168,6 +169,9 @@ function ImageUploadField({
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(getImageSrc(value));
+  React.useEffect(() => {
+    setPreview(getImageSrc(value));
+  }, [value]);
   const { uploadFile, isUploading, progress } = useUpload({
     onSuccess: (res) => {
       onChange(res.objectPath);
@@ -258,7 +262,9 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [itemDialogOpen, setItemDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<any>(null);
+  const [itemSizes, setItemSizes] = useState<{ label: string; price: string }[]>([]);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<{ id: number; name: string; sort_order: number } | null>(null);
   const [newOrderPopup, setNewOrderPopup] = useState(false);
   const [latestOrder, setLatestOrder] = useState<any>(null);
   // const [audioEnabled, setAudioEnabled] = useState(false);
@@ -298,6 +304,7 @@ export default function AdminDashboard() {
   const createItemMutation = useCreateMenuItem();
   const updateItemMutation = useUpdateMenuItem();
   const createCategoryMutation = useCreateCategory();
+  const updateCategoryMutation = useUpdateCategory();
   const deleteCategoryMutation = useDeleteCategory();
 
   const itemForm = useForm<MenuItemFormValues>({
@@ -472,6 +479,14 @@ export default function AdminDashboard() {
       inventoryUnit: item.inventoryUnit || "portions",
       lowStockThreshold: item.lowStockThreshold ?? 5,
     });
+    setItemSizes(
+      Array.isArray(item.sizes)
+        ? item.sizes.map((s: any) => ({
+            label: String(s.label || ""),
+            price: String(s.price ?? ""),
+          }))
+        : [],
+    );
     setItemDialogOpen(true);
   };
 
@@ -493,14 +508,19 @@ export default function AdminDashboard() {
       inventoryUnit: "portions",
       lowStockThreshold: 5,
     });
+    setItemSizes([]);
     setItemDialogOpen(true);
   };
 
   const onItemSubmit = (data: MenuItemFormValues) => {
+    const cleanedSizes = itemSizes
+      .map((s) => ({ label: s.label.trim(), price: Number(s.price) }))
+      .filter((s) => s.label.length > 0 && Number.isFinite(s.price) && s.price >= 0);
     const payload = {
       ...data,
       imageUrl: data.imageUrl || undefined,
       description: data.description || undefined,
+      sizes: cleanedSizes,
     };
     if (editingItem) {
       updateItemMutation.mutate(
@@ -537,9 +557,43 @@ export default function AdminDashboard() {
     }
   };
 
+  const openNewCategoryDialog = () => {
+    setEditingCategory(null);
+    categoryForm.reset({ name: "", sortOrder: 0 });
+    setCategoryDialogOpen(true);
+  };
+
+  const openEditCategoryDialog = (category: { id: number; name: string; sort_order: number }) => {
+    setEditingCategory(category);
+    categoryForm.reset({ name: category.name, sortOrder: category.sort_order ?? 0 });
+    setCategoryDialogOpen(true);
+  };
+
   const onCategorySubmit = (data: CategoryFormValues) => {
+    const trimmedName = data.name.trim();
+    if (editingCategory) {
+      updateCategoryMutation.mutate(
+        { id: editingCategory.id, data: { name: trimmedName, sort_order: data.sortOrder } },
+        {
+          onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: getListCategoriesQueryKey() });
+            queryClient.invalidateQueries({ queryKey: getListMenuItemsQueryKey() });
+            queryClient.invalidateQueries({ queryKey: getGetMenuSummaryQueryKey() });
+            setCategoryDialogOpen(false);
+            setEditingCategory(null);
+            categoryForm.reset();
+            toast({ description: "Category updated" });
+          },
+          onError: (err: any) => {
+            toast({ variant: "destructive", title: "Failed to update category", description: err?.message });
+          },
+        },
+      );
+      return;
+    }
+
     createCategoryMutation.mutate(
-      { data: { name: data.name ?? "", sortOrder: data.sortOrder } },
+      { data: { name: trimmedName, sortOrder: data.sortOrder } },
       {
         onSuccess: () => {
           queryClient.invalidateQueries({
@@ -607,7 +661,7 @@ export default function AdminDashboard() {
       {/* Header */}
       <header className="border-b border-border/80 bg-card/98 sticky top-0 z-20 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="flex shrink-0 items-center gap-2">
               <img
                 src="/kusum-kunja-cafe-logo.png"
@@ -618,7 +672,7 @@ export default function AdminDashboard() {
                 Kusum Kunja Café
               </h1>
             </div>
-            <nav className="hidden 2xl:flex items-center gap-0.5">
+            <nav className="hidden 2xl:flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto scrollbar-none">
               {NAV_ITEMS.map(({ tab, label, icon }) => (
                 <button
                   key={tab}
@@ -639,8 +693,11 @@ export default function AdminDashboard() {
               ))}
             </nav>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden 2xl:block text-xs font-medium text-muted-foreground px-2.5 py-1 rounded-md bg-muted/50 border border-border/60">
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              title={me.email}
+              className="hidden 2xl:block max-w-[165px] truncate text-xs font-medium text-muted-foreground px-2.5 py-1 rounded-md bg-muted/50 border border-border/60"
+            >
               {me.email}
             </span>
             <Button
@@ -673,34 +730,6 @@ export default function AdminDashboard() {
       </header>
 
       <main ref={adminMainRef} className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
-        {/* Location Gate Setup Alert */}
-        {settings && (!settings.hasLocationConfigured || settings.latitude == null || settings.longitude == null) && (
-          <div className="mb-6 rounded-2xl border border-amber-300 bg-amber-50/90 p-4 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="rounded-xl bg-amber-100 p-2 text-amber-800 shrink-0">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-amber-900">
-                    Location Gate Not Configured — Customer Ordering Locked
-                  </h3>
-                  <p className="text-xs text-amber-800/90 mt-0.5 max-w-2xl">
-                    Customers must be within 50 metres of the café to view the menu and place orders. Because café coordinates are not set, customer access is currently locked.
-                  </p>
-                </div>
-              </div>
-              <Button
-                size="sm"
-                className="bg-amber-800 hover:bg-amber-900 text-white shrink-0"
-                onClick={() => setActiveTab("settings")}
-              >
-                <MapPin className="mr-1.5 h-3.5 w-3.5" />
-                Configure Coordinates
-              </Button>
-            </div>
-          </div>
-        )}
 
         {/* OVERVIEW */}
         {activeTab === "overview" && (
@@ -1028,20 +1057,88 @@ export default function AdminDashboard() {
                           name="imageUrl"
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Image URL</FormLabel>
-
+                              <FormLabel>Item Image</FormLabel>
                               <FormControl>
-                                <Input
-                                  placeholder="https://example.com/image.jpg"
-                                  {...field}
-                                  value={field.value ?? ""}
-                                />
+                                <div className="space-y-2">
+                                  <ImageUploadField
+                                    value={field.value ?? ""}
+                                    onChange={field.onChange}
+                                  />
+                                  <Input
+                                    placeholder="Or paste image URL (https://...)"
+                                    {...field}
+                                    value={field.value ?? ""}
+                                  />
+                                </div>
                               </FormControl>
-
                               <FormMessage />
                             </FormItem>
                           )}
                         />
+                        <div className="space-y-2 rounded-lg border p-3">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-sm font-medium">Size Options (Optional)</span>
+                              <p className="text-xs text-muted-foreground">
+                                Add sizes like Regular / Large or Half / Full with their own prices.
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setItemSizes((prev) => [...prev, { label: "", price: "" }])
+                              }
+                            >
+                              <Plus className="h-3.5 w-3.5 mr-1" /> Add Size
+                            </Button>
+                          </div>
+                          {itemSizes.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              {itemSizes.map((sz, idx) => (
+                                <div key={idx} className="flex items-center gap-2">
+                                  <Input
+                                    placeholder="Size (e.g. Regular)"
+                                    value={sz.label}
+                                    onChange={(e) =>
+                                      setItemSizes((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, label: e.target.value } : row,
+                                        ),
+                                      )
+                                    }
+                                  />
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    placeholder="Price (₹)"
+                                    className="w-28"
+                                    value={sz.price}
+                                    onChange={(e) =>
+                                      setItemSizes((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, price: e.target.value } : row,
+                                        ),
+                                      )
+                                    }
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() =>
+                                      setItemSizes((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                  >
+                                    <X className="h-4 w-4 text-muted-foreground" />
+                                  </Button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                         <div className="grid grid-cols-3 gap-3">
                           <FormField
                             control={itemForm.control}
@@ -1272,6 +1369,13 @@ export default function AdminDashboard() {
                               </TableCell>
                               <TableCell className="text-sm font-semibold">
                                 ₹{Number(item.price).toFixed(0)}
+                                {Array.isArray((item as any).sizes) && (item as any).sizes.length > 0 && (
+                                  <div className="text-[11px] font-normal text-muted-foreground mt-0.5">
+                                    {(item as any).sizes
+                                      .map((s: any) => `${s.label} ₹${Number(s.price).toFixed(0)}`)
+                                      .join(" · ")}
+                                  </div>
+                                )}
                               </TableCell>
                               <TableCell className="hidden sm:table-cell">
                                 <div className="flex gap-1">
@@ -1354,17 +1458,20 @@ export default function AdminDashboard() {
                 </h2>
                 <Dialog
                   open={categoryDialogOpen}
-                  onOpenChange={setCategoryDialogOpen}
+                  onOpenChange={(open) => {
+                    setCategoryDialogOpen(open);
+                    if (!open) setEditingCategory(null);
+                  }}
                 >
                   <DialogTrigger asChild>
-                    <Button variant="outline" size="sm">
+                    <Button variant="outline" size="sm" onClick={openNewCategoryDialog}>
                       <Plus className="h-4 w-4 mr-1" />
                       New
                     </Button>
                   </DialogTrigger>
                   <DialogContent className="sm:max-w-[380px]">
                     <DialogHeader>
-                      <DialogTitle>Add Category</DialogTitle>
+                      <DialogTitle>{editingCategory ? "Edit Category" : "Add Category"}</DialogTitle>
                     </DialogHeader>
                     <Form {...categoryForm}>
                       <form
@@ -1400,12 +1507,12 @@ export default function AdminDashboard() {
                         <Button
                           type="submit"
                           className="w-full"
-                          disabled={createCategoryMutation.isPending}
+                          disabled={createCategoryMutation.isPending || updateCategoryMutation.isPending}
                         >
-                          {createCategoryMutation.isPending ? (
+                          {(createCategoryMutation.isPending || updateCategoryMutation.isPending) ? (
                             <Loader2 className="h-4 w-4 animate-spin mr-2" />
                           ) : null}
-                          Create
+                          {editingCategory ? "Save Changes" : "Create"}
                         </Button>
                       </form>
                     </Form>
@@ -1423,19 +1530,30 @@ export default function AdminDashboard() {
                             {c.name}
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
-                              onClick={() => handleDeleteCategory(c.id)}
-                              disabled={
-                                deleteCategoryMutation.isPending &&
-                                (deleteCategoryMutation.variables as any)
-                                  ?.id === c.id
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7"
+                                onClick={() => openEditCategoryDialog(c)}
+                                title="Edit category"
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                onClick={() => handleDeleteCategory(c.id)}
+                                disabled={
+                                  deleteCategoryMutation.isPending &&
+                                  (deleteCategoryMutation.variables as any)
+                                    ?.id === c.id
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}

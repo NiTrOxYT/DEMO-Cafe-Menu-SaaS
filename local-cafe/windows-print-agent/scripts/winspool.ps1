@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("status", "list", "print")]
+    [ValidateSet("status", "list", "print", "worker")]
     [string]$Action,
 
     [string]$PrinterName = "",
@@ -36,7 +36,7 @@ function Resolve-TargetPrinter([string]$RequestedName) {
     return $printers[0]
 }
 
-function Test-PrinterOnline($Printer) {
+function Test-PrinterOnline($Printer, [bool]$CheckUsbPnp = $true) {
     if ($null -eq $Printer) {
         return @{ online = $false; usbConnected = $false; reason = "Printer not found in Windows Printers & Scanners" }
     }
@@ -51,7 +51,7 @@ function Test-PrinterOnline($Printer) {
         return @{ online = $false; usbConnected = (-not $isUsb); reason = "Windows Spooler reports printer offline" }
     }
 
-    if ($isUsb) {
+    if ($isUsb -and $CheckUsbPnp) {
         $usbPrintDevices = @(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object {
             ($_.PNPDeviceID -match '^USBPRINT\\') -or ($_.Service -eq 'usbprint')
         })
@@ -64,60 +64,9 @@ function Test-PrinterOnline($Printer) {
     return @{ online = $true; usbConnected = $true; reason = "Ready" }
 }
 
-if ($Action -eq "list") {
-    $all = @(Get-CimInstance -ClassName Win32_Printer -ErrorAction SilentlyContinue | ForEach-Object {
-        $check = Test-PrinterOnline $_
-        @{
-            name = $_.Name
-            portName = $_.PortName
-            driverName = $_.DriverName
-            isDefault = [bool]$_.Default
-            workOffline = [bool]$_.WorkOffline
-            printerStatus = [int]$_.PrinterStatus
-            usbConnected = [bool]$check.usbConnected
-            online = [bool]$check.online
-            reason = $check.reason
-        }
-    })
-    @{ printers = $all } | ConvertTo-Json -Depth 4 -Compress
-    exit 0
-}
-
-$target = Resolve-TargetPrinter $PrinterName
-$statusCheck = Test-PrinterOnline $target
-
-if ($Action -eq "status") {
-    @{
-        online = [bool]$statusCheck.online
-        reason = $statusCheck.reason
-        printerName = if ($target) { $target.Name } else { $PrinterName }
-        portName = if ($target) { $target.PortName } else { $null }
-        driverName = if ($target) { $target.DriverName } else { $null }
-    } | ConvertTo-Json -Depth 3 -Compress
-    exit 0
-}
-
-if ($Action -eq "print") {
-    if ($null -eq $target) {
-        @{ ok = $false; error = "Configured printer '$PrinterName' was not found." } | ConvertTo-Json -Compress
-        exit 0
-    }
-    if (-not $statusCheck.online) {
-        @{ ok = $false; error = "Printer '$($target.Name)' is offline: $($statusCheck.reason)" } | ConvertTo-Json -Compress
-        exit 0
-    }
-    if ([string]::IsNullOrWhiteSpace($PayloadFile) -or -not (Test-Path -LiteralPath $PayloadFile)) {
-        @{ ok = $false; error = "Payload file missing: $PayloadFile" } | ConvertTo-Json -Compress
-        exit 0
-    }
-
-    $bytes = [System.IO.File]::ReadAllBytes($PayloadFile)
-    if ($bytes.Length -eq 0) {
-        @{ ok = $false; error = "Payload file is empty." } | ConvertTo-Json -Compress
-        exit 0
-    }
-
-    Add-Type -TypeDefinition @"
+function Ensure-RawPrinterHelper {
+    if (-not ("RawPrinterHelper" -as [type])) {
+        Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 
@@ -188,12 +137,97 @@ public class RawPrinterHelper {
     }
 }
 "@
+    }
+}
 
-    [RawPrinterHelper]::SendBytes($target.Name, $bytes, $DocName)
-    @{
-        ok = $true
-        printerName = $target.Name
-        bytesWritten = $bytes.Length
-    } | ConvertTo-Json -Depth 3 -Compress
+function Invoke-WinspoolAction([string]$Act, [string]$ReqPrinter, [string]$ReqPayloadFile, [string]$ReqDocName) {
+    if ($Act -eq "list") {
+        $all = @(Get-CimInstance -ClassName Win32_Printer -ErrorAction SilentlyContinue | ForEach-Object {
+            $check = Test-PrinterOnline $_ $true
+            @{
+                name = $_.Name
+                portName = $_.PortName
+                driverName = $_.DriverName
+                isDefault = [bool]$_.Default
+                workOffline = [bool]$_.WorkOffline
+                printerStatus = [int]$_.PrinterStatus
+                usbConnected = [bool]$check.usbConnected
+                online = [bool]$check.online
+                reason = $check.reason
+            }
+        })
+        return @{ printers = $all }
+    }
+
+    $target = Resolve-TargetPrinter $ReqPrinter
+
+    if ($Act -eq "status") {
+        $statusCheck = Test-PrinterOnline $target $true
+        return @{
+            online = [bool]$statusCheck.online
+            reason = $statusCheck.reason
+            printerName = if ($target) { $target.Name } else { $ReqPrinter }
+            portName = if ($target) { $target.PortName } else { $null }
+            driverName = if ($target) { $target.DriverName } else { $null }
+        }
+    }
+
+    if ($Act -eq "print") {
+        if ($null -eq $target) {
+            return @{ ok = $false; error = "Configured printer '$ReqPrinter' was not found." }
+        }
+        $statusCheck = Test-PrinterOnline $target $false
+        if (-not $statusCheck.online) {
+            return @{ ok = $false; error = "Printer '$($target.Name)' is offline: $($statusCheck.reason)" }
+        }
+        if ([string]::IsNullOrWhiteSpace($ReqPayloadFile) -or -not (Test-Path -LiteralPath $ReqPayloadFile)) {
+            return @{ ok = $false; error = "Payload file missing: $ReqPayloadFile" }
+        }
+
+        $bytes = [System.IO.File]::ReadAllBytes($ReqPayloadFile)
+        if ($bytes.Length -eq 0) {
+            return @{ ok = $false; error = "Payload file is empty." }
+        }
+
+        Ensure-RawPrinterHelper
+        [RawPrinterHelper]::SendBytes($target.Name, $bytes, $ReqDocName)
+        return @{
+            ok = $true
+            printerName = $target.Name
+            bytesWritten = $bytes.Length
+        }
+    }
+
+    return @{ ok = $false; error = "Unknown action: $Act" }
+}
+
+if ($Action -eq "worker") {
+    Ensure-RawPrinterHelper
+    [Console]::Out.WriteLine('{"ready":true}')
+    [Console]::Out.Flush()
+
+    while ($null -ne ($line = [Console]::In.ReadLine())) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $reqId = $null
+        try {
+            $req = $line | ConvertFrom-Json
+            $reqId = $req.id
+            $reqPrinter = if ($req.printerName) { [string]$req.printerName } else { "" }
+            $reqPayload = if ($req.payloadFile) { [string]$req.payloadFile } else { "" }
+            $reqDoc = if ($req.docName) { [string]$req.docName } else { $DocName }
+            $res = Invoke-WinspoolAction ([string]$req.action) $reqPrinter $reqPayload $reqDoc
+            $out = @{ id = $reqId; result = $res } | ConvertTo-Json -Depth 5 -Compress
+            [Console]::Out.WriteLine($out)
+            [Console]::Out.Flush()
+        } catch {
+            $errOut = @{ id = $reqId; error = $_.Exception.Message } | ConvertTo-Json -Depth 3 -Compress
+            [Console]::Out.WriteLine($errOut)
+            [Console]::Out.Flush()
+        }
+    }
     exit 0
 }
+
+$singleResult = Invoke-WinspoolAction $Action $PrinterName $PayloadFile $DocName
+$singleResult | ConvertTo-Json -Depth 5 -Compress
+exit 0

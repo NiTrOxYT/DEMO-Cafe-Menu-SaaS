@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import crypto from "crypto";
 import { query, pool } from "../db/index.js";
 import {
   generateGuestToken,
@@ -8,7 +9,12 @@ import {
   verifyGuestToken,
 } from "../lib/tokens.js";
 import { verifyAdminToken } from "../lib/auth.js";
-import { requireCustomerLocationOrAdmin } from "../lib/location.js";
+import { createRateLimiter } from "../lib/security.js";
+import {
+  requireCustomerLocationOrAdmin,
+  setCustomerAccessCookie,
+  signCustomerAccessToken,
+} from "../lib/location.js";
 import {
   broadcastSessionCreated,
   broadcastSessionUpdated,
@@ -17,6 +23,17 @@ import {
 } from "../socket.js";
 
 const router = Router();
+
+const joinAttemptLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 25,
+  message: "Too many table code attempts. Please wait a few minutes or ask staff for help.",
+});
+
+function verifyJoinCodeMatch(submitted: string, expected: string | null | undefined): boolean {
+  if (!submitted || !expected || submitted.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(submitted, "utf8"), Buffer.from(expected, "utf8"));
+}
 
 // Helper to check if request is from authenticated admin
 function isAdminRequest(req: Request): boolean {
@@ -37,7 +54,7 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
     const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await query(
-      `SELECT id, cafe_id, table_number, party_size, status, created_at
+      `SELECT id, cafe_id, table_number, party_size, status, join_code, created_at
        FROM table_sessions
        WHERE table_number = $1 AND status = 'active'
        ORDER BY created_at DESC
@@ -85,11 +102,13 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
         tableNumber: session.table_number,
         partySize: session.party_size,
         status: session.status,
+        ...(isMember && session.join_code ? { joinCode: session.join_code } : {}),
         createdAt: session.created_at,
       },
       membersCount,
       isFull,
       isMember,
+      requiresJoinCode: !isMember && !isFull && Boolean(session.join_code),
       member: memberData
         ? {
             id: memberData.id,
@@ -139,12 +158,13 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
 
     await client.query("BEGIN");
 
-    // 1. Create session
+    // 1. Create session with a random 4-digit join code so outsiders cannot hijack open slots
+    const joinCode = String(crypto.randomInt(1000, 10000));
     const insertSessionRes = await client.query(
-      `INSERT INTO table_sessions (table_number, party_size, status, created_at)
-       VALUES ($1, $2, 'active', NOW())
+      `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
+       VALUES ($1, $2, 'active', $3, NOW())
        RETURNING *`,
-      [tableNumber, size]
+      [tableNumber, size, joinCode]
     );
     const session = insertSessionRes.rows[0];
 
@@ -172,16 +192,20 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
       createdAt: session.created_at,
     });
 
+    const customerToken = signCustomerAccessToken(session.table_number);
     setGuestTokenCookies(res, session.table_number, plainToken);
+    setCustomerAccessCookie(res, customerToken);
     res.status(201).json({
       session: {
         id: session.id,
         tableNumber: session.table_number,
         partySize: session.party_size,
         status: session.status,
+        joinCode: session.join_code,
         createdAt: session.created_at,
       },
       guestToken: plainToken,
+      customerToken,
       member: {
         id: member.id,
         isFirstGuest: true,
@@ -204,15 +228,15 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
  * If party size reached, rejects with "This table session is full".
  * If already a member (via valid x-guest-token), returns existing credentials without double-counting.
  */
-router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
+router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
   const client = await pool.connect();
   try {
     const tableNumber = String(req.params.tableNumber).trim();
-    const { guestName } = req.body || {};
+    const { guestName, joinCode } = req.body || {};
     const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await client.query(
-      `SELECT id, table_number, party_size, status, created_at
+      `SELECT id, table_number, party_size, status, join_code, created_at
        FROM table_sessions
        WHERE table_number = $1 AND status = 'active'
        ORDER BY created_at DESC
@@ -242,16 +266,20 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
           "SELECT count(*) as count FROM table_session_members WHERE session_id = $1",
           [session.id]
         );
+        const customerToken = signCustomerAccessToken(session.table_number);
         setGuestTokenCookies(res, session.table_number, guestToken);
+        setCustomerAccessCookie(res, customerToken);
         res.json({
           session: {
             id: session.id,
             tableNumber: session.table_number,
             partySize: session.party_size,
             status: session.status,
+            joinCode: session.join_code,
             createdAt: session.created_at,
           },
           guestToken,
+          customerToken,
           member: {
             id: member.id,
             isFirstGuest: member.is_first_guest,
@@ -259,6 +287,24 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
           },
           membersCount: parseInt(countRes.rows[0]?.count || "1", 10),
           alreadyMember: true,
+        });
+        return;
+      }
+    }
+
+    if (session.join_code) {
+      const submittedCode = String(joinCode || "").trim();
+      if (!submittedCode) {
+        res.status(403).json({
+          error: "Enter the 4-digit Table Code shown on your companion's phone to join this table.",
+          code: "JOIN_CODE_REQUIRED",
+        });
+        return;
+      }
+      if (!verifyJoinCodeMatch(submittedCode, session.join_code)) {
+        res.status(403).json({
+          error: "Incorrect Table Code. Ask the person at this table (or staff) for the 4-digit code.",
+          code: "INVALID_JOIN_CODE",
         });
         return;
       }
@@ -322,16 +368,20 @@ router.post("/tables/:tableNumber/session/join", requireCustomerLocationOrAdmin,
       status: session.status,
     });
 
+    const customerToken = signCustomerAccessToken(session.table_number);
     setGuestTokenCookies(res, session.table_number, plainToken);
+    setCustomerAccessCookie(res, customerToken);
     res.status(200).json({
       session: {
         id: session.id,
         tableNumber: session.table_number,
         partySize: session.party_size,
         status: session.status,
+        joinCode: session.join_code,
         createdAt: session.created_at,
       },
       guestToken: plainToken,
+      customerToken,
       member: {
         id: newMember.id,
         isFirstGuest: false,
@@ -467,6 +517,7 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
         s.table_number,
         s.party_size,
         s.status,
+        s.join_code,
         COALESCE(s.is_paid, false) AS is_paid,
         s.created_at,
         COALESCE(m.members_count, 0) AS members_count,
@@ -517,6 +568,7 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
         tableNumber: r.table_number,
         partySize: r.party_size,
         status: r.status,
+        joinCode: r.join_code || null,
         isPaid: Boolean(r.is_paid),
         createdAt: r.created_at,
         membersCount: parseInt(r.members_count || "0", 10),

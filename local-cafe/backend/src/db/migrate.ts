@@ -61,6 +61,7 @@ export async function runMigrations() {
         is_spicy BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS sizes JSONB NOT NULL DEFAULT '[]'::jsonb;
 
       CREATE INDEX IF NOT EXISTS idx_menu_items_category_id ON menu_items(category_id);
       CREATE INDEX IF NOT EXISTS idx_menu_items_available ON menu_items(available);
@@ -213,6 +214,7 @@ export async function runMigrations() {
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS is_paid BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS payment_method TEXT;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS manual_discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS join_code TEXT;
       CREATE INDEX IF NOT EXISTS idx_table_sessions_is_paid ON table_sessions(is_paid);
 
       -- Update table_sessions status check to permit 'closed' alongside 'active' and 'finished' (idempotent)

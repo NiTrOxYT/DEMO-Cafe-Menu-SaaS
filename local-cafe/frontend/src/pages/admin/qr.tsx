@@ -897,50 +897,37 @@ export default function QRPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl sm:text-2xl font-serif font-bold tracking-tight text-foreground">
-                  Botanical Fern Table QR Cards
+                  Universal Café QR Code
                 </h2>
                 <Badge className="bg-emerald-700 text-white border-0 text-[10px] font-semibold">
-                  Fern Botanical Edition
+                  Single QR Mode
                 </Badge>
               </div>
               <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                Printable table cards with integrated fern fronds, rich forest-green QR modules, and no visible URL text.
+                One printable QR card for all tables. Guests scan it and enter their table number to start ordering.
               </p>
             </div>
           </div>
         </div>
 
-        {/* Global Batch Action Buttons */}
+        {/* Single QR Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             onClick={handlePrintSheet}
             className="text-xs gap-1.5"
-            title="Open browser print preview with cut guidelines"
+            title="Open browser print preview"
           >
-            <Printer size={14} /> Print Cards Sheet
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={downloadMultiCardSheetPDF}
-            disabled={generatingPdf}
-            className="text-xs gap-1.5 text-emerald-800 dark:text-emerald-300 border-emerald-600/30 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-          >
-            <FileText size={14} />
-            {generatingPdf ? "Compiling PDF..." : "Download Sheet (PDF)"}
+            <Printer size={14} /> Print QR Card
           </Button>
 
           <Button
             size="sm"
-            onClick={downloadAllCardsBatch}
-            disabled={downloadingBatch}
+            onClick={() => downloadCardPNG()}
             className="text-xs gap-1.5 bg-emerald-800 hover:bg-emerald-900 text-white"
           >
-            <Download size={14} />
-            {downloadingBatch ? "Downloading..." : "Download All (PNGs)"}
+            <Download size={14} /> Download Card (PNG)
           </Button>
         </div>
       </div>
@@ -1039,14 +1026,14 @@ export default function QRPage() {
           <div className="flex-1 space-y-3 text-center lg:text-left">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
               <Sparkles size={13} />
-              Entrance & Counter Edition
+              Single QR for All Tables
             </div>
             <h3 className="text-xl font-serif font-bold text-foreground">
-              General Menu Poster Card
+              Universal Menu & Table QR Card
             </h3>
             <p className="text-xs sm:text-sm text-muted-foreground max-w-lg leading-relaxed">
-              Place this card at the entrance, hostess desk, takeaway pick-up counter, or bar.
-              Guests who scan this code browse the full digital menu without an assigned table.
+              Place this same QR card on every table and at the counter. When scanned, guests are asked
+              for their table number and receive a fresh dynamic session token.
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-2">
@@ -1073,95 +1060,6 @@ export default function QRPage() {
               </a>
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* Table Cards Section */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-serif font-bold text-foreground">
-              Individual Table Cards
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Each code embeds <code>?table={"{number}"}</code> so customer orders are automatically
-              assigned to their exact table session.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Input
-              type="text"
-              placeholder="Table #"
-              value={newTable}
-              onChange={(e) => setNewTable(e.target.value)}
-              className="w-28 h-9 text-xs"
-              onKeyDown={(e) => e.key === "Enter" && addTable()}
-            />
-            <Button size="sm" onClick={addTable} className="text-xs gap-1 h-9">
-              <Plus size={14} /> Add Table
-            </Button>
-          </div>
-        </div>
-
-        {/* Responsive Grid of Table Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
-          {tables.map((t) => (
-            <div
-              key={t.id}
-              className="bg-card rounded-2xl border border-border p-4 flex flex-col items-center gap-4 relative group shadow-2xs hover:shadow-md transition-shadow"
-            >
-              {/* Delete Button */}
-              <button
-                onClick={() => removeTable(t.id)}
-                className="absolute top-3 right-3 text-muted-foreground hover:text-destructive opacity-40 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg hover:bg-destructive/10 z-20"
-                title={`Remove Table ${t.number}`}
-              >
-                <Trash2 size={15} />
-              </button>
-
-              {/* Botanical Card Display */}
-              <BotanicalQRCard
-                tableNumber={t.number}
-                url={getMenuUrl(t.number)}
-                restaurantName={restaurantName}
-                tagline={tagline}
-                theme={theme}
-                size="compact"
-              />
-
-              {/* Action Buttons for Table Card */}
-              <div className="w-full space-y-1.5 pt-1">
-                <Button
-                  size="sm"
-                  onClick={() => downloadCardPNG(t.number)}
-                  className="w-full text-xs gap-1.5 bg-emerald-800 hover:bg-emerald-900 text-white font-medium"
-                >
-                  <Download size={13} /> Download Table Card (PNG)
-                </Button>
-
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1 text-xs"
-                    onClick={() => downloadRawQR(t.number)}
-                  >
-                    QR Matrix Only
-                  </Button>
-                  <a
-                    href={getMenuUrl(t.number)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-2.5 py-1.5 rounded-md border border-border text-muted-foreground hover:text-foreground text-xs inline-flex items-center justify-center hover:bg-muted transition-colors"
-                    title={`Test Table ${t.number} link`}
-                  >
-                    <ExternalLink size={13} />
-                  </a>
-                </div>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
 
@@ -1219,22 +1117,21 @@ export default function QRPage() {
 
         <div className="text-center pb-4 mb-4 border-b border-gray-300">
           <h1 className="text-base font-bold font-serif text-[#143022]">
-            {restaurantName} — Printable Table QR Cards Sheet
+            {restaurantName} — Printable Café QR Cards Sheet (4-up)
           </h1>
           <p className="text-[10px] text-gray-500">
-            Cut along the dotted guidelines. Scan-tested with smartphone cameras at standard table distance.
+            Cut along the dotted guidelines. Guests scan the QR and enter their table number.
           </p>
         </div>
 
         <div className="print-grid">
-          {tables.map((t) => (
-            <div key={t.id} className="print-card-wrapper">
+          {[1, 2, 3, 4].map((slot) => (
+            <div key={slot} className="print-card-wrapper">
               <div className="absolute top-1 left-2 flex items-center gap-1 text-[8px] text-gray-400">
                 <Scissors size={10} /> Cut along line
               </div>
               <BotanicalQRCard
-                tableNumber={t.number}
-                url={getMenuUrl(t.number)}
+                url={getMenuUrl()}
                 restaurantName={restaurantName}
                 tagline={tagline}
                 theme={theme}

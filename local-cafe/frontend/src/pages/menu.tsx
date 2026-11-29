@@ -12,7 +12,6 @@ import {
   TableSession,
   Order,
   Offer,
-  getLocationStatus,
   verifyCustomerLocation,
   requestScanLink,
   redeemScanLink,
@@ -26,12 +25,6 @@ import {
   useGetSettings,
   useCreateOrder,
 } from "@/lib/api";
-import {
-  getDeviceCoordinates,
-  calculateHaversineDistance,
-  MAX_DISTANCE_METRES,
-  MAX_ACCURACY_METRES,
-} from "@/lib/location";
 import { LocationGate } from "@/components/LocationGate";
 import {
   joinOrderRoom,
@@ -83,6 +76,12 @@ import {
   Croissant,
   Soup,
   Utensils,
+  Cookie,
+  Sandwich,
+  ChefHat,
+  Pizza,
+  Salad,
+  EggFried,
   Receipt,
   Printer,
   Download,
@@ -173,13 +172,19 @@ function BotanicalLeaf({ className = "w-6 h-6", color = "#29231F" }: { className
 
 // --- Category Icon Helper (Exact Match to Reference Mockup) ---
 function getCategoryIcon(name: string, size = 18) {
-  const n = name.toLowerCase();
-  if (n.includes("coffee") || n === "all") return <Coffee size={size} />;
-  if (n.includes("breakfast") || n.includes("bakery") || n.includes("croissant")) return <Croissant size={size} />;
-  if (n.includes("starter") || n.includes("snack") || n.includes("salad")) return <Leaf size={size} />;
-  if (n.includes("main") || n.includes("meal") || n.includes("dish")) return <Soup size={size} />;
-  if (n.includes("dessert") || n.includes("cake") || n.includes("sweet")) return <Cake size={size} />;
-  if (n.includes("beverage") || n.includes("drink") || n.includes("cooler")) return <CupSoda size={size} />;
+  const n = name.toLowerCase().trim();
+  if (n === "all") return <UtensilsCrossed size={size} />;
+  if (n.includes("tea") || n.includes("chai") || n.includes("coffee") || n.includes("brew") || n.includes("espresso")) return <Coffee size={size} />;
+  if (n.includes("beverage") || n.includes("drink") || n.includes("cooler") || n.includes("shake") || n.includes("juice")) return <CupSoda size={size} />;
+  if (n.includes("roll") || n.includes("wrap") || n.includes("sandwich") || n.includes("burger")) return <Sandwich size={size} />;
+  if (n.includes("nood") || n.includes("maggi") || n.includes("pasta") || n.includes("soup") || n.includes("main") || n.includes("meal") || n.includes("dish") || n.includes("rice") || n.includes("biryani")) return <Soup size={size} />;
+  if (n.includes("momo") || n.includes("dumpling") || n.includes("special") || n.includes("chef")) return <ChefHat size={size} />;
+  if (n.includes("snack") || n.includes("fries") || n.includes("starter") || n.includes("crisp") || n.includes("cookie")) return <Cookie size={size} />;
+  if (n.includes("breakfast") || n.includes("bakery") || n.includes("croissant") || n.includes("toast") || n.includes("patty")) return <Croissant size={size} />;
+  if (n.includes("pizza")) return <Pizza size={size} />;
+  if (n.includes("salad") || n.includes("healthy")) return <Salad size={size} />;
+  if (n.includes("dessert") || n.includes("cake") || n.includes("sweet") || n.includes("pastry")) return <Cake size={size} />;
+  if (n.includes("egg") || n.includes("omelet")) return <EggFried size={size} />;
   return <Utensils size={size} />;
 }
 
@@ -189,6 +194,7 @@ type CartItem = {
   price: number;
   quantity: number;
   imageUrl?: string | null;
+  sizeLabel?: string;
 };
 
 type MenuItem = {
@@ -207,6 +213,7 @@ type MenuItem = {
   reviewCount?: number;
   averageRating?: number;
   badge?: "BESTSELLER" | "CHEF'S PICK" | "NEW" | null;
+  sizes?: { label: string; price: number }[];
 };
 
 type MenuSort = "recommended" | "most-loved" | "top-rated" | "price-low" | "price-high";
@@ -240,34 +247,41 @@ function getCustomerReviewKey(): string {
 function useCart() {
   const [items, setItems] = useState<CartItem[]>([]);
 
-  const add = useCallback((item: MenuItem) => {
+  const add = useCallback((item: MenuItem, sizeOption?: { label: string; price: number }) => {
+    const sizeLabel = sizeOption?.label;
+    const itemPrice = sizeOption ? sizeOption.price : item.price;
     setItems((prev) => {
-      const existing = prev.find((i) => i.id === item.id);
+      const existing = prev.find((i) => i.id === item.id && (i.sizeLabel || "") === (sizeLabel || ""));
       if (existing)
         return prev.map((i) =>
-          i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i,
+          i.id === item.id && (i.sizeLabel || "") === (sizeLabel || "")
+            ? { ...i, quantity: i.quantity + 1 }
+            : i,
         );
       return [
         ...prev,
         {
           id: item.id,
           name: item.name,
-          price: item.price,
+          price: itemPrice,
           quantity: 1,
           imageUrl: item.imageUrl,
+          sizeLabel,
         },
       ];
     });
   }, []);
 
-  const remove = useCallback((id: number) => {
+  const remove = useCallback((id: number, sizeLabel?: string) => {
     setItems((prev) => {
-      const existing = prev.find((i) => i.id === id);
-      if (!existing) return prev;
-      if (existing.quantity === 1) return prev.filter((i) => i.id !== id);
-      return prev.map((i) =>
-        i.id === id ? { ...i, quantity: i.quantity - 1 } : i,
-      );
+      const targetIdx =
+        sizeLabel !== undefined
+          ? prev.findIndex((i) => i.id === id && (i.sizeLabel || "") === (sizeLabel || ""))
+          : prev.map((i) => i.id).lastIndexOf(id);
+      if (targetIdx === -1) return prev;
+      const existing = prev[targetIdx];
+      if (existing.quantity === 1) return prev.filter((_, idx) => idx !== targetIdx);
+      return prev.map((i, idx) => (idx === targetIdx ? { ...i, quantity: i.quantity - 1 } : i));
     });
   }, []);
 
@@ -404,12 +418,14 @@ const FoodCard = memo(function FoodCard({
         </div>
 
         {/* Price & Circular Add Button */}
-        <div className="flex items-center justify-between pt-1 mt-auto">
-          <div className="min-w-0">
-            <span className="font-sans font-extrabold text-[15px] sm:text-[16px] text-[#29231F]">
-              {formatINR(item.price)}
+        <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
+          <div className="min-w-0 flex flex-col">
+            <span className="font-sans font-extrabold text-[15px] sm:text-[16px] leading-tight text-[#29231F]">
+              {item.sizes && item.sizes.length > 0
+                ? `From ${formatINR(Math.min(...item.sizes.map((s) => s.price)))}`
+                : formatINR(item.price)}
             </span>
-            <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold leading-none text-[#8A5A3B]">
+            <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold leading-none text-[#8A5A3B]">
               <Star size={10} fill="currentColor" />
               <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
               <span className="font-normal text-[#766B61]">({item.reviewCount ?? 0})</span>
@@ -503,19 +519,10 @@ export default function MenuPage() {
   type GateStatus =
     | "checking"
     | "granted"
-    | "denied"
-    | "out_of_range"
-    | "accuracy_too_low"
-    | "not_configured"
     | "error";
 
   const [gateStatus, setGateStatus] = useState<GateStatus>("checking");
-  const [gateDistance, setGateDistance] = useState<number | null>(null);
-  const [gateAccuracy, setGateAccuracy] = useState<number | null>(null);
-  const [gateDirectionsUrl, setGateDirectionsUrl] = useState<string | null>(null);
   const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
-  const lastLocationVerifiedAtRef = useRef<number>(0);
-  const cafeLocationRef = useRef<{ latitude: number; longitude: number; directionsUrl?: string | null } | null>(null);
 
   const [currentTableNumber, setCurrentTableNumber] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -533,232 +540,50 @@ export default function MenuPage() {
     }
 
     try {
-      // Discover cafe coordinates and location configuration.
-      const statusRes = await getLocationStatus();
-      if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
-        lastLocationVerifiedAtRef.current = 0;
-        cafeLocationRef.current = null;
-        setGateStatus("not_configured");
-        return false;
-      }
-
-      cafeLocationRef.current = {
-        latitude: statusRes.latitude,
-        longitude: statusRes.longitude,
-        directionsUrl: statusRes.directionsUrl,
-      };
-      if (statusRes.directionsUrl) {
-        setGateDirectionsUrl(statusRes.directionsUrl);
-      }
-
-      // 3. Request device coordinates over HTTPS Geolocation
-      let coords;
-      try {
-        coords = await getDeviceCoordinates();
-      } catch (geoErr: any) {
-        if (geoErr.reason === "PERMISSION_DENIED") {
-          setGateStatus("denied");
-        } else {
-          setGateStatus("error");
-          setGateErrorMessage(geoErr.message || "Unable to acquire device location.");
-        }
-        return false;
-      }
-
-      // 4. Verify GPS accuracy threshold (<= 65m)
-      setGateAccuracy(coords.accuracy);
-      if (coords.accuracy > MAX_ACCURACY_METRES) {
-        setGateStatus("accuracy_too_low");
-        return false;
-      }
-
-      // 5. Calculate Haversine distance and enforce 50m radius
-      const distance = calculateHaversineDistance(
-        coords.latitude,
-        coords.longitude,
-        statusRes.latitude,
-        statusRes.longitude
-      );
-      setGateDistance(distance);
-
-      if (distance > MAX_DISTANCE_METRES) {
-        setGateStatus("out_of_range");
-        return false;
-      }
-
-      // 6. Handle printed QR vs single-use scan token vs plain menu
       const params = new URLSearchParams(window.location.search);
       const tableInUrl = params.get("table")?.trim();
       const scanInUrl = params.get("scan")?.trim();
 
       if (scanInUrl) {
-        // Customer opened single-use scan link
-        try {
-          const redeemRes = await redeemScanLink({
-            token: scanInUrl,
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-            accuracy: coords.accuracy,
-          });
-
+        // Redeem dynamic single-use scan token without requiring GPS location
+        const redeemRes = await redeemScanLink({ token: scanInUrl });
+        if (redeemRes.success && redeemRes.tableNumber) {
+          setCurrentTableNumber(redeemRes.tableNumber);
+          const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(redeemRes.tableNumber)}`;
+          window.history.replaceState({}, document.title, cleanUrl);
+        }
+      } else if (tableInUrl) {
+        // Every printed table QR visit receives a fresh dynamic token
+        const reqRes = await requestScanLink({ tableNumber: tableInUrl });
+        if (reqRes.success && reqRes.scanToken) {
+          const redeemRes = await redeemScanLink({ token: reqRes.scanToken });
           if (redeemRes.success && redeemRes.tableNumber) {
             setCurrentTableNumber(redeemRes.tableNumber);
             const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(redeemRes.tableNumber)}`;
             window.history.replaceState({}, document.title, cleanUrl);
           }
-        } catch (redeemErr: any) {
-          setGateStatus("error");
-          setGateErrorMessage(
-            redeemErr.message || "This scan link is expired or has already been used. Please scan the table QR again."
-          );
-          return false;
-        }
-      } else if (tableInUrl) {
-        // Customer scanned reusable printed table QR code (?table=N)
-        try {
-          const reqRes = await requestScanLink({
-            tableNumber: tableInUrl,
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-            accuracy: coords.accuracy,
-          });
-
-          if (reqRes.success && reqRes.scanToken) {
-            // Immediately redeem single-use token on this verified device and set session
-            const redeemRes = await redeemScanLink({
-              token: reqRes.scanToken,
-              latitude: coords.latitude,
-              longitude: coords.longitude,
-              accuracy: coords.accuracy,
-            });
-
-            if (redeemRes.success && redeemRes.tableNumber) {
-              setCurrentTableNumber(redeemRes.tableNumber);
-              const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(redeemRes.tableNumber)}`;
-              window.history.replaceState({}, document.title, cleanUrl);
-            }
-          }
-        } catch (scanErr: any) {
-          setGateStatus("error");
-          setGateErrorMessage(scanErr.message || "Failed to establish table session.");
-          return false;
         }
       } else {
-        // Plain menu visit (https://menu.theaveniq.site/)
-        await verifyCustomerLocation({
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          accuracy: coords.accuracy,
-        });
+        // Direct menu / single universal QR visit issues a fresh dynamic browsing token
+        await verifyCustomerLocation({});
+        setShowNoTableModal(true);
       }
 
-      lastLocationVerifiedAtRef.current = Date.now();
       setGateStatus("granted");
       return true;
     } catch (err: any) {
-      lastLocationVerifiedAtRef.current = 0;
       setGateStatus("error");
-      setGateErrorMessage(err.message || "Location verification failed.");
+      setGateErrorMessage(err?.message || "Failed to establish table session.");
       return false;
     }
   }, []);
 
-  // Recheck only proximity after access is granted. Do not repeat QR redemption here:
-  // the initial QR flow has already consumed its one-time link and normalized the URL.
-  const recheckCurrentProximity = useCallback(async (maxAgeMs = 15_000): Promise<boolean> => {
-    if (document.visibilityState !== "visible") return true;
-
-    try {
-      let cafeLoc = cafeLocationRef.current;
-      if (!cafeLoc) {
-        const statusRes = await getLocationStatus();
-        if (!statusRes.configured || statusRes.latitude == null || statusRes.longitude == null) {
-          lastLocationVerifiedAtRef.current = 0;
-          setGateStatus("not_configured");
-          return false;
-        }
-        cafeLoc = {
-          latitude: statusRes.latitude,
-          longitude: statusRes.longitude,
-          directionsUrl: statusRes.directionsUrl,
-        };
-        cafeLocationRef.current = cafeLoc;
-        if (statusRes.directionsUrl) setGateDirectionsUrl(statusRes.directionsUrl);
-      }
-
-      const coords = await getDeviceCoordinates(maxAgeMs);
-      setGateAccuracy(coords.accuracy);
-      if (coords.accuracy > MAX_ACCURACY_METRES) {
-        lastLocationVerifiedAtRef.current = 0;
-        setGateStatus("accuracy_too_low");
-        return false;
-      }
-
-      const distance = calculateHaversineDistance(
-        coords.latitude,
-        coords.longitude,
-        cafeLoc.latitude,
-        cafeLoc.longitude,
-      );
-      setGateDistance(distance);
-      const allowed = distance <= MAX_DISTANCE_METRES;
-      lastLocationVerifiedAtRef.current = allowed ? Date.now() : 0;
-      setGateStatus(allowed ? "granted" : "out_of_range");
-      setGateErrorMessage(null);
-      return allowed;
-    } catch (error: any) {
-      lastLocationVerifiedAtRef.current = 0;
-      if (error?.reason === "PERMISSION_DENIED") {
-        setGateStatus("denied");
-      } else {
-        setGateStatus("error");
-        setGateErrorMessage(error?.message || "Unable to confirm your current location. Please retry.");
-      }
-      return false;
-    }
-  }, []);
-
-  const ensureFreshProximity = useCallback(async (): Promise<boolean> => {
-    if (gateStatus === "granted" && Date.now() - lastLocationVerifiedAtRef.current < 30_000) {
-      return true;
-    }
-    return recheckCurrentProximity(15_000);
-  }, [gateStatus, recheckCurrentProximity]);
-
-  // Initial location gate check
+  // Issue dynamic table/session token on load
   useEffect(() => {
     verifyLocationAndAccess(false);
   }, [verifyLocationAndAccess]);
 
-  // Keep the menu gated by current proximity, not by the location at first scan.
-  // Recheck every 10 seconds while open and immediately when returning to the tab.
-  useEffect(() => {
-    if (gateStatus !== "granted") return;
-
-    let checking = false;
-    const check = async () => {
-      if (checking || document.visibilityState !== "visible") return;
-      checking = true;
-      try {
-        await recheckCurrentProximity();
-      } finally {
-        checking = false;
-      }
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void check();
-      }
-    };
-    const interval = window.setInterval(() => void check(), 10_000);
-    document.addEventListener("visibilitychange", handleVisibility);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", handleVisibility);
-    };
-  }, [gateStatus, recheckCurrentProximity]);
-
-  // Refetch menu items and categories once location access is granted
+  // Refetch menu items and categories once dynamic session token is active
   useEffect(() => {
     if (gateStatus === "granted") {
       refetchCategories();
@@ -873,6 +698,43 @@ export default function MenuPage() {
   const [showBillModal, setShowBillModal] = useState(false);
   const [showNoTableModal, setShowNoTableModal] = useState(false);
   const [manualTableInput, setManualTableInput] = useState("");
+  const [isSelectingTable, setIsSelectingTable] = useState(false);
+  const tableModalRef = useRef<HTMLDivElement | null>(null);
+
+  useGSAP(
+    () => {
+      if (!showNoTableModal || prefersReducedMotion() || !tableModalRef.current) return;
+      gsap.fromTo(
+        tableModalRef.current,
+        { opacity: 0, y: 14, scale: 0.97 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: "power3.out", clearProps: "transform" },
+      );
+    },
+    { scope: tableModalRef, dependencies: [showNoTableModal] },
+  );
+
+  const handleSelectTableNumber = useCallback(async (rawTable: string) => {
+    const t = rawTable.trim();
+    if (!t || isSelectingTable) return;
+    setIsSelectingTable(true);
+    try {
+      const reqRes = await requestScanLink({ tableNumber: t });
+      if (reqRes.success && reqRes.scanToken) {
+        await redeemScanLink({ token: reqRes.scanToken });
+      } else {
+        await verifyCustomerLocation({ tableNumber: t });
+      }
+      setCurrentTableNumber(t);
+      const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+      setShowNoTableModal(false);
+      setManualTableInput("");
+    } catch {
+      window.location.href = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
+    } finally {
+      setIsSelectingTable(false);
+    }
+  }, [isSelectingTable]);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [activeOrderData, setActiveOrderData] = useState<any>(null);
 
@@ -941,9 +803,11 @@ export default function MenuPage() {
   };
 
   // Table Session State
-  const [sessionStatus, setSessionStatus] = useState<"loading" | "needs_party_size" | "active" | "full" | "finished" | "none">(
+  const [sessionStatus, setSessionStatus] = useState<"loading" | "needs_party_size" | "needs_join_code" | "active" | "full" | "finished" | "none">(
     hasTable ? "loading" : "none"
   );
+  const [joinCodeInput, setJoinCodeInput] = useState<string>("");
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
   const [sessionData, setSessionData] = useState<TableSession | null>(null);
   const [sessionMember, setSessionMember] = useState<{ id: number; isFirstGuest: boolean; guestName?: string } | null>(null);
   const [sessionMembersCount, setSessionMembersCount] = useState<number>(1);
@@ -1084,10 +948,16 @@ export default function MenuPage() {
   const cartQtyMap = useMemo(() => {
     const map = new Map<number, number>();
     for (const item of cart.items) {
-      map.set(item.id, item.quantity);
+      map.set(item.id, (map.get(item.id) || 0) + item.quantity);
     }
     return map;
   }, [cart.items]);
+
+  const [selectedSize, setSelectedSize] = useState<{ label: string; price: number } | null>(null);
+
+  useEffect(() => {
+    setSelectedSize(selectedItem?.sizes?.[0] ?? null);
+  }, [selectedItem]);
 
   const fetchSessionOrders = useCallback(async (sessionId: number, _token?: string) => {
     try {
@@ -1149,23 +1019,13 @@ export default function MenuPage() {
           return;
         }
 
-        // Join existing session without asking party size (backend sets HttpOnly guest cookie)
-        try {
-          const joinRes = await joinTableSession(tableNumber, "");
-          setSessionData(joinRes.session);
-          setSessionMember(joinRes.member);
-          setSessionMembersCount(joinRes.membersCount);
-          setSessionStatus("active");
-          joinSessionRoom(joinRes.session.id, "");
-          fetchSessionOrders(joinRes.session.id);
-        } catch (joinErr: any) {
-          if (joinErr?.message?.includes("full") || joinErr?.code === "SESSION_FULL") {
-            setSessionData(res.session);
-            setSessionStatus("full");
-          } else {
-            setSessionStatus("active");
-          }
-        }
+        // Security: Never auto-join outsiders (old bookmarks or guests at other tables).
+        // Require the 4-digit Table Code shown on the companion's phone (or by staff).
+        setSessionData(res.session);
+        setSessionMembersCount(res.membersCount || 1);
+        setJoinCodeInput("");
+        setJoinCodeError(null);
+        setSessionStatus("needs_join_code");
       }
     } catch (err: any) {
       console.error("Failed to check table session", err);
@@ -1173,15 +1033,38 @@ export default function MenuPage() {
     }
   }, [hasTable, tableNumber, fetchSessionOrders]);
 
+  const handleJoinWithCode = async () => {
+    const code = joinCodeInput.trim();
+    if (!code || isJoiningSession) return;
+
+    setIsJoiningSession(true);
+    setJoinCodeError(null);
+    try {
+      const joinRes = await joinTableSession(tableNumber, "", undefined, code);
+      setSessionData(joinRes.session);
+      setSessionMember(joinRes.member);
+      setSessionMembersCount(joinRes.membersCount);
+      setSessionStatus("active");
+      setJoinCodeInput("");
+      joinSessionRoom(joinRes.session.id, "");
+      fetchSessionOrders(joinRes.session.id);
+    } catch (joinErr: any) {
+      if (joinErr?.message?.includes("full") || joinErr?.code === "SESSION_FULL") {
+        setSessionStatus("full");
+      } else {
+        setJoinCodeError(joinErr?.message || "Incorrect Table Code. Please check the 4-digit code.");
+      }
+    } finally {
+      setIsJoiningSession(false);
+    }
+  };
+
   const handleConfirmPartySize = async (size?: number) => {
     const chosenSize = size ?? selectedPartySize;
     if (!chosenSize || chosenSize < 1 || chosenSize > 4 || isJoiningSession) return;
 
     setIsJoiningSession(true);
     try {
-      const isProximityOk = await ensureFreshProximity();
-      if (!isProximityOk) return;
-
       const createRes = await createTableSession(tableNumber, chosenSize);
       setSessionData(createRes.session);
       setSessionMember(createRes.member);
@@ -1190,8 +1073,7 @@ export default function MenuPage() {
       joinSessionRoom(createRes.session.id, "");
       fetchSessionOrders(createRes.session.id);
     } catch (err: any) {
-      if (err?.code === "LOCATION_REQUIRED" || /visit our café|location/i.test(err?.message || "")) {
-        lastLocationVerifiedAtRef.current = 0;
+      if (err?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(err?.message || "")) {
         await verifyLocationAndAccess(false);
         return;
       }
@@ -1229,11 +1111,6 @@ export default function MenuPage() {
     setIsPlacingOrder(true);
 
     try {
-      const isProximityOk = await ensureFreshProximity();
-      if (!isProximityOk) {
-        return;
-      }
-
       const guestToken = "";
       const currentSignature = computeCheckoutSignature(
         tableNumber,
@@ -1273,7 +1150,7 @@ export default function MenuPage() {
         tableId: Number(tableNumber || 1),
         items: cart.items.map((item) => ({
           menuItemId: item.id,
-          name: item.name,
+          name: item.sizeLabel ? `${item.name} (${item.sizeLabel})` : item.name,
           quantity: item.quantity,
           price: item.price,
         })),
@@ -1313,8 +1190,7 @@ export default function MenuPage() {
       setTimeout(() => setOrderPlaced(false), 4000);
     } catch (err: any) {
       console.error(err);
-      if (err?.code === "LOCATION_REQUIRED" || /visit our café|location/i.test(err?.message || "")) {
-        lastLocationVerifiedAtRef.current = 0;
+      if (err?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(err?.message || "")) {
         await verifyLocationAndAccess(false);
         return;
       }
@@ -1328,6 +1204,7 @@ export default function MenuPage() {
   };
 
   useEffect(() => {
+    if (gateStatus !== "granted") return;
     if (!hasTable || !tableNumber) {
       setSessionStatus("none");
       return;
@@ -1409,7 +1286,7 @@ export default function MenuPage() {
       unsubStatus();
       unsubConnect();
     };
-  }, [hasTable, tableNumber, sessionData?.id, initSession, fetchSessionOrders]);
+  }, [gateStatus, hasTable, tableNumber, sessionData?.id, initSession, fetchSessionOrders]);
 
   const rawCategories = useMemo(() => {
     return Array.isArray(categories) ? categories : [];
@@ -1590,22 +1467,57 @@ export default function MenuPage() {
   );
 
   const handleQuickAdd = useCallback(
-    (item: MenuItem, sourceEl?: HTMLElement | null) => {
+    (item: MenuItem, sourceEl?: HTMLElement | null, sizeOption?: { label: string; price: number }) => {
+      if (!sizeOption && item.sizes && item.sizes.length > 0) {
+        setSelectedItem(item);
+        return;
+      }
       triggerCartDropAnimation(sourceEl, getImageSrc(item.imageUrl, item.name));
-      cart.add(item);
+      cart.add(item, sizeOption);
     },
-    [cart],
+    [cart, triggerCartDropAnimation],
   );
 
-  // Customer Proximity Gate: fail-closed if not within 50m of configured coordinates
+  // Freeze background page scroll on mobile/desktop whenever any modal or drawer is open
+  const hasAnyOverlayOpen = Boolean(
+    selectedItem ||
+      cartOpen ||
+      showOffers ||
+      showLocations ||
+      showActiveOrderModal ||
+      showBillModal ||
+      showNoTableModal ||
+      (hasTable && ["needs_party_size", "needs_join_code", "full", "finished"].includes(sessionStatus)),
+  );
+
+  useEffect(() => {
+    if (!hasAnyOverlayOpen) return;
+    const scrollY = window.scrollY;
+    const prevOverflow = document.body.style.overflow;
+    const prevPosition = document.body.style.position;
+    const prevTop = document.body.style.top;
+    const prevWidth = document.body.style.width;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.width = "100%";
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevOverflow;
+      document.body.style.position = prevPosition;
+      document.body.style.top = prevTop;
+      document.body.style.width = prevWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [hasAnyOverlayOpen]);
+
   if (gateStatus !== "granted") {
     return (
       <LocationGate
         status={gateStatus}
-        distance={gateDistance}
-        accuracy={gateAccuracy}
         restaurantName={restaurantName}
-        directionsUrl={gateDirectionsUrl}
         errorMessage={gateErrorMessage}
         onRetry={() => verifyLocationAndAccess(false)}
       />
@@ -1613,62 +1525,93 @@ export default function MenuPage() {
   }
 
   return (
-    <div ref={menuScopeRef} className="min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]">
+    <div
+      ref={menuScopeRef}
+      className={`min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] ${
+        showFloatingCartBar
+          ? "pb-[max(11rem,calc(10rem+env(safe-area-inset-bottom)))]"
+          : "pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]"
+      }`}
+    >
       {/* ==================================================== */}
       {/* 1. TOP HEADER (Exact Match to Reference Mockup)       */}
       {/* ==================================================== */}
-      <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between border-b border-[#E5DDD1]">
+      <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 border-b border-[#E5DDD1]">
         {/* Left Café Logo */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <img
             src="/kusum-kunja-cafe-logo.png"
             alt="Kusum Kunja Café logo"
-            className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9]"
+            className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9] shrink-0"
           />
-          <div>
-            <h1 className="font-serif text-[17px] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight">
+          <div className="min-w-0">
+            <h1 className="font-serif text-[15px] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight truncate">
               {restaurantName}
             </h1>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="text-[8px] uppercase tracking-[0.24em] text-[#766B61] font-semibold">
+            <div className="flex items-center gap-1.5 mt-0.5 flex-nowrap">
+              <span
+                className={`text-[8px] uppercase tracking-[0.22em] text-[#766B61] font-semibold whitespace-nowrap ${
+                  hasTable && tableNumber ? "hidden sm:inline" : ""
+                }`}
+              >
                 CAFÉ & KITCHEN
               </span>
               {hasTable && tableNumber ? (
-                <span className="text-[9px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-1.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                  <Users size={9} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualTableInput(tableNumber);
+                    setShowNoTableModal(true);
+                  }}
+                  title="Change table number"
+                  className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Users size={10} className="shrink-0" />
                   <span>T{tableNumber}</span>
                   {sessionData && (
-                    <span>• {sessionMembersCount}/{sessionData.partySize} Guests</span>
+                    <span>
+                      · {sessionMembersCount}/{sessionData.partySize}
+                      <span className="hidden sm:inline"> Guests</span>
+                    </span>
                   )}
-                </span>
+                  {sessionData?.joinCode && (
+                    <span className="font-mono text-[#1E4B2C] font-bold">
+                      · PIN {sessionData.joinCode}
+                    </span>
+                  )}
+                </button>
               ) : (
-                <span className="text-[9px] font-bold text-[#766B61] bg-[#FAF3E6] border border-[#ECD7A9] px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                  <span>Digital Menu</span>
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowNoTableModal(true)}
+                  className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>Select Table</span>
+                </button>
               )}
             </div>
           </div>
         </div>
 
         {/* Right Header Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {/* Search Toggle */}
           <button
             onClick={() => setSearchOpen(!searchOpen)}
-            className="w-10 h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
             aria-label="Search food and drinks"
           >
-            <Search size={16} />
+            <Search size={15} />
           </button>
 
           {/* Cart Button with Count Badge */}
           <button
             data-cafe-cart-fallback-target="true"
             onClick={() => setCartOpen(true)}
-            className="relative w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
             aria-label="Shopping Cart"
           >
-            <ShoppingBag size={17} />
+            <ShoppingBag size={16} />
             {cart.count > 0 && (
               <span className="absolute -top-1.5 -right-1.5 w-4.5 h-4.5 rounded-full bg-[#7B4E35] text-white text-[10px] font-bold flex items-center justify-center">
                 {cart.count}
@@ -1685,10 +1628,10 @@ export default function MenuPage() {
                 setCartOpen(true);
               }
             }}
-            className="relative px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1.5 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press"
+            className="relative px-2.5 sm:px-3 h-9 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press whitespace-nowrap"
             aria-label="Current Order"
           >
-            <Clock size={15} className="text-[#7B4E35]" />
+            <Clock size={14} className="text-[#7B4E35] shrink-0" />
             <span className="text-[11px] font-semibold text-[#29231F]">Order</span>
             {activeOrderId && (
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -2273,6 +2216,11 @@ export default function MenuPage() {
                     {sessionData && (
                       <span>• Party of {sessionData.partySize} ({sessionMembersCount} Joined)</span>
                     )}
+                    {sessionData?.joinCode && (
+                      <span className="font-semibold text-[#1E4B2C] bg-[#EFF5EE] px-2 py-0.5 rounded-full">
+                        Code: {sessionData.joinCode}
+                      </span>
+                    )}
                   </p>
                 ) : (
                   <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
@@ -2302,15 +2250,22 @@ export default function MenuPage() {
                 <>
                   <div className="space-y-2.5">
                     {cart.items.map((i) => (
-                      <div key={i.id} className="flex justify-between items-center p-3 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1]">
+                      <div key={`${i.id}-${i.sizeLabel || "base"}`} className="flex justify-between items-center p-3 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1]">
                         <div className="flex-1 pr-3">
-                          <p className="font-serif font-bold text-sm text-[#29231F] leading-snug">{i.name}</p>
+                          <p className="font-serif font-bold text-sm text-[#29231F] leading-snug">
+                            {i.name}
+                            {i.sizeLabel && (
+                              <span className="ml-1.5 text-[11px] font-sans font-semibold px-2 py-0.5 rounded-full bg-[#EADFD3] text-[#5C3D28]">
+                                {i.sizeLabel}
+                              </span>
+                            )}
+                          </p>
                           <p className="text-xs font-semibold text-[#7B4E35] mt-0.5">{formatINR(i.price)}</p>
                         </div>
                         <div className="flex items-center gap-2 bg-white rounded-full px-2.5 py-1 border border-[#E5DDD1] shadow-2xs">
                           <button
                             type="button"
-                            onClick={() => cart.remove(i.id)}
+                            onClick={() => cart.remove(i.id, i.sizeLabel)}
                             className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
                             aria-label="Decrease quantity"
                           >
@@ -2319,7 +2274,12 @@ export default function MenuPage() {
                           <span className="text-xs font-bold w-4 text-center">{i.quantity}</span>
                           <button
                             type="button"
-                            onClick={() => cart.add({ id: i.id, name: i.name, price: i.price } as any)}
+                            onClick={() =>
+                              cart.add(
+                                { id: i.id, name: i.name, price: i.price, imageUrl: i.imageUrl } as any,
+                                i.sizeLabel ? { label: i.sizeLabel, price: i.price } : undefined,
+                              )
+                            }
                             className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
                             aria-label="Increase quantity"
                           >
@@ -2460,13 +2420,13 @@ export default function MenuPage() {
       {/* Item Detail Modal */}
       {selectedItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overscroll-contain touch-none"
           onClick={() => setSelectedItem(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
-            className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
+            className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFE7DA]">
@@ -2511,6 +2471,49 @@ export default function MenuPage() {
                     : "· Be the first to review"}
                 </span>
               </div>
+            </div>
+
+            {selectedItem.sizes && selectedItem.sizes.length > 0 && (
+              <div className="space-y-2 border-t border-[#E5DDD1] pt-3">
+                <span className="text-xs font-semibold uppercase tracking-wide text-[#766B61]">
+                  Select Size
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {selectedItem.sizes.map((sz) => {
+                    const active = selectedSize?.label === sz.label;
+                    return (
+                      <button
+                        key={sz.label}
+                        type="button"
+                        onClick={() => setSelectedSize(sz)}
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[#7B4E35] text-white border-[#7B4E35]"
+                            : "bg-[#F8F5EF] text-[#29231F] border-[#E5DDD1] hover:border-[#7B4E35]/50"
+                        }`}
+                      >
+                        {sz.label} · {formatINR(sz.price)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1]">
+              <span className="font-extrabold text-xl">
+                {formatINR(selectedSize ? selectedSize.price : selectedItem.price)}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  handleQuickAdd(selectedItem, e.currentTarget, selectedSize || undefined);
+                  setSelectedItem(null);
+                }}
+                className="px-5 py-2.5 rounded-full bg-[#7B4E35] hover:bg-[#633D28] text-white text-xs font-semibold btn-smooth-press cursor-pointer"
+              >
+                Add to Order
+              </button>
             </div>
 
             <form onSubmit={handleSubmitItemReview} className="space-y-2.5 border-t border-[#E5DDD1] pt-3">
@@ -2584,20 +2587,6 @@ export default function MenuPage() {
                 </div>
               )}
             </section>
-
-            <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1]">
-              <span className="font-extrabold text-xl">{formatINR(selectedItem.price)}</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  handleQuickAdd(selectedItem, e.currentTarget);
-                  setSelectedItem(null);
-                }}
-                className="px-5 py-2.5 rounded-full bg-[#7B4E35] hover:bg-[#633D28] text-white text-xs font-semibold btn-smooth-press cursor-pointer"
-              >
-                Add to Order
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -3143,72 +3132,97 @@ export default function MenuPage() {
       )}
 
       {/* ==================================================== */}
-      {/* NO TABLE / SCAN QR REQUIRED MODAL                   */}
+      {/* TABLE NUMBER SELECTION MODAL (SINGLE QR FLOW)        */}
       {/* ==================================================== */}
       {showNoTableModal && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
-          <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-14 h-14 rounded-2xl bg-[#EFF5EE] border border-[#B7D2B6] flex items-center justify-center mx-auto text-2xl shadow-xs text-[#1E4B2C]">
-              <QrCode size={28} />
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#1E4B2C] bg-[#EFF5EE] border border-[#B7D2B6] px-2.5 py-0.5 rounded-full inline-block">
-                Table Service
-              </span>
-              <h2 className="font-serif text-xl font-bold text-[#29231F] pt-1">
-                Scan Table QR to Order
-              </h2>
-              <p className="text-xs text-[#766B61] leading-relaxed">
-                Table service requires scanning the QR code at your table to begin a dining session.
-              </p>
-            </div>
-
-            <div className="p-3.5 bg-[#FAF3E6] rounded-2xl border border-[#ECD7A9] text-left space-y-2">
-              <label className="text-[11px] font-bold text-[#7B4E35] uppercase tracking-wider block">
-                Already seated at a table?
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="e.g. 1, 2, 3..."
-                  value={manualTableInput}
-                  onChange={(e) => setManualTableInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      const t = manualTableInput.trim();
-                      if (t) {
-                        window.location.href = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
-                      }
-                    }
-                  }}
-                  className="flex-1 px-3 py-2 bg-white rounded-xl border border-[#E5DDD1] text-xs font-semibold text-[#29231F] outline-none focus:border-[#7B4E35]"
+        <div
+          className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
+          onClick={() => setShowNoTableModal(false)}
+        >
+          <div
+            ref={tableModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="table-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src="/kusum-kunja-cafe-logo.png"
+                  alt={restaurantName}
+                  className="w-10 h-10 rounded-full object-cover shrink-0 bg-[#EFE7DA]"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const t = manualTableInput.trim();
-                    if (!t) return;
-                    window.location.href = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
-                  }}
-                  className="px-4 py-2 bg-[#7B4E35] text-white text-xs font-bold rounded-xl hover:bg-[#633E2B] transition-colors cursor-pointer"
-                >
-                  Join
-                </button>
+                <div className="min-w-0">
+                  <h2 id="table-modal-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight text-balance">
+                    Select Your Table
+                  </h2>
+                  <p className="text-xs text-[#554A40] mt-0.5 leading-snug">
+                    Choose your table number to begin ordering.
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowNoTableModal(false)}
+                aria-label="Browse menu without selecting a table"
+                className="w-8 h-8 -mt-1 -mr-1 rounded-full text-[#5C5147] hover:text-[#29231F] hover:bg-[#EFE7DA] flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
             </div>
 
-            <p className="text-[11px] text-[#766B61]">
-              For takeaway orders, please place your order directly at the counter.
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setShowNoTableModal(false)}
-              className="w-full py-2.5 rounded-full border border-[#E5DDD1] bg-[#F8F5EF] text-[#29231F] text-xs font-semibold hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSelectTableNumber(manualTableInput);
+              }}
+              className="space-y-4"
             >
-              Browse Menu
-            </button>
+              <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Choose your table">
+                {["1", "2", "3", "4"].map((t) => {
+                  const isSelected = manualTableInput.trim() === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => setManualTableInput(t)}
+                      className={`h-14 rounded-xl border font-semibold transition-colors flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer ${
+                        isSelected
+                          ? "bg-[#7B4E35] text-white border-[#7B4E35]"
+                          : "bg-[#F8F5EF] text-[#29231F] border-[#D8CBB8] hover:border-[#7B4E35] hover:bg-[#EFE7DA]"
+                      }`}
+                    >
+                      <span className="font-serif text-lg font-bold leading-none">{t}</span>
+                      <span className={`text-[11px] mt-1 ${isSelected ? "text-[#F8EFE4]" : "text-[#5C5147]"}`}>
+                        Table {t}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="submit"
+                disabled={!manualTableInput.trim() || isSelectingTable}
+                className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] focus-visible:ring-offset-2 cursor-pointer"
+              >
+                {isSelectingTable ? "Starting session…" : "Start Dining Session"}
+              </button>
+            </form>
+
+            <div className="text-center pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowNoTableModal(false)}
+                className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] rounded cursor-pointer"
+              >
+                Browse menu first
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -3285,6 +3299,96 @@ export default function MenuPage() {
       )}
 
       {/* ==================================================== */}
+      {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
+      {/* ==================================================== */}
+      {hasTable && sessionStatus === "needs_join_code" && (
+        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="join-code-title"
+            className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="join-code-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight">
+                  Table {tableNumber} Is Active
+                </h2>
+                <p className="text-xs text-[#554A40] mt-1 leading-snug">
+                  Enter the 4-digit Table Code shown on your companion&apos;s phone to join ({sessionMembersCount}/{sessionData?.partySize || 2} seated).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualTableInput("");
+                  setShowNoTableModal(true);
+                }}
+                className="text-xs font-medium text-[#7B4E35] hover:underline shrink-0 cursor-pointer"
+              >
+                Switch Table
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleJoinWithCode();
+              }}
+              className="space-y-3"
+            >
+              <div className="space-y-1.5 text-left">
+                <label htmlFor="join-table-code" className="block text-xs font-medium text-[#554A40]">
+                  4-digit Table Code
+                </label>
+                <input
+                  id="join-table-code"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoFocus
+                  placeholder="Enter 4-digit code"
+                  value={joinCodeInput}
+                  onChange={(e) => {
+                    setJoinCodeInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                    if (joinCodeError) setJoinCodeError(null);
+                  }}
+                  className="w-full h-12 px-4 rounded-xl border border-[#CFC3B2] bg-white text-center text-xl font-bold tracking-[0.35em] text-[#29231F] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[#7A6E62] focus:border-[#7B4E35] focus:outline-none focus:ring-2 focus:ring-[#7B4E35]/20"
+                />
+              </div>
+
+              {joinCodeError && (
+                <p className="text-xs text-rose-700 font-medium" role="alert">
+                  {joinCodeError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={joinCodeInput.trim().length !== 4 || isJoiningSession}
+                className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isJoiningSession ? "Joining…" : `Join Table ${tableNumber}`}
+              </button>
+            </form>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setManualTableInput("");
+                  setShowNoTableModal(true);
+                }}
+                className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 cursor-pointer"
+              >
+                Wrong table? Pick another table
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================== */}
       {/* 2. TABLE SESSION FULL REJECTION OVERLAY              */}
       {/* ==================================================== */}
       {hasTable && sessionStatus === "full" && (
@@ -3311,13 +3415,25 @@ export default function MenuPage() {
               <p className="text-[11px]">Please ask our café staff to seat your party at an available table or adjust your table seating.</p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => initSession()}
-              className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
-            >
-              Check Table Status Again
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => initSession()}
+                className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
+              >
+                Check Table Status Again
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualTableInput("");
+                  setShowNoTableModal(true);
+                }}
+                className="w-full py-2.5 rounded-full border border-[#E5DDD1] bg-[#F8F5EF] text-[#29231F] text-xs font-semibold hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+              >
+                Switch Table
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -3346,9 +3462,10 @@ export default function MenuPage() {
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 localStorage.removeItem(`table_guest_token_${tableNumber}`);
                 localStorage.removeItem(`activeOrderId_${tableNumber}`);
+                await verifyLocationAndAccess(false);
                 initSession();
               }}
               className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"

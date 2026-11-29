@@ -7,6 +7,16 @@ import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
 
+function normalizeSizes(raw: unknown): { label: string; price: number }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry: any) => ({
+      label: typeof entry?.label === "string" ? entry.label.trim() : "",
+      price: Number(entry?.price),
+    }))
+    .filter((entry) => entry.label.length > 0 && Number.isFinite(entry.price) && entry.price >= 0);
+}
+
 // ==========================================
 // CATEGORIES
 // ==========================================
@@ -53,8 +63,13 @@ router.patch("/categories/:id", requireAdmin, async (req: Request, res: Response
     let idx = 1;
 
     if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        res.status(400).json({ error: "Category name cannot be empty." });
+        return;
+      }
       updates.push(`name = $${idx++}`);
-      values.push(String(name).trim());
+      values.push(trimmedName);
     }
     if (sort_order !== undefined) {
       updates.push(`sort_order = $${idx++}`);
@@ -165,6 +180,7 @@ router.get("/menu", requireCustomerLocationOrAdmin, async (req: Request, res: Re
         m.inventory_quantity AS "inventoryQuantity",
         m.inventory_unit AS "inventoryUnit",
         m.low_stock_threshold AS "lowStockThreshold",
+        COALESCE(m.sizes, '[]'::jsonb) AS sizes,
         m.created_at AS "createdAt",
         COALESCE(review_stats.review_count, 0)::INTEGER AS "reviewCount",
         COALESCE(review_stats.average_rating, 0)::DOUBLE PRECISION AS "averageRating"
@@ -302,9 +318,16 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
       inventoryQuantity = 0,
       inventoryUnit = "portions",
       lowStockThreshold = 5,
+      sizes = [],
     } = req.body || {};
 
-    if (!name || price === undefined || !categoryId) {
+    const normalizedSizes = normalizeSizes(sizes);
+    const resolvedPrice =
+      (price === undefined || price === null || price === "") && normalizedSizes.length > 0
+        ? normalizedSizes[0].price
+        : Number(price);
+
+    if (!name || !Number.isFinite(resolvedPrice) || !categoryId) {
       res.status(400).json({ error: "Name, price, and categoryId are required." });
       return;
     }
@@ -319,17 +342,18 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
     const result = await query(
       `INSERT INTO menu_items (
         name, description, price, image_url, category_id, available, sort_order, is_veg, is_bestseller, is_spicy,
-        track_inventory, inventory_quantity, inventory_unit, low_stock_threshold
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        track_inventory, inventory_quantity, inventory_unit, low_stock_threshold, sizes
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
       RETURNING 
         id, name, description, price, image_url AS "imageUrl", category_id AS "categoryId",
         available, sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
         track_inventory AS "trackInventory", inventory_quantity AS "inventoryQuantity",
-        inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold"`,
+        inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold",
+        COALESCE(sizes, '[]'::jsonb) AS sizes`,
       [
         name.trim(),
         description || null,
-        Number(price),
+        resolvedPrice,
         safeImageUrl.value,
         Number(categoryId),
         Boolean(available),
@@ -341,6 +365,7 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
         qty,
         String(inventoryUnit || "portions").trim(),
         Math.max(0, Number(lowStockThreshold) || 5),
+        JSON.stringify(normalizedSizes),
       ]
     );
 
@@ -382,6 +407,7 @@ router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
       inventoryQuantity,
       inventoryUnit,
       lowStockThreshold,
+      sizes,
     } = req.body || {};
 
     const updates: string[] = [];
@@ -410,6 +436,7 @@ router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
     if (inventoryQuantity !== undefined) { updates.push(`inventory_quantity = $${idx++}`); values.push(Math.max(0, Number(inventoryQuantity))); }
     if (inventoryUnit !== undefined) { updates.push(`inventory_unit = $${idx++}`); values.push(String(inventoryUnit).trim()); }
     if (lowStockThreshold !== undefined) { updates.push(`low_stock_threshold = $${idx++}`); values.push(Math.max(0, Number(lowStockThreshold))); }
+    if (sizes !== undefined) { updates.push(`sizes = $${idx++}::jsonb`); values.push(JSON.stringify(normalizeSizes(sizes))); }
 
     if (updates.length === 0) {
       res.status(400).json({ error: "No fields provided to update." });
@@ -422,7 +449,8 @@ router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
        RETURNING id, name, description, price, image_url AS "imageUrl", category_id AS "categoryId",
        available, sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
        track_inventory AS "trackInventory", inventory_quantity AS "inventoryQuantity",
-       inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold"`,
+       inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold",
+       COALESCE(sizes, '[]'::jsonb) AS sizes`,
       values
     );
 

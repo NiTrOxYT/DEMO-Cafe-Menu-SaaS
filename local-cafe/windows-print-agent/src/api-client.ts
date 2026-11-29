@@ -95,8 +95,13 @@ export class BackendApiClient {
     });
   }
 
-  async claimJobs(limit = 5): Promise<ClaimedPrintJob[]> {
-    const res = await this.request<{ jobs?: ClaimedPrintJob[] }>("/jobs/claim", { limit });
+  async claimJobs(limit = 5, waitMs = 20000): Promise<ClaimedPrintJob[]> {
+    const res = await this.request<{ jobs?: ClaimedPrintJob[] }>(
+      "/jobs/claim",
+      { limit, waitMs },
+      "POST",
+      Math.max(10000, waitMs + 10000),
+    );
     return Array.isArray(res.jobs) ? res.jobs : [];
   }
 

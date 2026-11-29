@@ -3,7 +3,6 @@ import crypto from "crypto";
 import { query, pool } from "../db/index.js";
 import {
   getCafeCoordinates,
-  verifyDeviceLocation,
   signCustomerAccessToken,
   setCustomerAccessCookie,
   verifyCustomerAccessToken,
@@ -52,33 +51,18 @@ router.get("/customer/location-status", async (_req: Request, res: Response) => 
  */
 router.post("/customer/verify-location", qrAccessLimiter, async (req: Request, res: Response) => {
   try {
-    const { latitude, longitude, accuracy } = req.body || {};
-
-    const locResult = await verifyDeviceLocation(latitude, longitude, accuracy);
-    if (!locResult.valid) {
-      res.status(403).json({
-        success: false,
-        reason: locResult.reason,
-        message: locResult.message,
-        distance: locResult.distance,
-        accuracy: locResult.accuracy,
-        directionsUrl: locResult.directionsUrl,
-      });
-      return;
-    }
-
-    const token = signCustomerAccessToken(null);
+    const rawTable = req.body?.tableNumber ? String(req.body.tableNumber).trim() : null;
+    const token = signCustomerAccessToken(rawTable || null);
     setCustomerAccessCookie(res, token);
 
     res.json({
       success: true,
-      message: locResult.message,
-      distance: locResult.distance,
+      message: "Dynamic session token issued.",
       token,
-      expiresAt: Date.now() + 30 * 60 * 1000,
+      expiresAt: Date.now() + 4 * 60 * 60 * 1000,
     });
   } catch (err: any) {
-    res.status(500).json({ error: "Location verification failed", details: err.message });
+    res.status(500).json({ error: "Failed to issue session token", details: err.message });
   }
 });
 
@@ -95,7 +79,7 @@ router.post("/qr/request-scan-link", qrAccessLimiter, async (req: Request, res: 
   let inTransaction = false;
 
   try {
-    const { tableNumber, latitude, longitude, accuracy } = req.body || {};
+    const { tableNumber } = req.body || {};
     const table = String(tableNumber || "").trim();
 
     if (!table) {
@@ -103,21 +87,7 @@ router.post("/qr/request-scan-link", qrAccessLimiter, async (req: Request, res: 
       return;
     }
 
-    // 1. Enforce location gate: Must be within 50 metres of café
-    const locResult = await verifyDeviceLocation(latitude, longitude, accuracy);
-    if (!locResult.valid) {
-      res.status(403).json({
-        success: false,
-        reason: locResult.reason,
-        message: locResult.message,
-        distance: locResult.distance,
-        accuracy: locResult.accuracy,
-        directionsUrl: locResult.directionsUrl,
-      });
-      return;
-    }
-
-    // 2. Generate cryptographically random 32-byte opaque token
+    // Generate cryptographically random 32-byte opaque single-use scan token (no GPS check)
     const scanToken = crypto.randomBytes(32).toString("hex");
     const tokenHash = crypto.createHash("sha256").update(scanToken).digest("hex");
 
@@ -179,26 +149,12 @@ async function handleRedeem(req: Request, res: Response) {
   let inTransaction = false;
 
   try {
-    const { token, latitude, longitude, accuracy } = req.body || {};
+    const { token } = req.body || {};
     const rawToken = String(token || "").trim();
 
     if (!rawToken) {
       res.status(400).json({ error: "Scan token is required." });
       return;
-    }
-
-    // Optional location re-verification if coordinates are passed during redemption
-    if (latitude !== undefined && longitude !== undefined) {
-      const locResult = await verifyDeviceLocation(latitude, longitude, accuracy);
-      if (!locResult.valid) {
-        res.status(403).json({
-          error: "OUT_OF_RANGE",
-          reason: locResult.reason,
-          message: locResult.message,
-          directionsUrl: locResult.directionsUrl,
-        });
-        return;
-      }
     }
 
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -274,7 +230,7 @@ async function handleRedeem(req: Request, res: Response) {
       success: true,
       tableNumber: link.table_number,
       token: customerToken,
-      expiresAt: Date.now() + 30 * 60 * 1000,
+      expiresAt: Date.now() + 4 * 60 * 60 * 1000,
     });
   } catch (err: any) {
     if (inTransaction) await client.query("ROLLBACK").catch(() => {});

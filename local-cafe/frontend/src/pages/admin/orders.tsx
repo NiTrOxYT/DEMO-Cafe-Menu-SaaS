@@ -944,6 +944,11 @@ export default function OrdersPage() {
                             <Users size={12} />
                             {activeSession.membersCount} / {activeSession.partySize} Guests
                           </span>
+                          {activeSession.joinCode && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                              PIN: {activeSession.joinCode}
+                            </span>
+                          )}
                           <span className="text-[10px] font-semibold text-muted-foreground">
                             (Session #{activeSession.id})
                           </span>

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { query, pool } from "../db/index.js";
-import { requireAdmin } from "../lib/auth.js";
+import { requirePermission } from "../lib/auth.js";
+import { extractCsvText, parseCsvRows, uploadCsvMiddleware } from "../lib/csv.js";
 import {
   normalizeUnit,
   areUnitsCompatible,
@@ -14,7 +15,7 @@ const router = Router();
 // ==========================================
 // 1. RAW MATERIALS SUMMARY & KPI ALERTS
 // ==========================================
-router.get("/raw-materials/summary", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials/summary", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const { startDate, endDate, category, supplier } = req.query;
 
@@ -166,7 +167,7 @@ router.get("/raw-materials/summary", requireAdmin, async (req: Request, res: Res
 // ==========================================
 // 2. RAW MATERIALS CATALOG LIST
 // ==========================================
-router.get("/raw-materials", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const { search, category, supplier, status, includeArchived } = req.query;
 
@@ -251,7 +252,7 @@ router.get("/raw-materials", requireAdmin, async (req: Request, res: Response) =
 // ==========================================
 // 3. CREATE RAW MATERIAL ITEM
 // ==========================================
-router.post("/raw-materials", requireAdmin, async (req: Request, res: Response) => {
+router.post("/raw-materials", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   const {
     name,
     category,
@@ -350,7 +351,7 @@ router.post("/raw-materials", requireAdmin, async (req: Request, res: Response) 
 // ==========================================
 // 4. UPDATE RAW MATERIAL ITEM
 // ==========================================
-router.patch("/raw-materials/:id", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/raw-materials/:id", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     if (!id) {
@@ -446,7 +447,7 @@ router.patch("/raw-materials/:id", requireAdmin, async (req: Request, res: Respo
 // ==========================================
 // 5. ARCHIVE / RESTORE RAW MATERIAL
 // ==========================================
-router.delete("/raw-materials/:id", requireAdmin, async (req: Request, res: Response) => {
+router.delete("/raw-materials/:id", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     // Soft deletion: archive the material to preserve immutable movement logs & recipe history
@@ -464,7 +465,7 @@ router.delete("/raw-materials/:id", requireAdmin, async (req: Request, res: Resp
   }
 });
 
-router.post("/raw-materials/:id/restore", requireAdmin, async (req: Request, res: Response) => {
+router.post("/raw-materials/:id/restore", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     // Restore archived material
@@ -485,7 +486,7 @@ router.post("/raw-materials/:id/restore", requireAdmin, async (req: Request, res
 // ==========================================
 // 6. RECORD STOCK MOVEMENT (STOCK IN / STOCK OUT / ADJUSTMENT)
 // ==========================================
-router.post("/raw-materials/:id/movements", requireAdmin, async (req: Request, res: Response) => {
+router.post("/raw-materials/:id/movements", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   const id = parseInt(String(req.params.id), 10);
   const {
     movementType,
@@ -674,7 +675,7 @@ router.post("/raw-materials/:id/movements", requireAdmin, async (req: Request, r
 // ==========================================
 // 7. GET RAW MATERIAL MOVEMENTS
 // ==========================================
-router.get("/raw-materials/movements", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials/movements", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const { rawMaterialId, movementType, startDate, endDate, supplier, search, limit, offset } = req.query;
 
@@ -763,7 +764,7 @@ router.get("/raw-materials/movements", requireAdmin, async (req: Request, res: R
 // ==========================================
 // 8. CSV EXPORT FOR MOVEMENTS
 // ==========================================
-router.get("/raw-materials/movements/export-csv", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials/movements/export-csv", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const { rawMaterialId, movementType, startDate, endDate } = req.query;
 
@@ -892,7 +893,7 @@ router.get("/raw-materials/movements/export-csv", requireAdmin, async (req: Requ
 // ==========================================
 // 9. MENU ITEM RECIPES LIST & DETAILS
 // ==========================================
-router.get("/raw-materials/recipes", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials/recipes", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const sql = `
       SELECT 
@@ -937,7 +938,7 @@ router.get("/raw-materials/recipes", requireAdmin, async (req: Request, res: Res
   }
 });
 
-router.get("/raw-materials/recipes/:menuItemId", requireAdmin, async (req: Request, res: Response) => {
+router.get("/raw-materials/recipes/:menuItemId", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   try {
     const menuItemId = parseInt(String(req.params.menuItemId), 10);
     const sql = `
@@ -966,7 +967,7 @@ router.get("/raw-materials/recipes/:menuItemId", requireAdmin, async (req: Reque
 // ==========================================
 // 10. SAVE / UPDATE MENU ITEM RECIPE
 // ==========================================
-router.put("/raw-materials/recipes/:menuItemId", requireAdmin, async (req: Request, res: Response) => {
+router.put("/raw-materials/recipes/:menuItemId", requirePermission("raw_materials"), async (req: Request, res: Response) => {
   const menuItemId = parseInt(String(req.params.menuItemId), 10);
   const { ingredients } = req.body || {};
 
@@ -1232,5 +1233,253 @@ export async function reverseOrderRawMaterials(
 
   await client.query("UPDATE orders SET raw_materials_deducted = false WHERE id = $1", [orderId]);
 }
+
+// ==========================================
+// 12. BULK CSV IMPORT (RAW MATERIALS & RECIPES)
+// ==========================================
+router.post(
+  "/raw-materials/import",
+  requirePermission("raw_materials"),
+  uploadCsvMiddleware,
+  async (req: Request, res: Response) => {
+    const csvText = extractCsvText(req);
+    if (!csvText.trim()) {
+      res.status(400).json({ error: "No CSV file or content uploaded." });
+      return;
+    }
+
+    const rows = parseCsvRows(csvText);
+    if (rows.length === 0) {
+      res.status(400).json({ error: "CSV contains no data rows." });
+      return;
+    }
+
+    const adminEmail = (req as any).admin?.email || "admin";
+    const errors: { line: number; message: string }[] = [];
+    let created = 0;
+    let updated = 0;
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const existingRes = await client.query(
+        "SELECT id, LOWER(TRIM(name)) AS lname, NULLIF(LOWER(TRIM(sku)), '') AS lsku, current_stock, base_unit FROM raw_materials WHERE is_archived = false",
+      );
+      const byName = new Map<string, any>();
+      const bySku = new Map<string, any>();
+      for (const r of existingRes.rows) {
+        byName.set(r.lname, r);
+        if (r.lsku) bySku.set(r.lsku, r);
+      }
+
+      for (const { lineNumber, data } of rows) {
+        const name = (data.name || data.materialname || data.rawmaterial || "").trim();
+        if (!name) {
+          errors.push({ line: lineNumber, message: "Missing raw material name." });
+          continue;
+        }
+
+        const rawUnit = data.baseunit || data.unit || "kg";
+        const normUnit = normalizeUnit(rawUnit);
+        if (!isValidUnit(normUnit)) {
+          errors.push({
+            line: lineNumber,
+            message: `Unsupported unit "${rawUnit}" for "${name}" (allowed: ${SUPPORTED_UNITS.join(", ")}).`,
+          });
+          continue;
+        }
+
+        const category = (data.category || "Ingredients").trim() || "Ingredients";
+        const sku = data.sku ? data.sku.trim() : null;
+        const stockQty = Math.max(0, parseFloat(String(data.currentstock || data.stock || 0)) || 0);
+        const threshold = Math.max(0, parseFloat(String(data.lowstockthreshold || data.reorderlevel || 2)) || 2);
+        const costRaw = data.unitcost ?? data.costperunit ?? data.cost;
+        const unitCost =
+          costRaw !== undefined && String(costRaw).trim() !== "" && Number.isFinite(Number(costRaw))
+            ? Number(costRaw)
+            : null;
+        const supplier = data.supplier ? data.supplier.trim() : null;
+        const batchNumber = data.batchnumber || data.batch ? (data.batchnumber || data.batch).trim() : null;
+        const expiryRaw = (data.expirydate || "").trim();
+        let expiryDate: Date | null = null;
+        if (expiryRaw) {
+          const parsed = new Date(expiryRaw);
+          if (Number.isNaN(parsed.getTime())) {
+            errors.push({ line: lineNumber, message: `Invalid expiry_date "${expiryRaw}" for "${name}" (use YYYY-MM-DD).` });
+            continue;
+          }
+          expiryDate = parsed;
+        }
+
+        const existing = (sku && bySku.get(sku.toLowerCase())) || byName.get(name.toLowerCase());
+
+        if (existing) {
+          const oldStock = parseFloat(String(existing.current_stock || 0));
+          await client.query(
+            `UPDATE raw_materials
+             SET name = $1, category = $2, sku = $3, base_unit = $4, current_stock = $5,
+                 low_stock_threshold = $6, supplier = $7, unit_cost = $8, batch_number = $9,
+                 expiry_date = $10, updated_at = NOW()
+             WHERE id = $11`,
+            [name, category, sku, normUnit, stockQty, threshold, supplier, unitCost, batchNumber, expiryDate, existing.id],
+          );
+
+          const diff = Math.round((stockQty - oldStock) * 1000) / 1000;
+          if (Math.abs(diff) > 0) {
+            await client.query(
+              `INSERT INTO raw_material_movements (
+                 raw_material_id, movement_type, quantity, unit, base_quantity,
+                 balance_before, balance_after, unit_cost, supplier, batch_number,
+                 expiry_date, reason, performed_by, created_at
+               ) VALUES ($1, 'adjustment', $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Stock updated via CSV import', $11, NOW())`,
+              [existing.id, diff, normUnit, diff, oldStock, stockQty, unitCost, supplier, batchNumber, expiryDate, adminEmail],
+            );
+          }
+          updated++;
+        } else {
+          const insRes = await client.query(
+            `INSERT INTO raw_materials (
+               name, category, sku, base_unit, current_stock, low_stock_threshold,
+               supplier, unit_cost, batch_number, expiry_date, created_at, updated_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+             RETURNING id`,
+            [name, category, sku, normUnit, stockQty, threshold, supplier, unitCost, batchNumber, expiryDate],
+          );
+          const newId = insRes.rows[0].id as number;
+          const record = { id: newId, lname: name.toLowerCase(), lsku: sku?.toLowerCase() || null, current_stock: stockQty };
+          byName.set(record.lname, record);
+          if (record.lsku) bySku.set(record.lsku, record);
+
+          if (stockQty > 0) {
+            await client.query(
+              `INSERT INTO raw_material_movements (
+                 raw_material_id, movement_type, quantity, unit, base_quantity,
+                 balance_before, balance_after, unit_cost, total_cost, supplier,
+                 batch_number, expiry_date, reason, performed_by, created_at
+               ) VALUES ($1, 'opening_stock', $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, 'Opening stock via CSV import', $11, NOW())`,
+              [newId, stockQty, normUnit, stockQty, stockQty, unitCost, unitCost ? stockQty * unitCost : null, supplier, batchNumber, expiryDate, adminEmail],
+            );
+          }
+          created++;
+        }
+      }
+
+      await client.query("COMMIT");
+      res.json({ created, updated, errors });
+    } catch (err: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      res.status(500).json({ error: "Failed to import raw materials CSV", details: err.message });
+    } finally {
+      client.release();
+    }
+  },
+);
+
+router.post(
+  "/raw-materials/recipes/import",
+  requirePermission("raw_materials"),
+  uploadCsvMiddleware,
+  async (req: Request, res: Response) => {
+    const csvText = extractCsvText(req);
+    if (!csvText.trim()) {
+      res.status(400).json({ error: "No CSV file or content uploaded." });
+      return;
+    }
+
+    const rows = parseCsvRows(csvText);
+    if (rows.length === 0) {
+      res.status(400).json({ error: "CSV contains no data rows." });
+      return;
+    }
+
+    const errors: { line: number; message: string }[] = [];
+    const groupedByMenu = new Map<number, { rawMaterialId: number; quantity: number; unit: string; notes: string | null }[]>();
+
+    const client = await pool.connect();
+    try {
+      const [menuRes, rmRes] = await Promise.all([
+        client.query("SELECT id, LOWER(TRIM(name)) AS lname FROM menu_items"),
+        client.query("SELECT id, name, base_unit, LOWER(TRIM(name)) AS lname, NULLIF(LOWER(TRIM(sku)), '') AS lsku FROM raw_materials WHERE is_archived = false"),
+      ]);
+
+      const menuByName = new Map<string, number>();
+      for (const m of menuRes.rows) menuByName.set(m.lname, m.id);
+
+      const rmByName = new Map<string, any>();
+      const rmBySku = new Map<string, any>();
+      for (const rm of rmRes.rows) {
+        rmByName.set(rm.lname, rm);
+        if (rm.lsku) rmBySku.set(rm.lsku, rm);
+      }
+
+      for (const { lineNumber, data } of rows) {
+        const dishName = (data.menuitem || data.dish || data.menu || "").trim();
+        const matName = (data.rawmaterial || data.ingredient || data.material || "").trim();
+        const qty = Number(data.quantity ?? data.qty);
+
+        if (!dishName || !matName) {
+          errors.push({ line: lineNumber, message: "Missing menu_item or raw_material name." });
+          continue;
+        }
+        const menuItemId = menuByName.get(dishName.toLowerCase());
+        if (!menuItemId) {
+          errors.push({ line: lineNumber, message: `Menu item "${dishName}" not found. Import Menu first.` });
+          continue;
+        }
+        const rm = rmByName.get(matName.toLowerCase()) || rmBySku.get(matName.toLowerCase());
+        if (!rm) {
+          errors.push({ line: lineNumber, message: `Raw material "${matName}" not found. Import Raw Materials first.` });
+          continue;
+        }
+        if (!Number.isFinite(qty) || qty <= 0) {
+          errors.push({ line: lineNumber, message: `Invalid quantity for "${dishName}" -> "${matName}".` });
+          continue;
+        }
+
+        const unit = normalizeUnit(data.unit || rm.base_unit);
+        if (!isValidUnit(unit) || !areUnitsCompatible(unit, rm.base_unit)) {
+          errors.push({
+            line: lineNumber,
+            message: `Unit "${data.unit}" for "${matName}" is incompatible with its base unit "${rm.base_unit}".`,
+          });
+          continue;
+        }
+
+        const list = groupedByMenu.get(menuItemId) || [];
+        const existingIdx = list.findIndex((i) => i.rawMaterialId === rm.id);
+        const entry = { rawMaterialId: rm.id, quantity: qty, unit, notes: data.notes ? data.notes.trim() : null };
+        if (existingIdx >= 0) list[existingIdx] = entry;
+        else list.push(entry);
+        groupedByMenu.set(menuItemId, list);
+      }
+
+      await client.query("BEGIN");
+      let recipesSaved = 0;
+      let ingredientLinks = 0;
+
+      for (const [menuItemId, ingredients] of groupedByMenu.entries()) {
+        await client.query("DELETE FROM menu_item_recipes WHERE menu_item_id = $1", [menuItemId]);
+        for (const ing of ingredients) {
+          await client.query(
+            `INSERT INTO menu_item_recipes (menu_item_id, raw_material_id, quantity, unit, notes, created_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())`,
+            [menuItemId, ing.rawMaterialId, ing.quantity, ing.unit, ing.notes],
+          );
+          ingredientLinks++;
+        }
+        recipesSaved++;
+      }
+
+      await client.query("COMMIT");
+      res.json({ recipesSaved, ingredientLinks, errors });
+    } catch (err: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      res.status(500).json({ error: "Failed to import recipes CSV", details: err.message });
+    } finally {
+      client.release();
+    }
+  },
+);
 
 export default router;

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
-import { requireAdmin } from "../lib/auth.js";
+import { requirePermission } from "../lib/auth.js";
 import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
@@ -21,39 +21,48 @@ async function getOrCreateSettings() {
   return created.rows[0];
 }
 
+function serializeSettings(row: any) {
+  const hasLocation =
+    row.latitude !== null &&
+    row.latitude !== undefined &&
+    row.longitude !== null &&
+    row.longitude !== undefined;
+
+  return {
+    id: row.id,
+    restaurantName: row.restaurant_name,
+    address: row.address,
+    gstin: row.gstin,
+    phoneNumber: row.phone_number,
+    whatsappNumber: row.whatsapp_number,
+    openingHours: row.opening_hours,
+    logoUrl: row.logo_url,
+    bannerUrl: row.banner_url,
+    primaryColor: row.primary_color,
+    tagline: row.tagline,
+    latitude: row.latitude !== null && row.latitude !== undefined ? Number(row.latitude) : null,
+    longitude: row.longitude !== null && row.longitude !== undefined ? Number(row.longitude) : null,
+    hasLocationConfigured: hasLocation,
+    discoverCategoryId:
+      row.discover_category_id !== null && row.discover_category_id !== undefined
+        ? Number(row.discover_category_id)
+        : null,
+    discoverButtonLabel: row.discover_button_label || null,
+  };
+}
+
 // GET /api/settings
 router.get("/settings", async (_req: Request, res: Response) => {
   try {
     const settings = await getOrCreateSettings();
-    const hasLocation =
-      settings.latitude !== null &&
-      settings.latitude !== undefined &&
-      settings.longitude !== null &&
-      settings.longitude !== undefined;
-
-    res.json({
-      id: settings.id,
-      restaurantName: settings.restaurant_name,
-      address: settings.address,
-      gstin: settings.gstin,
-      phoneNumber: settings.phone_number,
-      whatsappNumber: settings.whatsapp_number,
-      openingHours: settings.opening_hours,
-      logoUrl: settings.logo_url,
-      bannerUrl: settings.banner_url,
-      primaryColor: settings.primary_color,
-      tagline: settings.tagline,
-      latitude: settings.latitude !== null && settings.latitude !== undefined ? Number(settings.latitude) : null,
-      longitude: settings.longitude !== null && settings.longitude !== undefined ? Number(settings.longitude) : null,
-      hasLocationConfigured: hasLocation,
-    });
+    res.json(serializeSettings(settings));
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch settings", details: err.message });
   }
 });
 
 // PATCH /api/settings (Admin only)
-router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/settings", requirePermission("settings"), async (req: Request, res: Response) => {
   try {
     const settings = await getOrCreateSettings();
     const {
@@ -69,6 +78,8 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
       tagline,
       latitude,
       longitude,
+      discoverCategoryId,
+      discoverButtonLabel,
     } = req.body || {};
 
     const updates: string[] = [];
@@ -132,6 +143,27 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
       }
     }
 
+    if (discoverCategoryId !== undefined) {
+      if (discoverCategoryId === null || discoverCategoryId === "") {
+        updates.push(`discover_category_id = $${idx++}`);
+        values.push(null);
+      } else {
+        const parsedCatId = parseInt(String(discoverCategoryId), 10);
+        if (!Number.isInteger(parsedCatId) || parsedCatId <= 0) {
+          res.status(400).json({ error: "Invalid discoverCategoryId." });
+          return;
+        }
+        updates.push(`discover_category_id = $${idx++}`);
+        values.push(parsedCatId);
+      }
+    }
+
+    if (discoverButtonLabel !== undefined) {
+      const cleaned = typeof discoverButtonLabel === "string" ? discoverButtonLabel.trim().slice(0, 40) : "";
+      updates.push(`discover_button_label = $${idx++}`);
+      values.push(cleaned || null);
+    }
+
     if (updates.length === 0) {
       res.status(400).json({ error: "No fields to update." });
       return;
@@ -143,29 +175,7 @@ router.patch("/settings", requireAdmin, async (req: Request, res: Response) => {
       values
     );
 
-    const updated = result.rows[0];
-    const hasLocation =
-      updated.latitude !== null &&
-      updated.latitude !== undefined &&
-      updated.longitude !== null &&
-      updated.longitude !== undefined;
-
-    res.json({
-      id: updated.id,
-      restaurantName: updated.restaurant_name,
-      address: updated.address,
-      gstin: updated.gstin,
-      phoneNumber: updated.phone_number,
-      whatsappNumber: updated.whatsapp_number,
-      openingHours: updated.opening_hours,
-      logoUrl: updated.logo_url,
-      bannerUrl: updated.banner_url,
-      primaryColor: updated.primary_color,
-      tagline: updated.tagline,
-      latitude: updated.latitude !== null && updated.latitude !== undefined ? Number(updated.latitude) : null,
-      longitude: updated.longitude !== null && updated.longitude !== undefined ? Number(updated.longitude) : null,
-      hasLocationConfigured: hasLocation,
-    });
+    res.json(serializeSettings(result.rows[0]));
   } catch (err: any) {
     res.status(500).json({ error: "Failed to update settings", details: err.message });
   }

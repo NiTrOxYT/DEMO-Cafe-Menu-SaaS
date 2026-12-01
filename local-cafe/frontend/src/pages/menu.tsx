@@ -26,6 +26,8 @@ import {
   useCreateOrder,
 } from "@/lib/api";
 import { LocationGate } from "@/components/LocationGate";
+import { OrderPlacedOverlay, PlacedOrderSummary } from "@/components/OrderPlacedOverlay";
+import { QrOpeningLoader } from "@/components/QrOpeningLoader";
 import {
   joinOrderRoom,
   joinSessionRoom,
@@ -133,6 +135,20 @@ const FALLBACK_CATEGORY_IMAGES: Record<string, string> = {
 
 function formatINR(amount: number) {
   return `₹${Math.round(amount)}`;
+}
+
+// Only accepted-through-served/completed orders count toward billable table totals (excludes pending & cancelled)
+const BILLABLE_ORDER_STATUSES = new Set(["accepted", "preparing", "ready", "served", "completed"]);
+
+function isBillableOrderStatus(status?: string | null): boolean {
+  return BILLABLE_ORDER_STATUSES.has(String(status || "").toLowerCase());
+}
+
+function getBillableOrdersTotal(ordersList: any[]): number {
+  return ordersList.reduce(
+    (sum, o) => sum + (isBillableOrderStatus(o?.status) ? Number(o?.total || 0) : 0),
+    0,
+  );
 }
 
 function getImageSrc(imageUrl: string | undefined | null, name?: string): string {
@@ -326,150 +342,167 @@ const FoodCard = memo(function FoodCard({
     }
   }
 
+  const hasSizes = Boolean(item.sizes && item.sizes.length > 0);
+  const displayPrice = hasSizes
+    ? `From ${formatINR(Math.min(...item.sizes!.map((s) => s.price)))}`
+    : formatINR(item.price);
+
   return (
     <div
       onClick={onClick}
-      className="menu-food-card group flex flex-col bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] overflow-hidden shadow-[0_2px_8px_rgba(41,35,31,0.03)] hover:border-[#C9B79C] cursor-pointer min-w-0 card-smooth-press"
+      className="menu-food-card group flex items-stretch justify-between gap-3 sm:gap-4 bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-3.5 sm:p-4 hover:border-[#C9B79C] transition-colors cursor-pointer min-w-0 card-smooth-press"
     >
-      {/* Top Image Container */}
-      <div className="relative aspect-[1/0.88] w-full overflow-hidden bg-[#EFE7DA]">
-        <img
-          src={imgSrc}
-          alt={item.name}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out"
-        />
+      {/* Left Column: Dietary Icon, Badge, Title, Rating, Price, Description */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between">
+        <div>
+          {/* Dietary FSSAI indicator + Bestseller/Chef/Spicy tags */}
+          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+            {item.isVeg ? (
+              <span
+                title="Vegetarian"
+                aria-label="Vegetarian"
+                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#24963F] bg-white"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#24963F]" />
+              </span>
+            ) : (
+              <span
+                title="Non-Vegetarian"
+                aria-label="Non-Vegetarian"
+                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#E23744] bg-white"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#E23744]" />
+              </span>
+            )}
 
-        {/* Badge (Top Left) */}
-        {badgeLabel && (
-          <div className="absolute top-2 left-2 z-10 pointer-events-none">
             {badgeLabel === "BESTSELLER" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-[#E8BA60] text-[#29231F] shadow-2xs">
-                ★ BESTSELLER
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                ★ Bestseller
               </span>
             )}
             {badgeLabel === "CHEF'S PICK" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-[#DFBA79] text-[#29231F] shadow-2xs">
-                ♛ CHEF'S PICK
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                ♛ Chef&apos;s Pick
               </span>
             )}
             {badgeLabel === "NEW" && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-[#A7B89B] text-[#1E2819] shadow-2xs">
-                🌿 NEW
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Favorite Heart (Top Right) */}
-        <button
-          type="button"
-          onClick={onToggleFavorite}
-          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#29231F]/65 flex items-center justify-center text-white hover:text-[#D84040] transition-colors z-10 btn-smooth-press-sm"
-          aria-label="Favorite"
-        >
-          <Heart size={14} fill={isFavorite ? "#D84040" : "none"} strokeWidth={2} />
-        </button>
-
-        {!item.available && (
-          <div className="absolute inset-0 bg-[#F8F5EF]/92 flex items-center justify-center z-10 pointer-events-none">
-            <span className="text-[10px] uppercase font-semibold text-[#766B61] bg-white px-2.5 py-1 rounded-full border border-[#E5DDD1]">
-              Sold Out
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Card Content */}
-      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-1.5">
-        <div>
-          <h3 className="font-serif font-bold text-[15px] sm:text-[16px] text-[#29231F] leading-snug truncate">
-            {item.name}
-          </h3>
-
-          {item.description && (
-            <p className="text-[11px] sm:text-[12px] text-[#766B61] line-clamp-2 leading-tight font-sans mt-0.5">
-              {item.description}
-            </p>
-          )}
-
-          <div className="mt-1.5 flex flex-wrap items-center gap-1" aria-label="Food attributes">
-            {item.isVeg ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-emerald-800">
-                <Leaf size={10} aria-hidden="true" />
-                Veg
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-rose-800">
-                <span className="h-2 w-2 rounded-full border border-rose-700 p-[1px]" aria-hidden="true">
-                  <span className="block h-full w-full rounded-full bg-rose-700" />
-                </span>
-                Non-veg
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                New
               </span>
             )}
             {item.isSpicy && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-orange-800">
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-semibold text-orange-800">
                 <Flame size={10} aria-hidden="true" />
                 Spicy
               </span>
             )}
           </div>
-        </div>
 
-        {/* Price & Circular Add Button */}
-        <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
-          <div className="min-w-0 flex flex-col">
-            <span className="font-sans font-extrabold text-[15px] sm:text-[16px] leading-tight text-[#29231F]">
-              {item.sizes && item.sizes.length > 0
-                ? `From ${formatINR(Math.min(...item.sizes.map((s) => s.price)))}`
-                : formatINR(item.price)}
+          <h3 className="font-serif font-bold text-[15px] sm:text-[16px] text-[#29231F] leading-snug line-clamp-2">
+            {item.name}
+          </h3>
+
+          <div className="mt-1 flex items-center gap-2">
+            <span className="font-sans font-bold text-[14px] sm:text-[15px] text-[#29231F] tabular-nums">
+              {displayPrice}
             </span>
-            <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold leading-none text-[#8A5A3B]">
-              <Star size={10} fill="currentColor" />
+            <span className="inline-flex items-center gap-1 rounded bg-[#FAF3E6] border border-[#ECD7A9]/80 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#8A5A3B]">
+              <Star size={9} fill="currentColor" />
               <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
               <span className="font-normal text-[#766B61]">({item.reviewCount ?? 0})</span>
-            </div>
+            </span>
           </div>
 
-          <div onClick={(e) => e.stopPropagation()}>
-            {item.available && (
-              cartQty === 0 ? (
+          {item.description && (
+            <p className="mt-1.5 text-[12px] text-[#766B61] line-clamp-2 leading-relaxed font-sans">
+              {item.description}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Right Column: Compact Zomato Square Thumbnail + Floating ADD Button */}
+      <div className="shrink-0 flex flex-col items-center justify-start">
+        <div className={`relative w-28 sm:w-32 ${hasSizes && item.available ? "mb-4" : "mb-2.5"}`}>
+          <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E5DDD1]">
+            <img
+              src={imgSrc}
+              alt={item.name}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300 ease-out"
+            />
+
+            {/* Favorite Heart */}
+            <button
+              type="button"
+              onClick={onToggleFavorite}
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#29231F]/60 flex items-center justify-center text-white hover:text-[#D84040] transition-colors z-10 btn-smooth-press-sm"
+              aria-label="Favorite"
+            >
+              <Heart size={12} fill={isFavorite ? "#D84040" : "none"} strokeWidth={2} />
+            </button>
+
+            {!item.available && (
+              <div className="absolute inset-0 bg-[#F8F5EF]/90 flex items-center justify-center z-10 pointer-events-none">
+                <span className="text-[10px] uppercase font-semibold text-[#766B61] bg-white px-2 py-0.5 rounded-full border border-[#E5DDD1]">
+                  Sold Out
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Signature Floating ADD / Qty Stepper */}
+          {item.available && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center"
+            >
+              {cartQty === 0 ? (
                 <button
                   type="button"
                   onClick={(e) => onAdd(e.currentTarget)}
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#7B4E35] text-white flex items-center justify-center hover:bg-[#633D28] transition-colors shadow-2xs btn-smooth-press"
+                  className="h-8 min-w-[84px] px-4 rounded-lg bg-[#FFFDF9] border border-[#7B4E35]/45 text-[#7B4E35] font-bold text-xs tracking-wide uppercase shadow-sm hover:bg-[#FAF3E6] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
                   aria-label={`Add ${item.name}`}
                 >
-                  <Plus size={15} />
+                  <span>Add</span>
+                  <Plus size={12} strokeWidth={2.5} />
                 </button>
               ) : (
-                <div className="cafe-stepper-in flex items-center gap-1.5 bg-[#EFE7DA] border border-[#D8CEBF] rounded-full px-1.5 py-0.5 shadow-2xs">
+                <div className="cafe-stepper-in h-8 min-w-[84px] flex items-center justify-between gap-2 bg-[#7B4E35] text-white rounded-lg px-2 shadow-sm">
                   <button
                     type="button"
                     onClick={onRemove}
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-[#7B4E35] btn-smooth-press-sm"
+                    className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                    aria-label={`Remove ${item.name}`}
                   >
-                    <Minus size={11} />
+                    <Minus size={12} strokeWidth={2.5} />
                   </button>
                   <span
                     key={cartQty}
-                    className="cafe-qty-pop text-xs font-bold text-[#29231F] min-w-3 text-center tabular-nums"
+                    className="cafe-qty-pop text-xs font-bold min-w-3 text-center tabular-nums"
                   >
                     {cartQty}
                   </span>
                   <button
                     type="button"
                     onClick={(e) => onAdd(e.currentTarget)}
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-[#7B4E35] btn-smooth-press-sm"
+                    className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                    aria-label={`Add one more ${item.name}`}
                   >
-                    <Plus size={11} />
+                    <Plus size={12} strokeWidth={2.5} />
                   </button>
                 </div>
-              )
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
+
+        {hasSizes && item.available && (
+          <span className="text-[9px] text-[#766B61] font-medium tracking-tight mt-0.5">
+            customisable
+          </span>
+        )}
       </div>
     </div>
   );
@@ -523,6 +556,14 @@ export default function MenuPage() {
 
   const [gateStatus, setGateStatus] = useState<GateStatus>("checking");
   const [gateErrorMessage, setGateErrorMessage] = useState<string | null>(null);
+  const [showOpeningLoader, setShowOpeningLoader] = useState(true);
+  const [menuReadyFallback, setMenuReadyFallback] = useState(false);
+  const handleLoaderComplete = useCallback(() => setShowOpeningLoader(false), []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setMenuReadyFallback(true), 700);
+    return () => window.clearTimeout(t);
+  }, []);
 
   const [currentTableNumber, setCurrentTableNumber] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -591,7 +632,45 @@ export default function MenuPage() {
     }
   }, [gateStatus, refetchCategories, refetchMenuItems]);
 
-  const restaurantName = settings?.restaurantName ?? "Kusum Kunja Café";
+  const cachedRestaurantName = useMemo(() => {
+    try {
+      return localStorage.getItem("local_cafe_restaurant_name") || "";
+    } catch {
+      return "";
+    }
+  }, []);
+
+  useEffect(() => {
+    if (settings?.restaurantName) {
+      try {
+        localStorage.setItem("local_cafe_restaurant_name", settings.restaurantName);
+      } catch {}
+    }
+  }, [settings?.restaurantName]);
+
+  const cachedLogoUrl = useMemo(() => {
+    try {
+      return localStorage.getItem("local_cafe_logo_url") || "";
+    } catch {
+      return "";
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (settings?.logoUrl?.trim()) {
+        localStorage.setItem("local_cafe_logo_url", settings.logoUrl.trim());
+      } else if (settings) {
+        localStorage.removeItem("local_cafe_logo_url");
+      }
+    } catch {}
+  }, [settings]);
+
+  const cafeLogoUrl =
+    settings?.logoUrl?.trim() || cachedLogoUrl || "/kusum-kunja-cafe-logo.png";
+
+  const restaurantName =
+    settings?.restaurantName ?? (cachedRestaurantName || "Kusum Kunja");
   const tagline = settings?.tagline ?? "Fresh ingredients. Thoughtful recipes. A better you, every day.";
   const whatsappNumber = settings?.whatsappNumber ?? null;
 
@@ -687,7 +766,8 @@ export default function MenuPage() {
   const [reviewMessage, setReviewMessage] = useState<string | null>(null);
   const [menuSort, setMenuSort] = useState<MenuSort>("recommended");
   const [cartOpen, setCartOpen] = useState(false);
-  const [orderPlaced, setOrderPlaced] = useState(false);
+  const [placedOrderSummary, setPlacedOrderSummary] = useState<PlacedOrderSummary | null>(null);
+  const closeOrderPlaced = useCallback(() => setPlacedOrderSummary(null), []);
   const [favorites, setFavorites] = useState<number[]>([]);
   const [activeNav, setActiveNav] = useState<"home" | "menu" | "offers">("home");
 
@@ -725,6 +805,8 @@ export default function MenuPage() {
         await verifyCustomerLocation({ tableNumber: t });
       }
       setCurrentTableNumber(t);
+      setJoinCodeInput("");
+      setJoinCodeError(null);
       const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
       window.history.replaceState({}, document.title, cleanUrl);
       setShowNoTableModal(false);
@@ -1089,6 +1171,12 @@ export default function MenuPage() {
     try {
       setCancellingOrderId(orderId);
       await cancelOrder(orderId, "");
+      setActiveOrderData((prev: any) =>
+        prev && prev.id === orderId ? { ...prev, status: "cancelled" } : prev,
+      );
+      setSessionOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, status: "cancelled" } : o)),
+      );
       if (sessionData?.id) {
         fetchSessionOrders(sessionData.id);
       }
@@ -1182,12 +1270,17 @@ export default function MenuPage() {
         fetchSessionOrders(sessionData.id);
       }
 
+      const placedItemCount = cart.count;
       cart.clear();
       setAppliedOffer(null);
       setCartOpen(false);
       setOrderNotes("");
-      setOrderPlaced(true);
-      setTimeout(() => setOrderPlaced(false), 4000);
+      setPlacedOrderSummary({
+        orderId: order.id,
+        tableNumber: tableNumber || 1,
+        itemCount: placedItemCount,
+        total: calculatedFinalTotal,
+      });
     } catch (err: any) {
       console.error(err);
       if (err?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(err?.message || "")) {
@@ -1379,17 +1472,18 @@ export default function MenuPage() {
     () => {
       if (gateStatus !== "granted" || heroPlayedRef.current) return;
       heroPlayedRef.current = true;
+      if (showOpeningLoader) return;
       animateStaggerIn(".menu-hero-stagger", { y: 12, duration: 0.44, stagger: 0.055 });
       if (sortedCategories.length > 0) {
         animateStaggerIn(".menu-cat-pill", { y: 8, duration: 0.34, stagger: 0.025, delay: 0.1 });
       }
     },
-    { scope: menuScopeRef, dependencies: [gateStatus, sortedCategories.length > 0] },
+    { scope: menuScopeRef, dependencies: [gateStatus, showOpeningLoader, sortedCategories.length > 0] },
   );
 
   useGSAP(
     () => {
-      if (gateStatus !== "granted") return;
+      if (gateStatus !== "granted" || showOpeningLoader) return;
       const rafId = requestAnimationFrame(() => {
         setupBatchReveal(".menu-food-card", {
           y: 14,
@@ -1406,6 +1500,7 @@ export default function MenuPage() {
       scope: menuScopeRef,
       dependencies: [
         gateStatus,
+        showOpeningLoader,
         selectedCategory,
         vegFilter,
         searchQuery,
@@ -1482,6 +1577,7 @@ export default function MenuPage() {
   const hasAnyOverlayOpen = Boolean(
     selectedItem ||
       cartOpen ||
+      placedOrderSummary ||
       showOffers ||
       showLocations ||
       showActiveOrderModal ||
@@ -1513,7 +1609,7 @@ export default function MenuPage() {
     };
   }, [hasAnyOverlayOpen]);
 
-  if (gateStatus !== "granted") {
+  if (gateStatus === "error") {
     return (
       <LocationGate
         status={gateStatus}
@@ -1525,8 +1621,21 @@ export default function MenuPage() {
   }
 
   return (
-    <div
-      ref={menuScopeRef}
+    <>
+      {showOpeningLoader && (
+        <QrOpeningLoader
+          isGateReady={gateStatus === "granted" && (!isMenuLoading || menuReadyFallback)}
+          tableNumber={tableNumber}
+          restaurantName={restaurantName}
+          logoUrl={cafeLogoUrl}
+          tagline={tagline}
+          revealTargetRef={menuScopeRef}
+          onComplete={handleLoaderComplete}
+        />
+      )}
+      {gateStatus === "granted" && (
+        <div
+          ref={menuScopeRef}
       className={`min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] ${
         showFloatingCartBar
           ? "pb-[max(11rem,calc(10rem+env(safe-area-inset-bottom)))]"
@@ -1540,8 +1649,8 @@ export default function MenuPage() {
         {/* Left Café Logo */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <img
-            src="/kusum-kunja-cafe-logo.png"
-            alt="Kusum Kunja Café logo"
+            src={cafeLogoUrl}
+            alt={`${restaurantName} logo`}
             className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9] shrink-0"
           />
           <div className="min-w-0">
@@ -1890,7 +1999,7 @@ export default function MenuPage() {
                 <p className="text-xs mt-1 text-[#766B61]/80">Try searching for cappuccino, toast, salad, or dessert</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                 {sortedFiltered.map((item) => (
                   <FoodCard
                     key={item.id}
@@ -1926,7 +2035,7 @@ export default function MenuPage() {
                 <p className="text-sm font-medium">No items available under this category with current filters</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                 {sortedFiltered.map((item) => (
                   <FoodCard
                     key={item.id}
@@ -1965,7 +2074,7 @@ export default function MenuPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                 {(showAllChefPicks ? chefPicks : chefPicks.slice(0, 6)).map((item) => (
                   <FoodCard
                     key={item.id}
@@ -1995,12 +2104,20 @@ export default function MenuPage() {
                   <div className="pt-2">
                     <button
                       onClick={() => {
-                        const dessert = sortedCategories.find((c) => c.name.toLowerCase().includes("dessert"));
-                        if (dessert) setSelectedCategory(dessert.id);
+                        const targetCategory =
+                          (settings?.discoverCategoryId
+                            ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
+                            : undefined) ??
+                          sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
+                          sortedCategories[0];
+                        if (targetCategory) {
+                          setSelectedCategory(targetCategory.id);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }
                       }}
                       className="px-4 py-2 rounded-full bg-[#F8F5EF] text-[#29231F] font-semibold text-[11px] hover:bg-[#EFE7DA] transition-colors inline-flex items-center gap-1.5 shadow-2xs btn-smooth-press"
                     >
-                      <span>Discover Now</span>
+                      <span>{settings?.discoverButtonLabel?.trim() || "Discover Now"}</span>
                       <ArrowRight size={12} />
                     </button>
                   </div>
@@ -2046,7 +2163,7 @@ export default function MenuPage() {
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                       {catItems.map((item) => (
                         <FoodCard
                           key={item.id}
@@ -2071,7 +2188,7 @@ export default function MenuPage() {
                     All Menu Items ({filtered.length})
                   </h2>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                   {sortedFiltered.map((item) => (
                     <FoodCard
                       key={item.id}
@@ -3054,15 +3171,14 @@ export default function MenuPage() {
                   })}
                 </div>
 
-                {/* Combined Table Total */}
+                {/* Combined Table Total (Accepted & Served only) */}
                 <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1] font-bold text-base text-[#29231F]">
                   <span>Total Table Amount</span>
                   <span>
                     {formatINR(
-                      sessionOrders.reduce(
-                        (sum, o) => sum + (o.status !== "cancelled" ? Number(o.total || 0) : 0),
-                        0
-                      ) || activeOrderData?.total || cart.total || 0
+                      getBillableOrdersTotal(
+                        sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean),
+                      ),
                     )}
                   </span>
                 </div>
@@ -3136,7 +3252,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       {showNoTableModal && (
         <div
-          className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
+          className="fixed inset-0 z-[170] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
           onClick={() => setShowNoTableModal(false)}
         >
           <div
@@ -3230,7 +3346,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       {/* 1. PARTY SIZE SELECTION (FIRST GUEST SCAN FLOW)      */}
       {/* ==================================================== */}
-      {hasTable && sessionStatus === "needs_party_size" && (
+      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_party_size" && (
         <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
           <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
             <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-2xl shadow-xs">
@@ -3301,7 +3417,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
       {/* ==================================================== */}
-      {hasTable && sessionStatus === "needs_join_code" && (
+      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_join_code" && (
         <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]">
           <div
             role="dialog"
@@ -3391,7 +3507,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       {/* 2. TABLE SESSION FULL REJECTION OVERLAY              */}
       {/* ==================================================== */}
-      {hasTable && sessionStatus === "full" && (
+      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "full" && (
         <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
           <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-rose-200 shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
             <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500 shadow-xs">
@@ -3441,7 +3557,7 @@ export default function MenuPage() {
       {/* ==================================================== */}
       {/* 3. TABLE SESSION FINISHED OVERLAY                    */}
       {/* ==================================================== */}
-      {hasTable && sessionStatus === "finished" && (
+      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "finished" && (
         <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
           <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
             <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314] shadow-xs">
@@ -3502,7 +3618,6 @@ export default function MenuPage() {
                 CAFÉ & ARTISAN KITCHEN
               </p>
               {settings?.address && <p className="text-[10px] text-[#766B61]">{settings.address}</p>}
-              {settings?.gstin && <p className="text-[10px] text-[#766B61]">GSTIN: {settings.gstin}</p>}
             </div>
 
             {/* Bill Info Meta */}
@@ -3525,17 +3640,17 @@ export default function MenuPage() {
               </div>
             </div>
 
-            {/* Itemized Table */}
+            {/* Itemized Table (Accepted & Served only) */}
             {(() => {
-              const activeSessionOrders = sessionOrders.filter((o: any) => o.status !== "cancelled");
-              const effectiveOrders = activeSessionOrders.length > 0 ? activeSessionOrders : [activeOrderData].filter(Boolean);
+              const tableOrdersList = sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean);
+              const effectiveOrders = tableOrdersList.filter((o: any) => isBillableOrderStatus(o?.status));
               const allItems: any[] = [];
               effectiveOrders.forEach((ord: any) => {
                 if (ord.order_items && Array.isArray(ord.order_items)) {
                   ord.order_items.forEach((it: any) => allItems.push(it));
                 }
               });
-              const billTotal = effectiveOrders.reduce((sum: number, ord: any) => sum + Number(ord.total || 0), 0) || cart.total || 0;
+              const billTotal = getBillableOrdersTotal(effectiveOrders);
               const isPaid = effectiveOrders.length > 0 && effectiveOrders.every((ord: any) => ord.is_paid);
 
               return (
@@ -3559,32 +3674,24 @@ export default function MenuPage() {
                           </div>
                         </div>
                       ))
-                    ) : (
+                    ) : billTotal > 0 ? (
                       <div className="flex justify-between items-center text-[12px] text-[#29231F]">
-                        <span className="font-medium">Specialty Food & Drinks</span>
+                        <span className="font-medium">Specialty Food &amp; Drinks</span>
                         <div className="flex gap-4 items-center">
                           <span className="w-8 text-center text-[#766B61]">x1</span>
                           <span className="w-14 text-right font-bold">{formatINR(billTotal)}</span>
                         </div>
                       </div>
+                    ) : (
+                      <p className="text-center py-3 text-xs text-[#766B61]">
+                        No accepted or served orders to bill yet.
+                      </p>
                     )}
                   </div>
 
                   {/* Financial Summary */}
-                  <div className="pt-2 border-t-2 border-dashed border-[#DED4C7] space-y-1.5 text-[11px]">
-                    <div className="flex justify-between text-[#766B61]">
-                      <span>Item Subtotal</span>
-                      <span className="font-bold text-[#29231F]">{formatINR(billTotal * 0.952)}</span>
-                    </div>
-                    <div className="flex justify-between text-[#766B61]">
-                      <span>CGST (2.5%)</span>
-                      <span>{formatINR(billTotal * 0.024)}</span>
-                    </div>
-                    <div className="flex justify-between text-[#766B61]">
-                      <span>SGST (2.5%)</span>
-                      <span>{formatINR(billTotal * 0.024)}</span>
-                    </div>
-                    <div className="flex justify-between items-center pt-2 border-t border-[#E5DDD1] font-bold text-sm text-[#29231F]">
+                  <div className="pt-2 border-t-2 border-dashed border-[#DED4C7] text-[11px]">
+                    <div className="flex justify-between items-center font-bold text-sm text-[#29231F]">
                       <span className="font-serif font-bold text-base">Grand Total</span>
                       <span className="text-base text-[#7B4E35]">{formatINR(billTotal)}</span>
                     </div>
@@ -3620,6 +3727,17 @@ export default function MenuPage() {
           </div>
         </div>
       )}
-    </div>
+      <OrderPlacedOverlay
+        summary={placedOrderSummary}
+        cafeName={restaurantName}
+        onTrackOrder={() => {
+          setPlacedOrderSummary(null);
+          setShowActiveOrderModal(true);
+        }}
+        onClose={closeOrderPlaced}
+      />
+        </div>
+      )}
+    </>
   );
 }

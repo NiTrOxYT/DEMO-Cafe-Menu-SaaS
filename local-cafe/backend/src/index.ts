@@ -4,6 +4,7 @@ import { createApp } from "./app.js";
 import { initSocket } from "./socket.js";
 import { runMigrations } from "./db/migrate.js";
 import { startPrintJobRecoveryLoop } from "./lib/printerClient.js";
+import { startServerBackupScheduler } from "./lib/backup.js";
 
 const PORT = parseInt(process.env.PORT || "5000", 10);
 
@@ -24,6 +25,7 @@ async function startServer() {
 
     // 4. Start background reconciliation loop for pending print jobs across restarts
     startPrintJobRecoveryLoop();
+    startServerBackupScheduler();
 
     // 4. Start listening
     server.listen(PORT, "0.0.0.0", () => {

@@ -1,6 +1,15 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
-import { hashPassword, verifyPassword, signAdminToken, setAdminCookie, clearAdminCookie, requireAdmin } from "../lib/auth.js";
+import {
+  ADMIN_PERMISSIONS,
+  clearAdminCookie,
+  hashPassword,
+  normalizePermissions,
+  requireAdmin,
+  setAdminCookie,
+  signAdminToken,
+  verifyPassword,
+} from "../lib/auth.js";
 
 const router = Router();
 
@@ -88,10 +97,15 @@ router.post("/first-run-setup", async (req: Request, res: Response) => {
     try {
       await client.query("BEGIN");
 
-      // 1. Create master admin
+      // 1. Create master admin assigned to Owner role
+      const ownerRoleRes = await client.query(
+        "SELECT id, name FROM admin_roles WHERE is_system = TRUE ORDER BY id ASC LIMIT 1"
+      );
+      const ownerRoleId = ownerRoleRes.rows[0]?.id ?? null;
+
       const adminRes = await client.query(
-        "INSERT INTO admin_users (email, password_hash) VALUES ($1, $2) RETURNING id, email, created_at",
-        [email.trim().toLowerCase(), passwordHash]
+        "INSERT INTO admin_users (email, password_hash, full_name, role_id) VALUES ($1, $2, 'Owner', $3) RETURNING id, email, created_at",
+        [email.trim().toLowerCase(), passwordHash, ownerRoleId]
       );
       const admin = adminRes.rows[0];
 
@@ -130,7 +144,15 @@ router.post("/first-run-setup", async (req: Request, res: Response) => {
       res.status(201).json({
         success: true,
         message: "Administrator account and local café infrastructure successfully initialized.",
-        user: { id: admin.id, email: admin.email },
+        user: {
+          id: admin.id,
+          email: admin.email,
+          name: "Owner",
+          roleId: ownerRoleId,
+          roleName: ownerRoleRes.rows[0]?.name || "Owner",
+          isSystemAdmin: true,
+          permissions: [...ADMIN_PERMISSIONS],
+        },
       });
     } catch (txErr) {
       await client.query("ROLLBACK");
@@ -163,7 +185,11 @@ router.post("/login", async (req: Request, res: Response) => {
     }
 
     const result = await query(
-      "SELECT id, email, password_hash FROM admin_users WHERE email = $1",
+      `SELECT u.id, u.email, u.password_hash, COALESCE(NULLIF(u.full_name, ''), u.email) AS name,
+              u.is_active, u.role_id, r.name AS role_name, r.permissions, r.is_system
+       FROM admin_users u
+       LEFT JOIN admin_roles r ON r.id = u.role_id
+       WHERE u.email = $1`,
       [email.trim().toLowerCase()]
     );
 
@@ -181,13 +207,27 @@ router.post("/login", async (req: Request, res: Response) => {
       return;
     }
 
+    if (admin.is_active === false) {
+      res.status(403).json({ error: "This account has been deactivated. Contact an administrator." });
+      return;
+    }
+
     loginFailures.delete(clientIp);
     const token = signAdminToken({ id: admin.id, email: admin.email });
     setAdminCookie(res, token);
 
+    const isSystemAdmin = admin.is_system === true || admin.role_id == null;
     res.json({
       success: true,
-      user: { id: admin.id, email: admin.email },
+      user: {
+        id: admin.id,
+        email: admin.email,
+        name: admin.name,
+        roleId: admin.role_id ?? null,
+        roleName: admin.role_name || (isSystemAdmin ? "Owner" : "Staff"),
+        isSystemAdmin,
+        permissions: isSystemAdmin ? [...ADMIN_PERMISSIONS] : normalizePermissions(admin.permissions),
+      },
     });
   } catch (err: any) {
     res.status(500).json({ error: "Login failed", details: err.message });

@@ -1,17 +1,9 @@
 import { Router, Request, Response } from "express";
 import { query } from "../db/index.js";
-import { verifyAdminToken } from "../lib/auth.js";
+import { hasAnyPermission, requirePermission, resolveAdminFromRequest } from "../lib/auth.js";
 import { sanitizeSafeUrl } from "../lib/security.js";
 
 const router = Router();
-
-// Helper to check if request is from authenticated admin
-function isAdminRequest(req: Request): boolean {
-  const token = req.cookies?.admin_session || req.headers.authorization?.replace(/^Bearer\s+/, "");
-  if (!token) return false;
-  const payload = verifyAdminToken(token);
-  return payload?.role === "admin";
-}
 
 /**
  * GET /api/offers
@@ -23,8 +15,13 @@ router.get("/offers", async (req: Request, res: Response) => {
     const showAll = req.query.all === "true";
 
     if (showAll) {
-      if (!isAdminRequest(req)) {
+      const admin = await resolveAdminFromRequest(req);
+      if (!admin) {
         res.status(401).json({ error: "Admin authentication required" });
+        return;
+      }
+      if (!hasAnyPermission(admin, ["offers"])) {
+        res.status(403).json({ error: "Access denied for offers management" });
         return;
       }
     }
@@ -530,12 +527,8 @@ router.post("/offers/validate", async (req: Request, res: Response) => {
  * POST /api/offers
  * Admin only: create a new offer or combo.
  */
-router.post("/offers", async (req: Request, res: Response) => {
+router.post("/offers", requirePermission("offers"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const {
       title,
@@ -624,12 +617,8 @@ router.post("/offers", async (req: Request, res: Response) => {
  * PUT /api/offers/:id
  * Admin only: update an existing offer or combo.
  */
-router.put("/offers/:id", async (req: Request, res: Response) => {
+router.put("/offers/:id", requirePermission("offers"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const id = parseInt(String(req.params.id), 10);
     const {
@@ -732,12 +721,8 @@ router.put("/offers/:id", async (req: Request, res: Response) => {
  * PATCH /api/offers/:id/toggle
  * Admin only: toggle active state of an offer.
  */
-router.patch("/offers/:id/toggle", async (req: Request, res: Response) => {
+router.patch("/offers/:id/toggle", requirePermission("offers"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const id = parseInt(String(req.params.id), 10);
     const updateRes = await query(
@@ -761,12 +746,8 @@ router.patch("/offers/:id/toggle", async (req: Request, res: Response) => {
  * Admin only: delete an offer.
  * (Orders with this offer_id will have offer_id set to null, preserving order and discount history).
  */
-router.delete("/offers/:id", async (req: Request, res: Response) => {
+router.delete("/offers/:id", requirePermission("offers"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const id = parseInt(String(req.params.id), 10);
     const deleteRes = await query("DELETE FROM offers WHERE id = $1 RETURNING id", [id]);

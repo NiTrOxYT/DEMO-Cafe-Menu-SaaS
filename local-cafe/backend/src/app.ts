@@ -18,6 +18,8 @@ import rawMaterialsRoutes from "./routes/rawMaterials.js";
 import customerAccessRoutes from "./routes/customerAccess.js";
 import printingRoutes from "./routes/printing.js";
 import printAgentRoutes from "./routes/printAgent.js";
+import backupsRoutes from "./routes/backups.js";
+import usersRoutes from "./routes/users.js";
 import { UPLOAD_DIR } from "./lib/storage.js";
 import { csrfOriginGuard, isAllowedOrigin, sanitizeServerErrors, securityHeaders } from "./lib/security.js";
 
@@ -91,6 +93,8 @@ export function createApp() {
   app.use("/api", analyticsRoutes);
   app.use("/api", settingsRoutes);
   app.use("/api/storage", storageRoutes);
+  app.use("/api/backups", backupsRoutes);
+  app.use("/api/rbac", usersRoutes);
   app.use("/api", healthRoutes);
 
   // 404 handler for API routes

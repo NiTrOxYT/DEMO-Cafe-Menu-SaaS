@@ -200,11 +200,6 @@ const BillPage: React.FC = () => {
         if (settings?.address) {
             pdf.text(settings.address, 105, footerY + 24, { align: "center", maxWidth: 170 });
         }
-        if (settings?.gstin) {
-            pdf.text(`GSTIN: ${settings.gstin}`, 105, footerY + (settings.address ? 32 : 25), {
-                align: "center",
-            });
-        }
 
         pdf.save(`Invoice-Order-${order.id}.pdf`);
     }
@@ -266,9 +261,6 @@ const BillPage: React.FC = () => {
                             </div>
                             {settings?.address && (
                                 <p className="text-xs text-[#78716A]">{settings.address}</p>
-                            )}
-                            {settings?.gstin && (
-                                <p className="text-xs text-[#78716A]">GSTIN: {settings.gstin}</p>
                             )}
                             <div className="w-24 h-px bg-gradient-to-r from-transparent via-[#B58428]/30 to-transparent" />
                             <h3 className="text-base font-serif italic text-[#78716A]">

@@ -12,6 +12,7 @@ import {
   Search,
   Filter,
   Download,
+  Upload,
   RefreshCw,
   Edit2,
   Calendar,
@@ -56,6 +57,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CsvImportDialog } from "@/components/CsvImportDialog";
 
 const RAW_MATERIAL_CATEGORIES = [
   "Meat & Poultry",
@@ -99,6 +101,7 @@ export default function RawMaterialsDashboard() {
   const [activeTab, setActiveTab] = useState<"catalog" | "movements" | "recipes">("catalog");
 
   // Modals state
+  const [importKindModal, setImportKindModal] = useState<"raw_materials" | "recipes" | null>(null);
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [isEditingItem, setIsEditingItem] = useState(false);
   const [selectedItem, setSelectedItem] = useState<RawMaterial | null>(null);
@@ -500,6 +503,17 @@ export default function RawMaterialsDashboard() {
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setImportKindModal(activeTab === "recipes" ? "recipes" : "raw_materials")}
+              className="text-xs h-8 gap-1 border-border"
+              title="Download Template or Import CSV"
+            >
+              <Upload size={13} />
+              <span className="hidden sm:inline">Import CSV</span>
+            </Button>
+
             <Button
               variant="outline"
               size="sm"
@@ -1208,6 +1222,15 @@ export default function RawMaterialsDashboard() {
                     deducted based strictly on these recipes. Unconfigured items will not deduct raw materials.
                   </p>
                 </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setImportKindModal("recipes")}
+                  className="text-xs h-8 gap-1.5 shrink-0"
+                >
+                  <Upload size={13} />
+                  Import Recipes CSV
+                </Button>
               </div>
             </Card>
 
@@ -1812,6 +1835,21 @@ export default function RawMaterialsDashboard() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <CsvImportDialog
+        open={importKindModal !== null}
+        onOpenChange={(open) => {
+          if (!open) setImportKindModal(null);
+        }}
+        defaultKind={importKindModal || "raw_materials"}
+        allowRecipeSwitch={true}
+        onImported={() => {
+          refetchSummary();
+          refetchMaterials();
+          refetchMovements();
+          refetchRecipes();
+        }}
+      />
     </div>
   );
 }

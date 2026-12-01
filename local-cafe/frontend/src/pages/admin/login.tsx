@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
-import { adminLogin, firstRunSetup, getAuthStatus } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { adminLogin, firstRunSetup, getAuthStatus, getGetMeQueryKey } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 
 export default function AdminLogin() {
   const [, setLocation] = useLocation();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const loginScopeRef = useRef<HTMLDivElement>(null);
 
@@ -36,7 +38,8 @@ export default function AdminLogin() {
 
     setLoading(true);
     try {
-      await adminLogin(email, password);
+      const res = await adminLogin(email, password);
+      queryClient.setQueryData(getGetMeQueryKey(), { user: res.user });
       toast({
         title: "Welcome back",
         description: "Signed in successfully.",
@@ -82,7 +85,8 @@ export default function AdminLogin() {
 
     setLoading(true);
     try {
-      await firstRunSetup({ email, password, restaurantName });
+      const res = await firstRunSetup({ email, password, restaurantName });
+      queryClient.setQueryData(getGetMeQueryKey(), { user: res.user });
       toast({
         title: "System Initialized",
         description: "Administrator account created. Welcome to your café!",

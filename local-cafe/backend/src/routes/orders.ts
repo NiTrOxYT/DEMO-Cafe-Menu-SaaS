@@ -9,7 +9,7 @@ import {
   hashGuestToken,
   setOrderTokenCookie,
 } from "../lib/tokens.js";
-import { verifyAdminToken } from "../lib/auth.js";
+import { hasAnyPermission, requirePermission, resolveAdminFromRequest } from "../lib/auth.js";
 import {
   broadcastOrderCreated,
   broadcastOrderUpdated,
@@ -31,12 +31,10 @@ const orderCreateLimiter = createRateLimiter({
   message: "Too many order submissions from this network. Please wait a moment.",
 });
 
-// Helper to check if request is from authenticated admin
-function isAdminRequest(req: Request): boolean {
-  const token = req.cookies?.admin_session || req.headers.authorization?.replace(/^Bearer\s+/, "");
-  if (!token) return false;
-  const payload = verifyAdminToken(token);
-  return payload?.role === "admin";
+// Helper to check if request is from an active staff/admin allowed on Orders
+async function isOrderStaff(req: Request): Promise<boolean> {
+  const admin = await resolveAdminFromRequest(req);
+  return hasAnyPermission(admin, ["orders"]);
 }
 
 /**
@@ -279,12 +277,8 @@ export async function reverseOrderInventory(
 }
 
 // GET /api/orders (Admin only - returns all orders with child order_items)
-router.get("/orders", async (req: Request, res: Response) => {
+router.get("/orders", requirePermission("orders", "overview"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Unauthorized access to order board" });
-      return;
-    }
 
     const ordersRes = await query(`
       SELECT 
@@ -313,6 +307,13 @@ router.get("/orders", async (req: Request, res: Response) => {
         m.guest_name,
         s.status AS session_status,
         COALESCE(s.is_paid, false) AS session_is_paid,
+        EXISTS (
+          SELECT 1
+          FROM invoice_records ir
+          WHERE ir.session_id = o.session_id
+            AND ir.is_superseded = FALSE
+            AND ir.created_at >= o.created_at
+        ) AS bill_generated,
         o.created_at,
         COALESCE(
           json_agg(
@@ -406,8 +407,8 @@ router.get("/orders/:id", async (req: Request, res: Response) => {
 
     const order = ordersRes.rows[0];
 
-    // Authorization: Admin session OR valid order capability token OR table session member
-    const isAdmin = isAdminRequest(req);
+    // Authorization: Admin/Order staff session OR valid order capability token OR table session member
+    const isAdmin = await isOrderStaff(req);
     const hasValidToken = verifyOrderAccessToken(orderToken, order.order_access_token_hash);
 
     let isSessionMember = false;
@@ -545,7 +546,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       return;
     }
 
-    const isAdmin = isAdminRequest(req);
+    const isAdmin = await isOrderStaff(req);
     let resolvedSessionId: number | null = null;
     let resolvedGuestMemberId: number | null = null;
     let resolvedTableNumber = tableNumber ? String(tableNumber).trim() : (tableId ? String(tableId).trim() : null);
@@ -990,7 +991,7 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
     const existingOrder = checkRes.rows[0];
 
     // Authorization: Admin OR matching order capability token OR table session member
-    let isAuthorized = isAdminRequest(req) || verifyOrderAccessToken(orderToken, existingOrder.order_access_token_hash);
+    let isAuthorized = (await isOrderStaff(req)) || verifyOrderAccessToken(orderToken, existingOrder.order_access_token_hash);
 
     if (!isAuthorized && guestToken && existingOrder.session_id) {
       const hash = hashGuestToken(guestToken);
@@ -1097,7 +1098,7 @@ router.post("/orders/:id/cancel", async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     const guestToken = getGuestTokenFromRequest(req);
-    const isAdmin = isAdminRequest(req);
+    const isAdmin = await isOrderStaff(req);
 
     const orderRes = await query("SELECT * FROM orders WHERE id = $1", [id]);
     if (orderRes.rows.length === 0) {
@@ -1171,12 +1172,8 @@ router.post("/orders/:id/cancel", async (req: Request, res: Response) => {
 });
 
 // PATCH /api/orders/:id/status (Staff/Admin only controls order status)
-router.patch("/orders/:id/status", async (req: Request, res: Response) => {
+router.patch("/orders/:id/status", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Staff/Admin authentication required to update order status" });
-      return;
-    }
 
     const id = parseInt(String(req.params.id), 10);
     const { status } = req.body || {};
@@ -1288,12 +1285,8 @@ router.patch("/orders/:id/status", async (req: Request, res: Response) => {
 });
 
 // DELETE /api/orders/:id (Admin only)
-router.delete("/orders/:id", async (req: Request, res: Response) => {
+router.delete("/orders/:id", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const id = parseInt(String(req.params.id), 10);
     const checkRes = await query("SELECT session_id FROM orders WHERE id = $1", [id]);

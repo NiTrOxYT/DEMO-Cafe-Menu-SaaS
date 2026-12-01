@@ -8,6 +8,7 @@ import Menu from "@/pages/menu";
 import AnalyticsPage from "./pages/admin/analytics";
 import AdminLogin from "@/pages/admin/login";
 import AdminDashboard from "@/pages/admin/dashboard";
+import { AdminRouteGuard } from "@/components/AdminRouteGuard";
 import OrdersPage from "@/pages/admin/orders";
 import SettingsPage from "@/pages/admin/settings";
 import QRPage from "@/pages/admin/qr";
@@ -71,13 +72,55 @@ function Router() {
       <Route path="/locations" component={Menu} />
       <Route path="/admin/login" component={AdminLogin} />
       <Route path="/admin" component={AdminDashboard} />
-      <Route path="/admin/orders" component={OrdersPage} />
-      <Route path="/admin/settings" component={SettingsPage} />
-      <Route path="/admin/inventory" component={InventoryPage} />
-      <Route path="/inventory" component={RawMaterialsDashboard} />
-      <Route path="/admin/raw-materials" component={RawMaterialsDashboard} />
-      <Route path="/admin/qr" component={QRPage} />
-      <Route path="/admin/analytics" component={AnalyticsPage} />
+      <Route path="/admin/orders">
+        {() => (
+          <AdminRouteGuard permission="orders">
+            <OrdersPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/settings">
+        {() => (
+          <AdminRouteGuard permission="settings">
+            <SettingsPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/inventory">
+        {() => (
+          <AdminRouteGuard permission="menu">
+            <InventoryPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/inventory">
+        {() => (
+          <AdminRouteGuard permission="raw_materials">
+            <RawMaterialsDashboard />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/raw-materials">
+        {() => (
+          <AdminRouteGuard permission="raw_materials">
+            <RawMaterialsDashboard />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/qr">
+        {() => (
+          <AdminRouteGuard permission="qr">
+            <QRPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/analytics">
+        {() => (
+          <AdminRouteGuard permission="analytics">
+            <AnalyticsPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
       <Route path="/current-order" component={CurrentOrder} />
       <Route path="/rewards" component={RewardsPage} />
       <Route path="/rewards-dashboard" component={RewardsDashboard} />

@@ -51,6 +51,8 @@ export interface RestaurantSettings {
   latitude?: number | null;
   longitude?: number | null;
   hasLocationConfigured?: boolean;
+  discoverCategoryId?: number | null;
+  discoverButtonLabel?: string | null;
 }
 
 export interface OrderItem {
@@ -90,6 +92,9 @@ export interface Order {
   order_items?: OrderItem[];
   orderAccessToken?: string;
   session_id?: number | null;
+  session_status?: string | null;
+  session_is_paid?: boolean;
+  bill_generated?: boolean;
   guest_member_id?: number | null;
   guest_name?: string;
   is_mine?: boolean;
@@ -279,7 +284,41 @@ export async function adminLogout(): Promise<any> {
   return request("/api/auth/logout", { method: "POST" });
 }
 
-export async function getAdminMe(): Promise<{ user: any }> {
+export type AdminPermissionKey =
+  | "overview"
+  | "menu"
+  | "orders"
+  | "offers"
+  | "raw_materials"
+  | "analytics"
+  | "qr"
+  | "printers"
+  | "backups"
+  | "settings"
+  | "users";
+
+export interface AdminUserSession {
+  id: number;
+  email: string;
+  name?: string;
+  roleId?: number | null;
+  roleName?: string;
+  isSystemAdmin?: boolean;
+  permissions?: AdminPermissionKey[];
+}
+
+export function hasUserPermission(
+  user: AdminUserSession | null | undefined,
+  ...required: AdminPermissionKey[]
+): boolean {
+  if (!user) return false;
+  if (user.isSystemAdmin) return true;
+  if (required.length === 0) return true;
+  const perms = user.permissions || [];
+  return required.some((p) => perms.includes(p));
+}
+
+export async function getAdminMe(): Promise<{ user: AdminUserSession }> {
   return request("/api/auth/me");
 }
 
@@ -663,9 +702,11 @@ export async function uploadImage(file: File): Promise<{ url: string; filename: 
 
 export const getGetMeQueryKey = () => ["/api/auth/me"] as const;
 export function useGetMe(options?: { query?: any }) {
-  return useQuery<{ user: any }>({
+  return useQuery<{ user: AdminUserSession }>({
     queryKey: getGetMeQueryKey(),
     queryFn: () => getAdminMe(),
+    staleTime: 0,
+    refetchOnMount: "always",
     ...options?.query,
   });
 }
@@ -716,6 +757,7 @@ export function useListOrders(options?: { query?: any }) {
   return useQuery<Order[]>({
     queryKey: getListOrdersQueryKey(),
     queryFn: () => getAdminOrders(),
+    staleTime: 0,
     ...options?.query,
   });
 }
@@ -1644,4 +1686,251 @@ export async function resolveUncertainPrintJob(
     method: "POST",
     body: JSON.stringify({ resolution }),
   });
+}
+
+// ==========================================
+// BACKUPS & RESTORE
+// ==========================================
+
+export interface BackupSummaryStats {
+  ordersCount: number;
+  menuItemsCount: number;
+  categoriesCount: number;
+  sessionsCount: number;
+  uploadsCount: number;
+  uploadsBytes: number;
+  dbSizePretty: string;
+}
+
+export interface ServerBackupFile {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export async function getBackupSummary(): Promise<{
+  summary: BackupSummaryStats;
+  serverBackups: ServerBackupFile[];
+}> {
+  return request("/api/backups/summary");
+}
+
+export async function exportBackupBlob(): Promise<{ filename: string; blob: Blob }> {
+  const res = await fetch("/api/backups/export", {
+    method: "GET",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({ error: "Failed to export backup" }));
+    throw new Error(errorBody.error || "Failed to export backup");
+  }
+  const headerName = res.headers.get("X-Backup-Filename");
+  const filename =
+    headerName && headerName.trim()
+      ? headerName.trim()
+      : `local-cafe-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.lcbackup.gz`;
+  const blob = await res.blob();
+  return { filename, blob };
+}
+
+export async function createServerBackup(): Promise<{
+  filename: string;
+  totalRows: number;
+  uploadsCount: number;
+  sizeBytes: number;
+  createdAt: string;
+}> {
+  return request("/api/backups/server", { method: "POST" });
+}
+
+export async function restoreFromFile(file: Blob | File, filename = "backup.lcbackup.gz"): Promise<{
+  ok: boolean;
+  restoredRows: number;
+  restoredUploads: number;
+  createdAt: string;
+}> {
+  const formData = new FormData();
+  formData.append("file", file, filename);
+  const res = await fetch("/api/backups/restore", {
+    method: "POST",
+    credentials: "include",
+    body: formData,
+  });
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({ error: "Restore failed" }));
+    throw new Error(errorBody.error || "Restore failed");
+  }
+  return res.json();
+}
+
+export async function restoreFromServerBackup(filename: string): Promise<{
+  ok: boolean;
+  restoredRows: number;
+  restoredUploads: number;
+  createdAt: string;
+}> {
+  return request(`/api/backups/server/${encodeURIComponent(filename)}/restore`, {
+    method: "POST",
+  });
+}
+
+export async function deleteServerBackup(filename: string): Promise<{ deleted: boolean }> {
+  return request(`/api/backups/server/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
+  });
+}
+
+export function downloadServerBackupUrl(filename: string): string {
+  return `/api/backups/server/${encodeURIComponent(filename)}`;
+}
+
+export function isLiveSessionOrder(order: Order, activeSessionIds?: Set<number>): boolean {
+  if (order.is_paid || order.session_is_paid) return false;
+  if (order.session_id) {
+    if (order.session_status) return order.session_status === "active";
+    return activeSessionIds ? activeSessionIds.has(order.session_id) : true;
+  }
+  return order.is_active !== false;
+}
+
+// ==========================================
+// USERS & ROLES (RBAC)
+// ==========================================
+
+export interface PermissionDefinition {
+  key: AdminPermissionKey;
+  label: string;
+  description: string;
+}
+
+export interface AdminRoleRecord {
+  id: number;
+  name: string;
+  description: string | null;
+  permissions: AdminPermissionKey[];
+  isSystem: boolean;
+  userCount: number;
+  createdAt: string;
+}
+
+export interface StaffUserRecord {
+  id: number;
+  email: string;
+  name: string;
+  roleId: number | null;
+  roleName: string | null;
+  isSystemRole: boolean;
+  permissions: AdminPermissionKey[];
+  isActive: boolean;
+  createdAt: string;
+}
+
+export async function getRbacPermissions(): Promise<{ permissions: PermissionDefinition[] }> {
+  return request("/api/rbac/permissions");
+}
+
+export async function getRoles(): Promise<{ roles: AdminRoleRecord[] }> {
+  return request("/api/rbac/roles");
+}
+
+export async function createRole(payload: {
+  name: string;
+  description?: string | null;
+  permissions: AdminPermissionKey[];
+}): Promise<{ role: AdminRoleRecord }> {
+  return request("/api/rbac/roles", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateRole(
+  id: number,
+  payload: { name?: string; description?: string | null; permissions?: AdminPermissionKey[] },
+): Promise<{ role: AdminRoleRecord }> {
+  return request(`/api/rbac/roles/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteRole(id: number): Promise<{ deleted: boolean }> {
+  return request(`/api/rbac/roles/${id}`, { method: "DELETE" });
+}
+
+export async function getStaffUsers(): Promise<{ users: StaffUserRecord[] }> {
+  return request("/api/rbac/users");
+}
+
+export async function createStaffUser(payload: {
+  name?: string;
+  email: string;
+  password: string;
+  roleId: number;
+  isActive?: boolean;
+}): Promise<{ user: StaffUserRecord }> {
+  return request("/api/rbac/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateStaffUser(
+  id: number,
+  payload: {
+    name?: string;
+    email?: string;
+    password?: string;
+    roleId?: number;
+    isActive?: boolean;
+  },
+): Promise<{ user: StaffUserRecord }> {
+  return request(`/api/rbac/users/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteStaffUser(id: number): Promise<{ deleted: boolean }> {
+  return request(`/api/rbac/users/${id}`, { method: "DELETE" });
+}
+
+// ==========================================
+// BULK CSV IMPORT (MENU, RAW MATERIALS, RECIPES)
+// ==========================================
+
+export interface CsvImportResult {
+  created?: number;
+  updated?: number;
+  categoriesCreated?: number;
+  recipesSaved?: number;
+  ingredientLinks?: number;
+  errors: { line: number; message: string }[];
+}
+
+async function uploadCsvToEndpoint(endpoint: string, file: File): Promise<CsvImportResult> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  const res = await fetch(endpoint, {
+    method: "POST",
+    credentials: "include",
+    body: formData,
+  });
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({ error: "CSV import failed" }));
+    throw new Error(errorBody.error || "CSV import failed");
+  }
+  return res.json();
+}
+
+export function importMenuCsv(file: File): Promise<CsvImportResult> {
+  return uploadCsvToEndpoint("/api/menu/import", file);
+}
+
+export function importRawMaterialsCsv(file: File): Promise<CsvImportResult> {
+  return uploadCsvToEndpoint("/api/raw-materials/import", file);
+}
+
+export function importRecipesCsv(file: File): Promise<CsvImportResult> {
+  return uploadCsvToEndpoint("/api/raw-materials/recipes/import", file);
 }

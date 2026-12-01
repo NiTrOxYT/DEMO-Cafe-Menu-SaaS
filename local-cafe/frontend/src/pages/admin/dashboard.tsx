@@ -2,8 +2,16 @@ import React, { useState, useRef } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { getAdminOrders } from "@/lib/api";
-import { joinAdminRoom, onOrderCreated, onOrderUpdated } from "@/lib/socket";
+import { isLiveSessionOrder } from "@/lib/api";
+import {
+  joinAdminRoom,
+  onOrderCreated,
+  onOrderUpdated,
+  onOrderStatusChanged,
+  onOrderDeleted,
+  onSessionFinished,
+  onSocketConnect,
+} from "@/lib/socket";
 import { initOrderNotificationSound, playOrderNotificationSound } from "@/lib/orderSound";
 import * as z from "zod";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
@@ -53,6 +61,8 @@ import {
   AlertTriangle,
   MapPin,
   Printer,
+  Archive,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -95,6 +105,7 @@ import {
   getListMenuItemsQueryKey,
   getGetMenuSummaryQueryKey,
   getListCategoriesQueryKey,
+  hasUserPermission,
 } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import OrdersPage from "./orders";
@@ -102,8 +113,11 @@ import OffersPage from "./offers";
 import QRPage from "./qr";
 import AnalyticsPage from "./analytics";
 import SettingsPage from "./settings";
+import BackupsPage from "./backups";
+import UsersAndRolesPage from "./users";
 import RawMaterialsDashboard from "./raw-materials";
 import { PrinterManagementPanel } from "@/components/PrinterManagementPanel";
+import { CsvImportDialog } from "@/components/CsvImportDialog";
 
 const menuItemSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -252,7 +266,7 @@ function ImageUploadField({
   );
 }
 
-type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "qr" | "printers" | "settings";
+type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "qr" | "printers" | "backups" | "users" | "settings";
 
 export default function AdminDashboard() {
   const [, setLocation] = useLocation();
@@ -260,6 +274,7 @@ export default function AdminDashboard() {
   const { toast } = useToast();
   const { data: settings } = useGetSettings();
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [menuImportOpen, setMenuImportOpen] = useState(false);
   const [itemDialogOpen, setItemDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [itemSizes, setItemSizes] = useState<{ label: string; price: string }[]>([]);
@@ -269,33 +284,36 @@ export default function AdminDashboard() {
   const [latestOrder, setLatestOrder] = useState<any>(null);
   // const [audioEnabled, setAudioEnabled] = useState(false);
   const [notificationTitle, setNotificationTitle] = useState("");
-  const [orders, setOrders] = useState<any[]>([]);
   const adminMainRef = useRef<HTMLElement>(null);
-  async function fetchOrders() {
-    try {
-      const data = await getAdminOrders();
-      setOrders(data);
-    } catch (err) {
-      console.error("Failed to fetch orders:", err);
-    }
-  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const q = (opts: any) => opts;
   const {
     data: meResponse,
     isLoading: meLoading,
+    isFetching: meFetching,
     isError: meError,
   } = useGetMe({ query: q({ retry: false }) });
   const me = meResponse?.user;
+  const canViewSummary = hasUserPermission(me, "overview", "menu");
+  const canViewOrders = hasUserPermission(me, "overview", "orders");
+  const { data: orders = [], refetch: refetchOrders } = useListOrders({
+    query: q({
+      enabled: Boolean(me && canViewOrders),
+      refetchInterval: 15000,
+    }),
+  });
+  const fetchOrders = () => {
+    void refetchOrders();
+  };
   const { data: summary, isLoading: summaryLoading } = useGetMenuSummary({
-    query: q({ enabled: !!me }),
+    query: q({ enabled: Boolean(me && canViewSummary) }),
   });
   const { data: items, isLoading: itemsLoading } = useListMenuItems(undefined, {
-    query: q({ enabled: !!me }),
+    query: q({ enabled: Boolean(me && canViewSummary) }),
   });
   const { data: categories } = useListCategories({
-    query: q({ enabled: !!me }),
+    query: q({ enabled: Boolean(me && canViewSummary) }),
   });
   // const [orders, setOrders] = useState<any[]>([]);
 
@@ -329,12 +347,8 @@ export default function AdminDashboard() {
   });
 
   React.useEffect(() => {
-    fetchOrders();
-  }, []);
-
-  React.useEffect(() => {
-    if (!meLoading && !me) setLocation("/admin/login");
-  }, [meLoading, me, setLocation]);
+    if (!meLoading && !meFetching && !me) setLocation("/admin/login");
+  }, [meLoading, meFetching, me, setLocation]);
 
   useGSAP(
     () => {
@@ -355,6 +369,7 @@ export default function AdminDashboard() {
   }, []);
 
   React.useEffect(() => {
+    if (!canViewOrders) return;
     joinAdminRoom();
 
     const unsubCreated = onOrderCreated((newOrder) => {
@@ -389,15 +404,36 @@ export default function AdminDashboard() {
       }, 8000);
     });
 
+    const unsubStatus = onOrderStatusChanged(() => {
+      fetchOrders();
+    });
+
+    const unsubDeleted = onOrderDeleted(() => {
+      fetchOrders();
+    });
+
+    const unsubSessionFinished = onSessionFinished(() => {
+      fetchOrders();
+    });
+
+    const unsubReconnect = onSocketConnect(() => {
+      joinAdminRoom();
+      fetchOrders();
+    });
+
     return () => {
       unsubCreated();
       unsubUpdated();
+      unsubStatus();
+      unsubDeleted();
+      unsubSessionFinished();
+      unsubReconnect();
     };
-  }, []);
+  }, [canViewOrders]);
 
   if (
     meLoading ||
-    (activeTab === "overview" && (itemsLoading || summaryLoading))
+    (activeTab === "overview" && canViewSummary && (itemsLoading || summaryLoading))
   ) {
     return (
       <div className="min-h-[100dvh] flex items-center justify-center bg-background">
@@ -614,11 +650,11 @@ export default function AdminDashboard() {
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
 
-  const pendingOrders = (orders as any[]).filter(
-    (o) => o.status === "pending",
+  const pendingOrders = orders.filter(
+    (o) => isLiveSessionOrder(o) && o.status === "pending",
   ).length;
-  const activeOrders = (orders as any[]).filter(
-    (o) => !["completed", "cancelled"].includes(o.status || ""),
+  const activeOrders = orders.filter(
+    (o) => isLiveSessionOrder(o) && !["completed", "cancelled"].includes(o.status || ""),
   ).length;
   const todayOrders = (orders as any[]).filter((o) =>
     isSameDay(new Date(o.created_at), now),
@@ -640,7 +676,7 @@ export default function AdminDashboard() {
     ? todayRevenue / todayOrders.length
     : 0;
 
-  const NAV_ITEMS: { tab: NavTab; label: string; icon: React.ReactNode }[] = [
+  const ALL_NAV_ITEMS: { tab: NavTab; label: string; icon: React.ReactNode }[] = [
     { tab: "overview", label: "Overview", icon: <LayoutDashboard size={16} /> },
     { tab: "menu", label: "Menu", icon: <UtensilsCrossed size={16} /> },
     { tab: "orders", label: "Orders", icon: <ClipboardList size={16} /> },
@@ -653,8 +689,14 @@ export default function AdminDashboard() {
     },
     { tab: "qr", label: "QR Codes", icon: <QrCode size={16} /> },
     { tab: "printers", label: "Printers", icon: <Printer size={16} /> },
+    { tab: "backups", label: "Backups & Restore", icon: <Archive size={16} /> },
+    { tab: "users", label: "Users & Roles", icon: <ShieldCheck size={16} /> },
     { tab: "settings", label: "Settings", icon: <Settings size={16} /> },
   ];
+  const NAV_ITEMS = ALL_NAV_ITEMS.filter(({ tab }) => hasUserPermission(me, tab));
+  const resolvedTab: NavTab | null = NAV_ITEMS.some((i) => i.tab === activeTab)
+    ? activeTab
+    : (NAV_ITEMS[0]?.tab ?? null);
 
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
@@ -678,7 +720,7 @@ export default function AdminDashboard() {
                   key={tab}
                   onClick={() => setActiveTab(tab)}
                   className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-all ${
-                    activeTab === tab
+                    resolvedTab === tab
                       ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] shadow-2xs"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-transparent"
                   }`}
@@ -694,6 +736,11 @@ export default function AdminDashboard() {
             </nav>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {me.roleName && (
+              <Badge variant="outline" className="hidden xl:inline-flex border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] text-[10px]">
+                {me.roleName}
+              </Badge>
+            )}
             <span
               title={me.email}
               className="hidden 2xl:block max-w-[165px] truncate text-xs font-medium text-muted-foreground px-2.5 py-1 rounded-md bg-muted/50 border border-border/60"
@@ -718,7 +765,7 @@ export default function AdminDashboard() {
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={`flex-shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                activeTab === tab
+                resolvedTab === tab
                   ? "bg-primary/10 text-primary"
                   : "text-muted-foreground"
               }`}
@@ -732,7 +779,7 @@ export default function AdminDashboard() {
       <main ref={adminMainRef} className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
 
         {/* OVERVIEW */}
-        {activeTab === "overview" && (
+        {resolvedTab === "overview" && (
           <div className="space-y-6">
             <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
               <div>
@@ -950,20 +997,25 @@ export default function AdminDashboard() {
         )}
 
         {/* MENU TAB */}
-        {activeTab === "menu" && (
+        {resolvedTab === "menu" && (
           <div className="flex flex-col md:flex-row gap-6 items-start">
             <div className="w-full md:w-3/4 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-2xl font-serif font-bold text-foreground">
                   Menu Items
                 </h2>
-                <Dialog open={itemDialogOpen} onOpenChange={setItemDialogOpen}>
-                  <DialogTrigger asChild>
-                    <Button onClick={openNewItemDialog}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      Add Item
-                    </Button>
-                  </DialogTrigger>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" onClick={() => setMenuImportOpen(true)}>
+                    <Upload className="h-4 w-4 mr-2" />
+                    Import CSV
+                  </Button>
+                  <Dialog open={itemDialogOpen} onOpenChange={setItemDialogOpen}>
+                    <DialogTrigger asChild>
+                      <Button onClick={openNewItemDialog}>
+                        <Plus className="h-4 w-4 mr-2" />
+                        Add Item
+                      </Button>
+                    </DialogTrigger>
                   <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
                       <DialogTitle>
@@ -1304,7 +1356,18 @@ export default function AdminDashboard() {
                     </Form>
                   </DialogContent>
                 </Dialog>
+                </div>
               </div>
+              <CsvImportDialog
+                open={menuImportOpen}
+                onOpenChange={setMenuImportOpen}
+                defaultKind="menu"
+                onImported={() => {
+                  queryClient.invalidateQueries({ queryKey: getListMenuItemsQueryKey() });
+                  queryClient.invalidateQueries({ queryKey: getListCategoriesQueryKey() });
+                  queryClient.invalidateQueries({ queryKey: getGetMenuSummaryQueryKey() });
+                }}
+              />
 
               <div className="bg-card rounded-xl border border-border overflow-hidden">
                 <Table>
@@ -1574,13 +1637,21 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {activeTab === "orders" && <OrdersPage />}
-        {activeTab === "offers" && <OffersPage />}
-        {activeTab === "raw_materials" && <RawMaterialsDashboard />}
-        {activeTab === "analytics" && <AnalyticsPage />}
-        {activeTab === "qr" && <QRPage />}
-        {activeTab === "printers" && <PrinterManagementPanel />}
-        {activeTab === "settings" && <SettingsPage />}
+        {resolvedTab === "orders" && <OrdersPage />}
+        {resolvedTab === "offers" && <OffersPage />}
+        {resolvedTab === "raw_materials" && <RawMaterialsDashboard />}
+        {resolvedTab === "analytics" && <AnalyticsPage />}
+        {resolvedTab === "qr" && <QRPage />}
+        {resolvedTab === "printers" && <PrinterManagementPanel />}
+        {resolvedTab === "backups" && <BackupsPage />}
+        {resolvedTab === "users" && <UsersAndRolesPage currentUser={me} />}
+        {resolvedTab === "settings" && <SettingsPage />}
+        {resolvedTab === null && (
+          <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+            Your role ({me.roleName || "Staff"}) has no admin panels enabled. Contact an Owner to
+            grant panel access.
+          </div>
+        )}
       </main>
       {newOrderPopup && (
         <div className="fixed top-5 right-5 z-[9999]">

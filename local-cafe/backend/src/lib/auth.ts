@@ -1,8 +1,58 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
+import { query } from "../db/index.js";
 
 const COOKIE_NAME = "admin_session";
+
+export const ADMIN_PERMISSIONS = [
+  "overview",
+  "menu",
+  "orders",
+  "offers",
+  "raw_materials",
+  "analytics",
+  "qr",
+  "printers",
+  "backups",
+  "settings",
+  "users",
+] as const;
+
+export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
+
+export interface AuthenticatedAdmin {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin";
+  roleId: number | null;
+  roleName: string;
+  isSystemAdmin: boolean;
+  permissions: AdminPermission[];
+}
+
+const PERMISSION_SET = new Set<string>(ADMIN_PERMISSIONS);
+
+export function normalizePermissions(input: unknown): AdminPermission[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<AdminPermission>();
+  for (const item of input) {
+    if (typeof item === "string" && PERMISSION_SET.has(item)) {
+      seen.add(item as AdminPermission);
+    }
+  }
+  return Array.from(seen);
+}
+
+export function hasAnyPermission(
+  admin: Pick<AuthenticatedAdmin, "isSystemAdmin" | "permissions"> | null | undefined,
+  allowed: AdminPermission[],
+): boolean {
+  if (!admin) return false;
+  if (allowed.length === 0 || admin.isSystemAdmin) return true;
+  return allowed.some((perm) => admin.permissions.includes(perm));
+}
 
 export function isHttpsCookie(): boolean {
   return process.env.NODE_ENV === "production" && process.env.USE_HTTPS === "true";
@@ -57,20 +107,77 @@ export function clearAdminCookie(res: Response) {
   res.clearCookie(COOKIE_NAME, { path: "/" });
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const token = req.cookies?.[COOKIE_NAME] || req.headers.authorization?.replace(/^Bearer\s+/, "");
-  if (!token) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
+export async function resolveAdminFromRequest(
+  req: Request,
+): Promise<AuthenticatedAdmin | null> {
+  if ((req as any)._resolvedAdminLoaded) {
+    return (req as any).admin ?? null;
   }
+
+  const token =
+    req.cookies?.[COOKIE_NAME] || req.headers.authorization?.replace(/^Bearer\s+/, "");
+  if (!token) return null;
 
   const payload = verifyAdminToken(token);
-  if (!payload || payload.role !== "admin") {
-    res.status(401).json({ error: "Invalid or expired session" });
-    return;
-  }
+  if (!payload || payload.role !== "admin") return null;
 
-  (req as any).admin = payload;
-  next();
+  const result = await query(
+    `SELECT u.id, u.email, COALESCE(NULLIF(u.full_name, ''), u.email) AS name, u.is_active,
+            u.role_id, r.name AS role_name, r.permissions, r.is_system
+     FROM admin_users u
+     LEFT JOIN admin_roles r ON r.id = u.role_id
+     WHERE u.id = $1`,
+    [payload.id],
+  );
+
+  if (result.rows.length === 0) return null;
+  const row = result.rows[0];
+  if (row.is_active === false) return null;
+
+  const isSystemAdmin = row.is_system === true || row.role_id == null;
+  const admin: AuthenticatedAdmin = {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: "admin",
+    roleId: row.role_id ?? null,
+    roleName: row.role_name || (isSystemAdmin ? "Owner" : "Staff"),
+    isSystemAdmin,
+    permissions: isSystemAdmin ? [...ADMIN_PERMISSIONS] : normalizePermissions(row.permissions),
+  };
+
+  (req as any).admin = admin;
+  (req as any)._resolvedAdminLoaded = true;
+  return admin;
 }
+
+export function requirePermission(...allowed: AdminPermission[]) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const token =
+        req.cookies?.[COOKIE_NAME] || req.headers.authorization?.replace(/^Bearer\s+/, "");
+      if (!token) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const admin = await resolveAdminFromRequest(req);
+      if (!admin) {
+        res.status(401).json({ error: "Invalid, expired, or deactivated session" });
+        return;
+      }
+
+      if (!hasAnyPermission(admin, allowed)) {
+        res.status(403).json({ error: "Access denied. Your role cannot access this section." });
+        return;
+      }
+
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+export const requireAdmin = requirePermission();
 

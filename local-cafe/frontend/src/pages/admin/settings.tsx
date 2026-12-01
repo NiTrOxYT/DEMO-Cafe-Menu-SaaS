@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getSettings, updateSettings, uploadImage, RestaurantSettings } from "@/lib/api";
+import { getCategories, getSettings, updateSettings, uploadImage, Category } from "@/lib/api";
 import { Loader2, Save, Upload, MapPin, Navigation, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -102,6 +102,7 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [detectingLocation, setDetectingLocation] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
 
   const [form, setForm] = useState({
     restaurantName: "",
@@ -116,11 +117,14 @@ export default function SettingsPage() {
     primaryColor: "#c9a96e",
     latitude: "" as string | number,
     longitude: "" as string | number,
+    discoverCategoryId: "" as string,
+    discoverButtonLabel: "",
   });
 
   useEffect(() => {
-    getSettings()
-      .then((data) => {
+    Promise.all([getSettings(), getCategories().catch(() => [])])
+      .then(([data, cats]) => {
+        setCategories(cats);
         setForm({
           restaurantName: data.restaurantName ?? "",
           tagline: data.tagline ?? "",
@@ -134,6 +138,11 @@ export default function SettingsPage() {
           primaryColor: data.primaryColor ?? "#c9a96e",
           latitude: data.latitude !== null && data.latitude !== undefined ? data.latitude : "",
           longitude: data.longitude !== null && data.longitude !== undefined ? data.longitude : "",
+          discoverCategoryId:
+            data.discoverCategoryId !== null && data.discoverCategoryId !== undefined
+              ? String(data.discoverCategoryId)
+              : "",
+          discoverButtonLabel: data.discoverButtonLabel ?? "",
         });
       })
       .catch((err) => {
@@ -198,6 +207,9 @@ export default function SettingsPage() {
       } else {
         payload.longitude = Number(form.longitude);
       }
+      payload.discoverCategoryId =
+        form.discoverCategoryId === "" ? null : Number(form.discoverCategoryId);
+      payload.discoverButtonLabel = form.discoverButtonLabel.trim() || null;
 
       await updateSettings(payload);
       toast({
@@ -428,6 +440,54 @@ export default function SettingsPage() {
               }
               className="font-mono text-xs w-32"
             />
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-border bg-[#FBF9F5] p-4">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              Seasonal Banner Button (&ldquo;Discover Now&rdquo;)
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Choose the category this button opens on the customer menu and optionally customize its label.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="discoverCategoryId" className="text-xs">
+                Target Category
+              </Label>
+              <select
+                id="discoverCategoryId"
+                value={form.discoverCategoryId}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, discoverCategoryId: e.target.value }))
+                }
+                className="flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="">Default (Snacks)</option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="discoverButtonLabel" className="text-xs">
+                Button Text
+              </Label>
+              <Input
+                id="discoverButtonLabel"
+                value={form.discoverButtonLabel}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, discoverButtonLabel: e.target.value }))
+                }
+                placeholder="Discover Now"
+                maxLength={40}
+                className="bg-white"
+              />
+            </div>
           </div>
         </div>
 

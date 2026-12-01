@@ -1,13 +1,13 @@
 import { Router, Request, Response } from "express";
 import { query, pool } from "../db/index.js";
-import { requireAdmin } from "../lib/auth.js";
+import { requirePermission } from "../lib/auth.js";
 
 const router = Router();
 
 // ==========================================
 // 1. INVENTORY SUMMARY & ALERTS
 // ==========================================
-router.get("/inventory/summary", requireAdmin, async (req: Request, res: Response) => {
+router.get("/inventory/summary", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const { startDate, endDate, categoryId, menuItemId } = req.query;
 
@@ -159,7 +159,7 @@ router.get("/inventory/summary", requireAdmin, async (req: Request, res: Respons
 // ==========================================
 // 2. INVENTORY ITEMS BREAKDOWN
 // ==========================================
-router.get("/inventory/items", requireAdmin, async (req: Request, res: Response) => {
+router.get("/inventory/items", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const { categoryId, search, status } = req.query;
 
@@ -226,7 +226,7 @@ router.get("/inventory/items", requireAdmin, async (req: Request, res: Response)
 // ==========================================
 // 3. MOVEMENT HISTORY / AUDIT TRAIL
 // ==========================================
-router.get("/inventory/movements", requireAdmin, async (req: Request, res: Response) => {
+router.get("/inventory/movements", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const { menuItemId, movementType, startDate, endDate, limit = 100, offset = 0 } = req.query;
 
@@ -305,7 +305,7 @@ router.get("/inventory/movements", requireAdmin, async (req: Request, res: Respo
 // ==========================================
 // 4. MANUAL ADJUSTMENT (STOCK IN / STOCK OUT)
 // ==========================================
-router.post("/inventory/adjust", requireAdmin, async (req: Request, res: Response) => {
+router.post("/inventory/adjust", requirePermission("menu"), async (req: Request, res: Response) => {
   const { menuItemId, movementType, quantity, unit, reason, date } = req.body || {};
 
   const parsedItemId = parseInt(String(menuItemId), 10);
@@ -428,7 +428,7 @@ router.post("/inventory/adjust", requireAdmin, async (req: Request, res: Respons
 // ==========================================
 // 5. UPDATE ITEM INVENTORY SETTINGS
 // ==========================================
-router.patch("/inventory/items/:id/settings", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/inventory/items/:id/settings", requirePermission("menu"), async (req: Request, res: Response) => {
   const client = await pool.connect();
   try {
     const id = parseInt(String(req.params.id), 10);

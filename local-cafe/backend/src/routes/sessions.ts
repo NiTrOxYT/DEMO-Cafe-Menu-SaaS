@@ -8,7 +8,7 @@ import {
   setGuestTokenCookies,
   verifyGuestToken,
 } from "../lib/tokens.js";
-import { verifyAdminToken } from "../lib/auth.js";
+import { hasAnyPermission, requirePermission, resolveAdminFromRequest } from "../lib/auth.js";
 import { createRateLimiter } from "../lib/security.js";
 import {
   requireCustomerLocationOrAdmin,
@@ -35,12 +35,10 @@ function verifyJoinCodeMatch(submitted: string, expected: string | null | undefi
   return crypto.timingSafeEqual(Buffer.from(submitted, "utf8"), Buffer.from(expected, "utf8"));
 }
 
-// Helper to check if request is from authenticated admin
-function isAdminRequest(req: Request): boolean {
-  const token = req.cookies?.admin_session || req.headers.authorization?.replace(/^Bearer\s+/, "");
-  if (!token) return false;
-  const payload = verifyAdminToken(token);
-  return payload?.role === "admin";
+// Helper to check if request is from an active staff/admin allowed on Orders
+async function isOrderStaff(req: Request): Promise<boolean> {
+  const admin = await resolveAdminFromRequest(req);
+  return hasAnyPermission(admin, ["orders"]);
 }
 
 /**
@@ -406,7 +404,7 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
 router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
   try {
     const sessionId = parseInt(String(req.params.id), 10);
-    const isAdmin = isAdminRequest(req);
+    const isAdmin = await isOrderStaff(req);
 
     // Verify session exists
     const sessionRes = await query("SELECT id, table_number, status FROM table_sessions WHERE id = $1", [sessionId]);
@@ -503,12 +501,8 @@ router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
  * GET /api/sessions/active
  * Admin only: returns all currently active table sessions with member counts and totals.
  */
-router.get("/sessions/active", async (req: Request, res: Response) => {
+router.get("/sessions/active", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     // Fix doubled bill: Aggregate members and orders in separate subqueries to prevent Cartesian product
     const result = await query(`
@@ -592,12 +586,8 @@ router.get("/sessions/active", async (req: Request, res: Response) => {
  * Marks the session paid, closes it, marks all non-cancelled orders paid/inactive,
  * revokes guest access, and leaves full order history preserved.
  */
-router.post("/sessions/:id/pay", async (req: Request, res: Response) => {
+router.post("/sessions/:id/pay", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const sessionId = parseInt(String(req.params.id), 10);
     const rawMethod = req.body?.paymentMethod ? String(req.body.paymentMethod).trim() : null;
@@ -692,12 +682,8 @@ router.post("/sessions/:id/pay", async (req: Request, res: Response) => {
  * POST /api/sessions/:id/finish
  * Compatible alias for marking session paid / closing table session.
  */
-router.post("/sessions/:id/finish", async (req: Request, res: Response) => {
+router.post("/sessions/:id/finish", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const sessionId = parseInt(String(req.params.id), 10);
 
@@ -770,12 +756,8 @@ router.post("/sessions/:id/finish", async (req: Request, res: Response) => {
  * POST /api/tables/:tableNumber/pay-session
  * Convenience alias for admin to mark table session as paid by tableNumber.
  */
-router.post("/tables/:tableNumber/pay-session", async (req: Request, res: Response) => {
+router.post("/tables/:tableNumber/pay-session", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const tableNumber = String(req.params.tableNumber).trim();
     const sessionRes = await query(
@@ -840,12 +822,8 @@ router.post("/tables/:tableNumber/pay-session", async (req: Request, res: Respon
  * POST /api/tables/:tableNumber/finish-session
  * Convenience alias for admin to finish table session by tableNumber.
  */
-router.post("/tables/:tableNumber/finish-session", async (req: Request, res: Response) => {
+router.post("/tables/:tableNumber/finish-session", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const tableNumber = String(req.params.tableNumber).trim();
     const sessionRes = await query(
@@ -914,12 +892,8 @@ router.post("/tables/:tableNumber/finish-session", async (req: Request, res: Res
  * Does NOT mark orders or the session as paid (is_paid remains false).
  * Does NOT cancel any orders (orders remain in their current status for staff kitchen prep & review).
  */
-router.post("/sessions/:id/close", async (req: Request, res: Response) => {
+router.post("/sessions/:id/close", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const sessionId = parseInt(String(req.params.id), 10);
 
@@ -975,12 +949,8 @@ router.post("/sessions/:id/close", async (req: Request, res: Response) => {
  * POST /api/tables/:tableNumber/close-session
  * Convenience alias for admin to close table session by tableNumber without marking bill as paid.
  */
-router.post("/tables/:tableNumber/close-session", async (req: Request, res: Response) => {
+router.post("/tables/:tableNumber/close-session", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
-    if (!isAdminRequest(req)) {
-      res.status(401).json({ error: "Admin authentication required" });
-      return;
-    }
 
     const tableNumber = String(req.params.tableNumber).trim();
     const sessionRes = await query(

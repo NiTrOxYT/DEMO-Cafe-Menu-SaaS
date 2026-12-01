@@ -36,12 +36,14 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       UPLOAD_DIR: /app/uploads
+      BACKUP_DIR: /app/backups
       PRINTER_SERVICE_URL: ${PRINTER_SERVICE_URL:-http://host.docker.internal:9105}
       PRINTER_SERVICE_TOKEN: ${PRINTER_SERVICE_TOKEN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - cafe_media_data:/app/uploads
+      - cafe_backups:/app/backups
     depends_on:
       db:
         condition: service_healthy
@@ -100,3 +102,5 @@ volumes:
     name: cafe_pgdata
   cafe_media_data:
     name: cafe_media_data
+  cafe_backups:
+    name: cafe_backups

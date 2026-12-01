@@ -22,8 +22,8 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 
-# Create uploads directory
-RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+# Create uploads and backups directories
+RUN mkdir -p /app/uploads /app/backups && chown -R node:node /app/uploads /app/backups
 
 USER node
 

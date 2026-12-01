@@ -1,7 +1,14 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
-import { query } from "../db/index.js";
-import { requireAdmin } from "../lib/auth.js";
+import { pool, query } from "../db/index.js";
+import { requirePermission } from "../lib/auth.js";
+import {
+  extractCsvText,
+  parseCsvBoolean,
+  parseCsvRows,
+  parseCsvSizes,
+  uploadCsvMiddleware,
+} from "../lib/csv.js";
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
 import { sanitizeSafeUrl } from "../lib/security.js";
 
@@ -32,7 +39,7 @@ router.get("/categories", requireCustomerLocationOrAdmin, async (_req: Request, 
 });
 
 // POST /api/categories (Admin only)
-router.post("/categories", requireAdmin, async (req: Request, res: Response) => {
+router.post("/categories", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const { name, sort_order } = req.body || {};
     if (!name || typeof name !== "string") {
@@ -53,7 +60,7 @@ router.post("/categories", requireAdmin, async (req: Request, res: Response) => 
 });
 
 // PATCH /api/categories/:id (Admin only)
-router.patch("/categories/:id", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/categories/:id", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     const { name, sort_order } = req.body || {};
@@ -99,7 +106,7 @@ router.patch("/categories/:id", requireAdmin, async (req: Request, res: Response
 });
 
 // DELETE /api/categories/:id (Admin only)
-router.delete("/categories/:id", requireAdmin, async (req: Request, res: Response) => {
+router.delete("/categories/:id", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
 
@@ -127,7 +134,7 @@ router.delete("/categories/:id", requireAdmin, async (req: Request, res: Respons
 // ==========================================
 
 // GET /api/menu/summary (Admin only)
-router.get("/menu/summary", requireAdmin, async (_req: Request, res: Response) => {
+router.get("/menu/summary", requirePermission("menu", "overview"), async (_req: Request, res: Response) => {
   try {
     const itemsRes = await query("SELECT count(*) as total, count(*) FILTER (WHERE available = true) as available FROM menu_items");
     const catRes = await query("SELECT count(*) as total FROM categories");
@@ -301,7 +308,7 @@ router.post("/menu/:id/reviews", requireCustomerLocationOrAdmin, async (req: Req
 });
 
 // POST /api/menu (Admin only)
-router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
+router.post("/menu", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const {
       name,
@@ -389,7 +396,7 @@ router.post("/menu", requireAdmin, async (req: Request, res: Response) => {
 });
 
 // PATCH /api/menu/:id (Admin only)
-router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/menu/:id", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     const {
@@ -466,7 +473,7 @@ router.patch("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
 });
 
 // DELETE /api/menu/:id (Admin only)
-router.delete("/menu/:id", requireAdmin, async (req: Request, res: Response) => {
+router.delete("/menu/:id", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
     if (!id) {
@@ -505,6 +512,178 @@ router.delete("/menu/:id", requireAdmin, async (req: Request, res: Response) => 
     res.status(500).json({ error: "Failed to delete menu item", details: err.message });
   }
 });
+
+// POST /api/menu/import - Bulk import/upsert categories + menu items from CSV
+router.post(
+  "/menu/import",
+  requirePermission("menu"),
+  uploadCsvMiddleware,
+  async (req: Request, res: Response) => {
+    const csvText = extractCsvText(req);
+    if (!csvText.trim()) {
+      res.status(400).json({ error: "No CSV file or content uploaded." });
+      return;
+    }
+
+    const rows = parseCsvRows(csvText);
+    if (rows.length === 0) {
+      res.status(400).json({ error: "CSV contains no data rows." });
+      return;
+    }
+
+    const adminEmail = (req as any).admin?.email || "admin";
+    const errors: { line: number; message: string }[] = [];
+    let created = 0;
+    let updated = 0;
+    let categoriesCreated = 0;
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const catRes = await client.query("SELECT id, name FROM categories");
+      const categoryByLowerName = new Map<string, number>();
+      let maxCatSort = catRes.rows.length;
+      for (const c of catRes.rows) {
+        categoryByLowerName.set(String(c.name).trim().toLowerCase(), c.id);
+      }
+
+      const itemRes = await client.query("SELECT id, LOWER(TRIM(name)) AS lname, category_id FROM menu_items");
+      const existingItemByKey = new Map<string, number>();
+      for (const it of itemRes.rows) {
+        existingItemByKey.set(`${it.category_id}:${it.lname}`, it.id);
+      }
+
+      for (const { lineNumber, data } of rows) {
+        const name = (data.name || data.itemname || "").trim();
+        const categoryName = (data.category || data.categoryname || "").trim();
+        if (!name || !categoryName) {
+          errors.push({ line: lineNumber, message: "Missing required name or category." });
+          continue;
+        }
+
+        const sizes = normalizeSizes(parseCsvSizes(data.sizes));
+        const rawPrice = data.price;
+        const parsedPrice =
+          (!rawPrice || rawPrice.trim() === "") && sizes.length > 0
+            ? sizes[0].price
+            : Number(rawPrice);
+
+        if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+          errors.push({ line: lineNumber, message: `Invalid price for "${name}".` });
+          continue;
+        }
+
+        const rawImage = data.imageurl || data.image || "";
+        const safeImg = sanitizeSafeUrl(rawImage || null);
+        if (!safeImg.ok) {
+          errors.push({ line: lineNumber, message: `Invalid image_url for "${name}": ${safeImg.error}` });
+          continue;
+        }
+
+        const catKey = categoryName.toLowerCase();
+        let categoryId = categoryByLowerName.get(catKey);
+        if (!categoryId) {
+          maxCatSort += 1;
+          const newCat = await client.query(
+            "INSERT INTO categories (name, sort_order) VALUES ($1, $2) RETURNING id",
+            [categoryName, maxCatSort],
+          );
+          categoryId = newCat.rows[0].id as number;
+          categoryByLowerName.set(catKey, categoryId);
+          categoriesCreated++;
+        }
+
+        const available = parseCsvBoolean(data.available, true);
+        const isVeg = parseCsvBoolean(data.isveg ?? data.veg ?? data.diet, true);
+        const isBestseller = parseCsvBoolean(data.isbestseller ?? data.bestseller, false);
+        const isSpicy = parseCsvBoolean(data.isspicy ?? data.spicy, false);
+        const sortOrder = Number.isFinite(Number(data.sortorder)) ? Math.trunc(Number(data.sortorder)) : 0;
+        const trackInventory = parseCsvBoolean(data.trackinventory, false);
+        const invQty = Math.max(0, Number(data.inventoryquantity) || 0);
+        const invUnit = (data.inventoryunit || "portions").trim() || "portions";
+        const lowThreshold = Math.max(0, Number(data.lowstockthreshold) || 5);
+        const description = data.description ? data.description.trim() : null;
+
+        const itemKey = `${categoryId}:${name.toLowerCase()}`;
+        const existingId = existingItemByKey.get(itemKey);
+
+        if (existingId) {
+          await client.query(
+            `UPDATE menu_items
+             SET description = $1, price = $2, image_url = COALESCE($3, image_url),
+                 available = $4, sort_order = $5, is_veg = $6, is_bestseller = $7, is_spicy = $8,
+                 track_inventory = $9, inventory_quantity = $10, inventory_unit = $11,
+                 low_stock_threshold = $12, sizes = $13::jsonb
+             WHERE id = $14`,
+            [
+              description,
+              parsedPrice,
+              safeImg.value,
+              available,
+              sortOrder,
+              isVeg,
+              isBestseller,
+              isSpicy,
+              trackInventory,
+              invQty,
+              invUnit,
+              lowThreshold,
+              JSON.stringify(sizes),
+              existingId,
+            ],
+          );
+          updated++;
+        } else {
+          const ins = await client.query(
+            `INSERT INTO menu_items (
+               name, description, price, image_url, category_id, available, sort_order,
+               is_veg, is_bestseller, is_spicy, track_inventory, inventory_quantity,
+               inventory_unit, low_stock_threshold, sizes
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
+             RETURNING id`,
+            [
+              name,
+              description,
+              parsedPrice,
+              safeImg.value,
+              categoryId,
+              available,
+              sortOrder,
+              isVeg,
+              isBestseller,
+              isSpicy,
+              trackInventory,
+              invQty,
+              invUnit,
+              lowThreshold,
+              JSON.stringify(sizes),
+            ],
+          );
+          const createdId = ins.rows[0].id as number;
+          existingItemByKey.set(itemKey, createdId);
+          if (trackInventory && invQty > 0) {
+            await client.query(
+              `INSERT INTO inventory_movements (
+                 menu_item_id, movement_type, quantity, balance_after, unit, reason, performed_by, created_at
+               ) VALUES ($1, 'opening_stock', $2, $3, $4, 'Opening stock via CSV import', $5, NOW())`,
+              [createdId, invQty, invQty, invUnit, adminEmail],
+            );
+          }
+          created++;
+        }
+      }
+
+      await client.query("COMMIT");
+      res.json({ created, updated, categoriesCreated, errors });
+    } catch (err: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      res.status(500).json({ error: "Failed to import menu CSV", details: err.message });
+    } finally {
+      client.release();
+    }
+  },
+);
 
 export default router;
 

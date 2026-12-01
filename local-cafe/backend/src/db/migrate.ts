@@ -97,6 +97,8 @@ export async function runMigrations() {
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS phone_number TEXT;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS discover_category_id INTEGER;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS discover_button_label TEXT;
 
       -- Update only the previous default brand; preserve custom café names.
       UPDATE restaurant_settings
@@ -167,12 +169,28 @@ export async function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_rewards_users_phone ON rewards_users(phone);
       CREATE INDEX IF NOT EXISTS idx_rewards_users_email ON rewards_users(email);
 
+      CREATE TABLE IF NOT EXISTS admin_roles (
+        id SERIAL PRIMARY KEY,
+        name TEXT UNIQUE NOT NULL,
+        description TEXT,
+        permissions TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        is_system BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS admin_users (
         id SERIAL PRIMARY KEY,
         email TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
+        full_name TEXT,
+        role_id INTEGER REFERENCES admin_roles(id) ON DELETE SET NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS full_name TEXT;
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS role_id INTEGER REFERENCES admin_roles(id) ON DELETE SET NULL;
+      ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
       -- 5. Shared Table Sessions for QR Ordering
       CREATE TABLE IF NOT EXISTS table_sessions (
@@ -614,6 +632,35 @@ export async function runMigrations() {
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS printer_horizontal_offset_mm NUMERIC(4, 1) NOT NULL DEFAULT -4.1;
       ALTER TABLE restaurant_settings ALTER COLUMN printer_horizontal_offset_mm SET DEFAULT -4.1;
       UPDATE restaurant_settings SET printer_horizontal_offset_mm = -4.1 WHERE printer_horizontal_offset_mm IN (0.0, -3.0, -3.1, -3.6);
+
+      -- 13. Role-Based Access Control (RBAC) Seed
+      INSERT INTO admin_roles (name, description, permissions, is_system)
+      VALUES (
+        'Owner',
+        'Full unrestricted access to every admin panel, users, and backups',
+        ARRAY['overview','menu','orders','offers','raw_materials','analytics','qr','printers','backups','settings','users'],
+        TRUE
+      )
+      ON CONFLICT (name) DO UPDATE SET
+        permissions = EXCLUDED.permissions,
+        is_system = TRUE;
+
+      -- Seed default staff role templates once when no non-system roles exist
+      INSERT INTO admin_roles (name, description, permissions, is_system)
+      SELECT v.name, v.description, v.permissions, FALSE
+      FROM (
+        VALUES
+          ('Manager', 'Manage daily operations, menu, stock, analytics, and printers', ARRAY['overview','menu','orders','offers','raw_materials','analytics','qr','printers','settings']),
+          ('Cashier', 'Take and settle orders, sessions, and print customer bills', ARRAY['overview','orders']),
+          ('Kitchen Staff', 'Monitor incoming orders and track raw material inventory', ARRAY['orders','raw_materials'])
+      ) AS v(name, description, permissions)
+      WHERE (SELECT COUNT(*) FROM admin_roles WHERE is_system = FALSE) = 0
+      ON CONFLICT (name) DO NOTHING;
+
+      -- Ensure pre-existing admin accounts inherit the Owner role
+      UPDATE admin_users
+      SET role_id = (SELECT id FROM admin_roles WHERE name = 'Owner' LIMIT 1)
+      WHERE role_id IS NULL;
     `);
 
     console.log("[Migration] Schema migration completed successfully with zero copied production rows.");

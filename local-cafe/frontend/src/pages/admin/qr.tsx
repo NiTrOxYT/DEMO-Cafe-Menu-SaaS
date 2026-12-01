@@ -346,20 +346,22 @@ function BotanicalQRCard({
             {restaurantName}
           </h3>
 
-          {/* Table Number Pill */}
-          <div className="pt-0.5">
-            <span
-              style={{
-                backgroundColor: activeTheme.pillBg,
-                borderColor: activeTheme.pillBorder,
-                color: activeTheme.textHeading,
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-full border text-xs font-mono font-bold tracking-wider shadow-2xs"
-            >
-              <Coffee size={12} style={{ color: activeTheme.textSub }} />
-              {isGeneral ? "COUNTER / MAIN MENU" : `TABLE ${tableNumber}`}
-            </span>
-          </div>
+          {/* Table Number Pill (shown only when table-specific) */}
+          {!isGeneral && (
+            <div className="pt-0.5">
+              <span
+                style={{
+                  backgroundColor: activeTheme.pillBg,
+                  borderColor: activeTheme.pillBorder,
+                  color: activeTheme.textHeading,
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-full border text-xs font-mono font-bold tracking-wider shadow-2xs"
+              >
+                <Coffee size={12} style={{ color: activeTheme.textSub }} />
+                {`TABLE ${tableNumber}`}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* QR Code Container with Integrated Botanical Ferns */}
@@ -481,16 +483,20 @@ async function renderBotanicalCardToCanvas(options: {
     restaurantName,
     tableNumber,
     url,
-    tagline = "Artisanal Roastery & Café",
+    tagline = "Crafted with passion, served with love",
     theme = "mint",
   } = options;
 
   const activeTheme = THEMES[theme] || THEMES.mint;
   const isGeneral = !tableNumber;
 
-  // 1. Generate dark-green high-contrast QR matrix (600x600px with errorCorrection 'H')
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => {});
+  }
+
+  // Generate dark-green high-contrast QR matrix (720x720px with errorCorrection 'H')
   const qrDataUrl = await QRCode.toDataURL(url, {
-    width: 600,
+    width: 720,
     margin: 2,
     color: { dark: activeTheme.qrDark, light: activeTheme.qrLight },
     errorCorrectionLevel: "H",
@@ -503,186 +509,279 @@ async function renderBotanicalCardToCanvas(options: {
     qrImg.onerror = reject;
   });
 
-  // 2. Setup 1200x1680 300DPI Canvas
+  // Match the live BotanicalQRCard preview aspect ratio
+  const W = 1200;
+  const H = isGeneral ? 1710 : 1800;
   const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 1680;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
-  // A. Background Pale Mint / Cream
-  ctx.fillStyle = activeTheme.cardBg;
-  ctx.fillRect(0, 0, 1200, 1680);
+  const wrapLines = (text: string, maxWidth: number): string[] => {
+    const words = text.trim().split(/\s+/);
+    const lines: string[] = [];
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  };
 
-  // B. Double Hairline Botanical Frame
-  // Outer Border
-  ctx.strokeStyle = activeTheme.outerBorder;
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.roundRect(40, 40, 1120, 1600, 36);
-  ctx.stroke();
-
-  // Inner Border
-  ctx.strokeStyle = activeTheme.innerBorder;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(58, 58, 1084, 1564, 26);
-  ctx.stroke();
-
-  // Helper functions for drawing realistic botanical fern fronds on canvas
-  const drawLeaf = (cx: number, cy: number, angle: number, size: number, color: string) => {
+  const drawCornerSprig = (cx: number, cy: number, flipX: number, flipY: number, scale = 1.8) => {
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.fillStyle = color;
+    ctx.scale(flipX * scale, flipY * scale);
+    ctx.strokeStyle = activeTheme.leafPrimary;
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = "round";
+    ctx.stroke(new Path2D("M 12 12 Q 35 25 75 75"));
+
+    const leaves: [string, string][] = [
+      ["M 24 22 C 22 14 30 12 34 16 C 36 19 30 25 24 22 Z", activeTheme.leafSecondary],
+      ["M 22 24 C 14 22 12 30 16 34 C 19 36 25 30 22 24 Z", activeTheme.leafPrimary],
+      ["M 38 34 C 36 24 46 22 51 27 C 53 31 46 38 38 34 Z", activeTheme.leafPrimary],
+      ["M 34 38 C 24 36 22 46 27 51 C 31 53 38 46 34 38 Z", activeTheme.leafSecondary],
+      ["M 52 48 C 51 36 62 34 67 40 C 70 45 61 54 52 48 Z", activeTheme.leafSecondary],
+      ["M 48 52 C 36 51 34 62 40 67 C 45 70 54 61 48 52 Z", activeTheme.leafPrimary],
+      ["M 66 62 C 67 52 76 51 80 56 C 83 60 76 68 66 62 Z", activeTheme.leafPrimary],
+    ];
+    for (const [d, fill] of leaves) {
+      ctx.fillStyle = fill;
+      ctx.fill(new Path2D(d));
+    }
+    ctx.fillStyle = activeTheme.leafSecondary;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(size * 0.45, size * 0.55, 0, size);
-    ctx.quadraticCurveTo(-size * 0.45, size * 0.55, 0, 0);
+    ctx.arc(75, 75, 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   };
 
-  const drawFernFrondCanvas = (
-    startX: number,
-    startY: number,
-    angle: number,
-    length: number,
-    primaryColor: string,
-    secondaryColor: string,
-    lightColor: string
+  const drawFernFrondSvg = (
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    flipX: number,
+    flipY: number,
+    rotateRad: number,
   ) => {
     ctx.save();
-    ctx.translate(startX, startY);
-    ctx.rotate(angle);
+    ctx.translate(cx, cy);
+    ctx.rotate(rotateRad);
+    ctx.scale((flipX * w) / 100, (flipY * h) / 120);
+    ctx.translate(-50, -60);
 
-    // Main curving rachis
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(length * 0.35, length * 0.15, length, length * 0.65);
-    ctx.stroke();
+    ctx.strokeStyle = activeTheme.leafPrimary;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.stroke(new Path2D("M 50 115 Q 52 70 20 10"));
 
-    // Leaflets along stem
-    const steps = 8;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const lx = t * length;
-      const ly = t * length * 0.65 * t;
-      const leafSize = 28 - i * 2.2;
-      drawLeaf(lx, ly, -Math.PI / 3.2, leafSize, primaryColor);
-      drawLeaf(lx, ly, Math.PI / 3.2, leafSize, i % 2 === 0 ? secondaryColor : lightColor);
+    const leaflets: [string, string][] = [
+      ["M 48 95 C 60 90 68 96 66 102 C 63 107 50 99 48 95 Z", activeTheme.leafSecondary],
+      ["M 47 98 C 34 94 27 101 29 107 C 32 112 45 102 47 98 Z", activeTheme.leafPrimary],
+      ["M 45 78 C 60 71 69 77 66 84 C 63 90 48 83 45 78 Z", activeTheme.leafPrimary],
+      ["M 44 82 C 28 77 20 85 22 92 C 25 97 41 87 44 82 Z", activeTheme.leafLight],
+      ["M 40 60 C 56 52 64 57 62 65 C 59 70 43 65 40 60 Z", activeTheme.leafSecondary],
+      ["M 38 64 C 22 58 14 66 17 73 C 20 78 35 69 38 64 Z", activeTheme.leafPrimary],
+      ["M 34 44 C 49 35 56 40 53 47 C 50 53 37 48 34 44 Z", activeTheme.leafPrimary],
+      ["M 32 47 C 17 41 10 49 13 55 C 16 60 29 52 32 47 Z", activeTheme.leafLight],
+      ["M 27 28 C 40 20 46 25 43 31 C 41 36 30 32 27 28 Z", activeTheme.leafSecondary],
+      ["M 25 31 C 12 25 7 32 10 37 C 13 41 22 35 25 31 Z", activeTheme.leafPrimary],
+      ["M 20 10 C 23 4 17 2 15 6 C 13 9 17 12 20 10 Z", activeTheme.leafLight],
+    ];
+    for (const [d, fill] of leaflets) {
+      ctx.fillStyle = fill;
+      ctx.fill(new Path2D(d));
     }
     ctx.restore();
   };
 
-  // C. Four Outer Corner Ferns
-  drawFernFrondCanvas(65, 65, Math.PI * 0.08, 150, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(1135, 65, Math.PI * 0.42, 150, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(65, 1615, -Math.PI * 0.42, 150, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(1135, 1615, -Math.PI * 0.92, 150, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
+  // A. Card background + clipped rounded silhouette
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(0, 0, W, H, 88);
+  ctx.clip();
+  ctx.fillStyle = activeTheme.cardBg;
+  ctx.fillRect(0, 0, W, H);
 
-  // D. Integrated Fern Fronds Sprouting Around the 3 Finder Pattern Squares & QR Edges (matching reference image)
-  // Top-Left Finder Pattern Fronds (sprouting into quiet zone corners)
-  drawFernFrondCanvas(285, 395, -Math.PI * 0.65, 100, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(285, 430, -Math.PI * 0.85, 80, activeTheme.leafSecondary, activeTheme.leafLight, activeTheme.leafPrimary);
+  // Outer edge border
+  ctx.strokeStyle = activeTheme.outerBorder;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, W - 8, H - 8, 86);
+  ctx.stroke();
 
-  // Top-Right Finder Pattern Fronds
-  drawFernFrondCanvas(915, 395, -Math.PI * 0.35, 100, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(915, 430, -Math.PI * 0.15, 80, activeTheme.leafSecondary, activeTheme.leafLight, activeTheme.leafPrimary);
-
-  // Bottom-Left Finder Pattern Fronds
-  drawFernFrondCanvas(285, 1015, Math.PI * 0.65, 100, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-  drawFernFrondCanvas(285, 980, Math.PI * 0.85, 80, activeTheme.leafSecondary, activeTheme.leafLight, activeTheme.leafPrimary);
-
-  // Right-Edge Perimeter Sprouting Fern
-  drawFernFrondCanvas(915, 700, 0, 90, activeTheme.leafPrimary, activeTheme.leafSecondary, activeTheme.leafLight);
-
-  // E. Header Section
-  ctx.textAlign = "center";
-
-  // Tagline
-  ctx.font = "600 20px 'Plus Jakarta Sans', sans-serif";
-  ctx.fillStyle = activeTheme.textSub;
-  ctx.fillText(`🌿  ${tagline.toUpperCase()}  🌿`, 600, 155);
-
-  // Main Café Heading
-  ctx.font = "bold 50px 'Playfair Display', Georgia, serif";
-  ctx.fillStyle = activeTheme.textHeading;
-  ctx.fillText(restaurantName.toUpperCase(), 600, 225);
-
-  // Decorative Horizontal Vine
+  // Inner solid hairline border
   ctx.strokeStyle = activeTheme.innerBorder;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(350, 260);
-  ctx.lineTo(850, 260);
-  ctx.stroke();
-  drawLeaf(600, 260, -Math.PI / 2, 16, activeTheme.leafPrimary);
-
-  // Table Pill Badge
-  ctx.fillStyle = activeTheme.pillBg;
-  ctx.strokeStyle = activeTheme.pillBorder;
-  ctx.lineWidth = 2;
-  const pillW = isGeneral ? 440 : 340;
-  const pillX = 600 - pillW / 2;
-  ctx.beginPath();
-  ctx.roundRect(pillX, 290, pillW, 68, 34);
-  ctx.fill();
+  ctx.roundRect(38, 38, W - 76, H - 76, 58);
   ctx.stroke();
 
-  ctx.font = "bold 28px 'JetBrains Mono', monospace";
+  // Inner dashed hairline border
+  ctx.save();
+  ctx.globalAlpha = 0.4;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeStyle = activeTheme.innerBorder;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(54, 54, W - 108, H - 108, 48);
+  ctx.stroke();
+  ctx.restore();
+
+  // B. 4 Corner Botanical Sprigs matching preview card
+  drawCornerSprig(16, 16, 1, 1, 1.85);
+  drawCornerSprig(W - 16, 16, -1, 1, 1.85);
+  drawCornerSprig(16, H - 16, 1, -1, 1.85);
+  drawCornerSprig(W - 16, H - 16, -1, -1, 1.85);
+
+  // C. Header Section (tagline, heading, menu pill)
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.font = "700 28px 'Plus Jakarta Sans', system-ui, sans-serif";
+  ctx.fillStyle = activeTheme.textSub;
+  const tagLines = wrapLines(tagline.toUpperCase(), 680).slice(0, 2);
+  let headerY = 128;
+  for (const line of tagLines) {
+    ctx.fillText(line.split("").join(" "), W / 2, headerY);
+    headerY += 38;
+  }
+
+  // Café Name
+  const nameY = headerY + 34;
+  ctx.font = "700 62px 'Playfair Display', Georgia, serif";
   ctx.fillStyle = activeTheme.textHeading;
-  ctx.fillText(isGeneral ? "COUNTER / MAIN MENU" : `TABLE ${tableNumber}`, 600, 335);
+  ctx.fillText(restaurantName.toUpperCase(), W / 2, nameY);
 
-  // F. High-Contrast White QR Box (Generous Blank Quiet Zone)
-  // Dimensions: 620 x 620 px
+  // Pill Badge (only for table-specific cards)
+  let qrBoxY = nameY + 86;
+  if (!isGeneral) {
+    const pillText = `TABLE ${tableNumber}`;
+    ctx.font = "700 34px 'JetBrains Mono', monospace";
+    const textW = ctx.measureText(pillText).width;
+    const pillW = Math.max(360, textW + 140);
+    const pillH = 74;
+    const pillX = W / 2 - pillW / 2;
+    const pillY = nameY + 52;
+
+    ctx.fillStyle = activeTheme.pillBg;
+    ctx.strokeStyle = activeTheme.pillBorder;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Small Coffee Cup icon inside pill left of label
+    const iconX = W / 2 - textW / 2 - 26;
+    const iconY = pillY + pillH / 2;
+    ctx.strokeStyle = activeTheme.textSub;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(iconX - 14, iconY - 10, 24, 22, [2, 2, 8, 8]);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(iconX + 12, iconY, 6, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+
+    ctx.fillStyle = activeTheme.textHeading;
+    ctx.fillText(pillText, W / 2 + 18, pillY + pillH / 2 + 2);
+    qrBoxY = pillY + pillH + 56;
+  }
+
+  // D. High-Contrast White QR Box + Sprouting SVG Fern Fronds
+  const qrBoxSize = 760;
+  const qrBoxX = (W - qrBoxSize) / 2;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.06)";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
   ctx.fillStyle = "#FFFFFF";
-  ctx.strokeStyle = "rgba(0,0,0,0.12)";
-  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(290, 395, 620, 620, 32);
+  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 52);
   ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = "rgba(0,0,0,0.1)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 52);
   ctx.stroke();
 
-  // Draw Dark-Green QR Code strictly inside the quiet zone (540x540px)
-  ctx.drawImage(qrImg, 330, 435, 540, 540);
+  // QR Image strictly inside quiet zone
+  const qrInnerPad = 48;
+  ctx.drawImage(
+    qrImg,
+    qrBoxX + qrInnerPad,
+    qrBoxY + qrInnerPad,
+    qrBoxSize - qrInnerPad * 2,
+    qrBoxSize - qrInnerPad * 2,
+  );
 
-  // G. "Scan to order" Call to Action
-  ctx.font = "bold 48px 'Playfair Display', Georgia, serif";
+  // 4 Sprouting Fern Fronds around the QR box edges (matching BotanicalQRCard)
+  drawFernFrondSvg(qrBoxX + 18, qrBoxY + 34, 170, 200, 1, 1, -0.21);
+  drawFernFrondSvg(qrBoxX + qrBoxSize - 18, qrBoxY + 34, 170, 200, -1, 1, 0.21);
+  drawFernFrondSvg(qrBoxX + 18, qrBoxY + qrBoxSize - 34, 170, 200, 1, -1, 0.21);
+  drawFernFrondSvg(qrBoxX + qrBoxSize - 8, qrBoxY + qrBoxSize / 2, 115, 170, -1, 1, 0);
+
+  // E. "Scan to order" CTA + Wrapped Description + 3-Step Guide
+  const ctaY = qrBoxY + qrBoxSize + 68;
+  ctx.font = "700 60px 'Playfair Display', Georgia, serif";
   ctx.fillStyle = activeTheme.textHeading;
-  ctx.fillText("Scan to order", 600, 1100);
+  ctx.fillText("Scan to order", W / 2, ctaY);
 
-  ctx.font = "500 24px 'Plus Jakarta Sans', sans-serif";
+  ctx.font = "500 32px 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillStyle = activeTheme.textBody;
-  ctx.fillText("Point your camera to view menu & place your order", 600, 1150);
+  const subLines = wrapLines(
+    "Point your camera to view menu & place your order directly from your table.",
+    760,
+  );
+  let subY = ctaY + 62;
+  for (const line of subLines) {
+    ctx.fillText(line, W / 2, subY);
+    subY += 44;
+  }
 
-  // H. Three-Step Micro Guide Pill
+  // Three-Step Micro Guide Pill
+  const stepsY = subY + 30;
+  const stepsW = 880;
+  const stepsH = 74;
   ctx.fillStyle = activeTheme.stepsBg;
   ctx.strokeStyle = activeTheme.stepsBorder;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(240, 1205, 720, 68, 18);
+  ctx.roundRect(W / 2 - stepsW / 2, stepsY, stepsW, stepsH, 20);
   ctx.fill();
   ctx.stroke();
 
-  ctx.font = "600 20px 'Plus Jakarta Sans', sans-serif";
+  ctx.font = "600 28px 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillStyle = activeTheme.stepsText;
-  ctx.fillText("① Scan Code   •   ② Pick Dishes   •   ③ Served to Table", 600, 1248);
+  ctx.fillText("① Scan Code  •  ② Pick Dishes  •  ③ Served to Table", W / 2, stepsY + stepsH / 2 + 1);
 
-  // I. Card Footer (Clean Branding Note, NO visible URL text)
+  // F. Footer Divider & Clean Branding Note (matching preview card)
+  const footerDividerY = stepsY + stepsH + 54;
   ctx.strokeStyle = "rgba(0,0,0,0.1)";
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.moveTo(250, 1470);
-  ctx.lineTo(950, 1470);
+  ctx.moveTo(120, footerDividerY);
+  ctx.lineTo(W - 120, footerDividerY);
   ctx.stroke();
 
-  ctx.font = "500 20px 'Plus Jakarta Sans', sans-serif";
+  ctx.font = "600 26px 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillStyle = activeTheme.textSub;
-  ctx.fillText(`${restaurantName}  •  Freshly Crafted Table Service  •  Complimentary Wi-Fi`, 600, 1530);
+  ctx.fillText(`${restaurantName.toUpperCase()} • TABLE SERVICE`, W / 2, footerDividerY + 52);
 
+  ctx.restore();
   return canvas.toDataURL("image/png");
 }
 
@@ -764,11 +863,12 @@ export default function QRPage() {
         tagline,
         theme,
       });
+      const slug = restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "cafe";
       const a = document.createElement("a");
       a.href = dataUrl;
       a.download = tableNumber
-        ? `the-golden-brew-table-${tableNumber}-card.png`
-        : `the-golden-brew-general-menu-card.png`;
+        ? `${slug}-table-${tableNumber}-qr-card.png`
+        : `${slug}-menu-qr-card.png`;
       a.click();
     } catch (err) {
       console.error("Failed to render card PNG:", err);

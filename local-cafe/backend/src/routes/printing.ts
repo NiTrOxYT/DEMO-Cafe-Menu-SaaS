@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import { pool, query } from "../db/index.js";
-import { requireAdmin } from "../lib/auth.js";
+import { requirePermission } from "../lib/auth.js";
 import {
   renderKotTicket,
   renderCustomerInvoice,
@@ -125,7 +125,7 @@ function buildBillSignature(
 }
 
 // GET /api/printing/status - Live Windows agent & printer status + DB queue summary
-router.get("/printing/status", requireAdmin, async (_req: Request, res: Response) => {
+router.get("/printing/status", requirePermission("printers", "orders"), async (_req: Request, res: Response) => {
   try {
     await syncPendingPrintJobs().catch(() => {});
 
@@ -230,7 +230,7 @@ router.get("/printing/status", requireAdmin, async (_req: Request, res: Response
 });
 
 // GET /api/printing/printers - List Windows printers reported by connected agent (or legacy service)
-router.get("/printing/printers", requireAdmin, async (_req: Request, res: Response) => {
+router.get("/printing/printers", requirePermission("printers", "orders"), async (_req: Request, res: Response) => {
   try {
     if (await hasRegisteredOutboundAgents()) {
       const agentRes = await query(
@@ -257,7 +257,7 @@ router.get("/printing/printers", requireAdmin, async (_req: Request, res: Respon
 });
 
 // GET /api/printing/history - Print job history across sessions
-router.get("/printing/history", requireAdmin, async (req: Request, res: Response) => {
+router.get("/printing/history", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     await syncPendingPrintJobs().catch(() => {});
     const sessionId = req.query.sessionId ? parseInt(String(req.query.sessionId), 10) : null;
@@ -310,7 +310,7 @@ router.get("/printing/history", requireAdmin, async (req: Request, res: Response
 });
 
 // GET /api/sessions/:id/print-summary - KOTs, invoices, jobs, and unprinted count for a session
-router.get("/sessions/:id/print-summary", requireAdmin, async (req: Request, res: Response) => {
+router.get("/sessions/:id/print-summary", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     const sessionId = parseInt(String(req.params.id), 10);
     await syncPendingPrintJobs().catch(() => {});
@@ -382,7 +382,7 @@ router.get("/sessions/:id/print-summary", requireAdmin, async (req: Request, res
 });
 
 // GET /api/orders/:id/kot-preview - Preview 80mm KOT for a single order without persisting
-router.get("/orders/:id/kot-preview", requireAdmin, async (req: Request, res: Response) => {
+router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     const orderId = parseInt(String(req.params.id), 10);
     const orderRes = await query(
@@ -503,7 +503,7 @@ router.get("/orders/:id/kot-preview", requireAdmin, async (req: Request, res: Re
 });
 
 // POST /api/orders/:id/kot - Generate & print KOT for unprinted items of a specific order
-router.post("/orders/:id/kot", requireAdmin, async (req: Request, res: Response) => {
+router.post("/orders/:id/kot", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const orderId = parseInt(String(req.params.id), 10);
   try {
     const result = await enqueueOrderKotJob(orderId, { auto: false });
@@ -532,7 +532,7 @@ router.post("/orders/:id/kot", requireAdmin, async (req: Request, res: Response)
 });
 
 // GET /api/sessions/:id/bill-preview - Preview 80mm Customer Bill without persisting or closing session
-router.get("/sessions/:id/bill-preview", requireAdmin, async (req: Request, res: Response) => {
+router.get("/sessions/:id/bill-preview", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     const sessionId = parseInt(String(req.params.id), 10);
     const sessionRes = await query(
@@ -680,7 +680,7 @@ router.get("/sessions/:id/bill-preview", requireAdmin, async (req: Request, res:
 });
 
 // POST /api/sessions/:id/kot - Generate & print KOT for all unprinted eligible items in session
-router.post("/sessions/:id/kot", requireAdmin, async (req: Request, res: Response) => {
+router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const sessionId = parseInt(String(req.params.id), 10);
   const client = await pool.connect();
 
@@ -840,7 +840,7 @@ router.post("/sessions/:id/kot", requireAdmin, async (req: Request, res: Respons
 });
 
 // POST /api/kots/:id/reprint - Explicitly reprint an existing KOT marked DUPLICATE / REPRINT
-router.post("/kots/:id/reprint", requireAdmin, async (req: Request, res: Response) => {
+router.post("/kots/:id/reprint", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const kotId = parseInt(String(req.params.id), 10);
   const client = await pool.connect();
 
@@ -927,7 +927,7 @@ router.post("/kots/:id/reprint", requireAdmin, async (req: Request, res: Respons
 });
 
 // POST /api/sessions/:id/bill - Generate & print Customer Bill without closing session or marking paid
-router.post("/sessions/:id/bill", requireAdmin, async (req: Request, res: Response) => {
+router.post("/sessions/:id/bill", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const sessionId = parseInt(String(req.params.id), 10);
   const allowReprint = Boolean(req.body?.reprint);
   const client = await pool.connect();
@@ -1281,7 +1281,7 @@ router.post("/sessions/:id/bill", requireAdmin, async (req: Request, res: Respon
 });
 
 // POST /api/invoices/:id/reprint - Reprint an existing invoice without creating a duplicate invoice
-router.post("/invoices/:id/reprint", requireAdmin, async (req: Request, res: Response) => {
+router.post("/invoices/:id/reprint", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const invoiceId = parseInt(String(req.params.id), 10);
   const client = await pool.connect();
 
@@ -1400,7 +1400,7 @@ router.post("/invoices/:id/reprint", requireAdmin, async (req: Request, res: Res
 });
 
 // POST /api/print-jobs/:id/retry - Retry a failed or pending print job
-router.post("/print-jobs/:id/retry", requireAdmin, async (req: Request, res: Response) => {
+router.post("/print-jobs/:id/retry", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     const jobId = parseInt(String(req.params.id), 10);
     const jobRes = await query("SELECT * FROM print_jobs WHERE id = $1", [jobId]);
@@ -1455,7 +1455,7 @@ router.post("/print-jobs/:id/retry", requireAdmin, async (req: Request, res: Res
 });
 
 // GET /api/printing/agents - List registered outbound Windows print agents (never exposes token hashes)
-router.get("/printing/agents", requireAdmin, async (_req: Request, res: Response) => {
+router.get("/printing/agents", requirePermission("printers"), async (_req: Request, res: Response) => {
   try {
     const result = await query(
       `SELECT id, agent_id, label, printer_name, printer_online, printer_reason,
@@ -1472,7 +1472,7 @@ router.get("/printing/agents", requireAdmin, async (_req: Request, res: Response
 });
 
 // POST /api/printing/agents - Generate new agentId + secret token (token returned ONCE)
-router.post("/printing/agents", requireAdmin, async (req: Request, res: Response) => {
+router.post("/printing/agents", requirePermission("printers"), async (req: Request, res: Response) => {
   try {
     const rawLabel = typeof req.body?.label === "string" ? req.body.label.trim() : "";
     const label = rawLabel ? rawLabel.slice(0, 80) : "Cafe Counter Windows PC";
@@ -1521,7 +1521,7 @@ router.post("/printing/agents", requireAdmin, async (req: Request, res: Response
 });
 
 // DELETE /api/printing/agents/:agentId - Revoke/remove a Windows print agent
-router.delete("/printing/agents/:agentId", requireAdmin, async (req: Request, res: Response) => {
+router.delete("/printing/agents/:agentId", requirePermission("printers"), async (req: Request, res: Response) => {
   try {
     const agentId = String(req.params.agentId || "").trim();
     if (!agentId) {
@@ -1540,7 +1540,7 @@ router.delete("/printing/agents/:agentId", requireAdmin, async (req: Request, re
 });
 
 // PATCH /api/printing/settings - Update auto KOT, customer bill toggle & printer calibration/layout
-router.patch("/printing/settings", requireAdmin, async (req: Request, res: Response) => {
+router.patch("/printing/settings", requirePermission("printers"), async (req: Request, res: Response) => {
   try {
     const {
       autoPrintKot,
@@ -1614,7 +1614,6 @@ router.patch("/printing/settings", requireAdmin, async (req: Request, res: Respo
       return;
     }
 
-    updates.push("updated_at = NOW()");
     const updated = await query(
       `UPDATE restaurant_settings
        SET ${updates.join(", ")}
@@ -1639,7 +1638,7 @@ router.patch("/printing/settings", requireAdmin, async (req: Request, res: Respo
 });
 
 // POST /api/printing/test-print - Enqueue a diagnostic 80mm Test Receipt job
-router.post("/printing/test-print", requireAdmin, async (req: Request, res: Response) => {
+router.post("/printing/test-print", requirePermission("printers"), async (req: Request, res: Response) => {
   try {
     const settings = await getCafeSettings();
     const requestedPrinter =
@@ -1698,7 +1697,7 @@ router.post("/printing/test-print", requireAdmin, async (req: Request, res: Resp
 });
 
 // POST /api/printing/calibration-print - Enqueue hardware printable-area & ruler calibration sheet
-router.post("/printing/calibration-print", requireAdmin, async (req: Request, res: Response) => {
+router.post("/printing/calibration-print", requirePermission("printers"), async (req: Request, res: Response) => {
   try {
     const settings = await getCafeSettings();
     const overrideProfile = req.body?.profile
@@ -1757,7 +1756,7 @@ router.post("/printing/calibration-print", requireAdmin, async (req: Request, re
 });
 
 // POST /api/print-jobs/:id/resolve-uncertain - Explicitly resolve an UNCERTAIN job after physical check
-router.post("/print-jobs/:id/resolve-uncertain", requireAdmin, async (req: Request, res: Response) => {
+router.post("/print-jobs/:id/resolve-uncertain", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   try {
     const jobId = parseInt(String(req.params.id), 10);
     const resolution = String(req.body?.resolution || "").toUpperCase();

@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
-  getAdminOrders,
+  useListOrders,
+  isLiveSessionOrder,
   updateOrderStatus as apiUpdateOrderStatus,
   deleteOrder as apiDeleteOrder,
   getActiveSessions,
@@ -23,6 +24,7 @@ import {
   onSessionUpdated,
   onSessionFinished,
   onPrintJobUpdated,
+  onSocketConnect,
 } from "@/lib/socket";
 import {
   Loader2,
@@ -166,7 +168,11 @@ function csvCell(value: unknown) {
 }
 
 export default function OrdersPage() {
-  const [orders, setOrders] = useState<Order[]>([]);
+  const {
+    data: orders = [],
+    isLoading,
+    refetch: refetchOrders,
+  } = useListOrders({ query: { refetchInterval: 15000 } });
   const [activeSessions, setActiveSessions] = useState<ActiveTableSessionSummary[]>([]);
   const [payingSessionId, setPayingSessionId] = useState<number | null>(null);
   const [payModal, setPayModal] = useState<{
@@ -192,7 +198,6 @@ export default function OrdersPage() {
     unresolvedOrders: Order[];
   } | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<string>("active");
   const [dateRange, setDateRange] = useState<OrderDateRange>("all");
   const [dateFrom, setDateFrom] = useState("");
@@ -232,15 +237,8 @@ export default function OrdersPage() {
     },
   );
 
-  async function fetchOrders() {
-    try {
-      const data = await getAdminOrders();
-      setOrders(data);
-    } catch (err: any) {
-      console.error("Failed to load orders:", err);
-    } finally {
-      setIsLoading(false);
-    }
+  function fetchOrders() {
+    void refetchOrders();
   }
 
   async function fetchSessions() {
@@ -406,6 +404,13 @@ export default function OrdersPage() {
     const unsubPrintJob = onPrintJobUpdated(() => {
       fetchPrinterStatus();
       fetchSessions();
+      fetchOrders();
+    });
+
+    const unsubReconnect = onSocketConnect(() => {
+      joinAdminRoom();
+      fetchOrders();
+      fetchSessions();
     });
 
     return () => {
@@ -418,6 +423,7 @@ export default function OrdersPage() {
       unsubSessionUpdated();
       unsubSessionFinished();
       unsubPrintJob();
+      unsubReconnect();
     };
   }, []);
 
@@ -668,6 +674,23 @@ export default function OrdersPage() {
     counts[o.status] = (counts[o.status] ?? 0) + 1;
   });
 
+  const activeSessionIds = new Set(activeSessions.map((s) => s.id));
+
+  const inProgressOrdersCount = orders.filter(
+    (o) =>
+      isLiveSessionOrder(o, activeSessionIds) &&
+      ["pending", "accepted", "preparing", "ready"].includes(o.status),
+  ).length;
+
+  const servedReadyForBillCount = orders.filter(
+    (o) => isLiveSessionOrder(o, activeSessionIds) && o.status === "served" && !o.bill_generated,
+  ).length;
+
+  const todayDateKey = getIndiaDateKey(new Date());
+  const todayRevenue = orders
+    .filter((o) => o.status !== "cancelled" && getIndiaDateKey(o.created_at) === todayDateKey)
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
   return (
     <div ref={ordersScopeRef} className="space-y-6">
       {/* Header */}
@@ -758,23 +781,17 @@ export default function OrdersPage() {
 
         <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">In Progress Orders</p>
-          <p className="text-2xl font-bold text-amber-600">
-            {orders.filter((o) => ["pending", "accepted", "preparing", "ready"].includes(o.status)).length}
-          </p>
+          <p className="text-2xl font-bold text-amber-600">{inProgressOrdersCount}</p>
         </div>
 
         <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
           <p className="text-xs text-muted-foreground">Served (Ready for Bill)</p>
-          <p className="text-2xl font-bold text-teal-600">
-            {orders.filter((o) => o.status === "served").length}
-          </p>
+          <p className="text-2xl font-bold text-teal-600">{servedReadyForBillCount}</p>
         </div>
 
         <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
-          <p className="text-xs text-muted-foreground">Total Revenue</p>
-          <p className="text-2xl font-bold">
-            ₹{orders.filter(o => o.status !== "cancelled").reduce((sum, o) => sum + Number(o.total || 0), 0)}
-          </p>
+          <p className="text-xs text-muted-foreground">Today&apos;s Revenue</p>
+          <p className="text-2xl font-bold">₹{Math.round(todayRevenue).toLocaleString("en-IN")}</p>
         </div>
       </div>
 
@@ -1217,22 +1234,9 @@ export default function OrdersPage() {
                             )}
 
                             {order.status === "served" && (
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
-                                  <Utensils size={12} /> Served
-                                </span>
-                                {!order.is_paid && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={updatingOrderId === order.id}
-                                    onClick={() => updateOrderStatus(order.id, "completed")}
-                                    className="text-xs h-7 px-2 font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50"
-                                  >
-                                    Mark Paid
-                                  </Button>
-                                )}
-                              </div>
+                              <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
+                                <Utensils size={12} /> Served
+                              </span>
                             )}
 
                             {order.status === "completed" && (

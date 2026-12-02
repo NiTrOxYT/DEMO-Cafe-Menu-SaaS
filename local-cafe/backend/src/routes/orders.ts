@@ -15,6 +15,7 @@ import {
   broadcastOrderUpdated,
   broadcastOrderStatusChanged,
   broadcastOrderDeleted,
+  broadcastSessionCreated,
 } from "../socket.js";
 import { validateOfferCode, calculateBestEligibleOffer } from "./offers.js";
 import { deductOrderRawMaterials, reverseOrderRawMaterials } from "./rawMaterials.js";
@@ -550,6 +551,273 @@ export function computeCanonicalPayloadHash(payload: {
 
   return crypto.createHash("sha256").update(JSON.stringify(canonicalObj)).digest("hex");
 }
+
+// POST /api/orders/manual - Staff/Admin creates a counter/walk-in/table order from selected menu items and creates KOT / prepares session for bill
+router.post("/orders/manual", requirePermission("orders"), async (req: Request, res: Response) => {
+  const client = await pool.connect();
+  try {
+    const {
+      tableNumber: rawTableNumber,
+      sessionId: bodySessionId,
+      items,
+      notes,
+      customerName,
+      customerPhone,
+      enqueueKot = true,
+      initialStatus,
+    } = req.body || {};
+
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: "Select at least one menu item." });
+      return;
+    }
+
+    const normalizedInputItems = items
+      .map((item: any) => ({
+        menuItemId: Number(item.menuItemId || item.menu_item_id || 0) || null,
+        name: String(item.name || item.item_name || "").trim(),
+        quantity: Math.max(1, Math.min(99, parseInt(String(item.quantity || 1), 10) || 1)),
+        price: Math.max(0, Number(item.price || 0)),
+        variations: item.variations ?? null,
+        specialInstructions: item.specialInstructions || item.special_instructions || null,
+      }))
+      .filter((it) => it.menuItemId || it.name);
+
+    if (normalizedInputItems.length === 0) {
+      res.status(400).json({ error: "Select at least one valid menu item." });
+      return;
+    }
+
+    const menuIds = normalizedInputItems
+      .map((i) => i.menuItemId)
+      .filter((id): id is number => Boolean(id));
+    const menuRowsById = new Map<number, any>();
+    if (menuIds.length > 0) {
+      const mRes = await client.query(
+        `SELECT id, name, price, available, COALESCE(sizes, '[]'::jsonb) AS sizes
+         FROM menu_items WHERE id = ANY($1)`,
+        [menuIds],
+      );
+      for (const r of mRes.rows) menuRowsById.set(r.id, r);
+    }
+
+    const verifiedItems = normalizedInputItems.map((it) => {
+      const dbItem = it.menuItemId ? menuRowsById.get(it.menuItemId) : null;
+      if (!dbItem) return it;
+
+      let resolvedPrice = Number(dbItem.price || 0);
+      const sizes = Array.isArray(dbItem.sizes) ? dbItem.sizes : [];
+      if (sizes.length > 0 && it.variations) {
+        const sizeLabel =
+          typeof it.variations === "string"
+            ? it.variations
+            : Array.isArray(it.variations)
+            ? String(it.variations[0] || "")
+            : String(it.variations.size || "");
+        const matchedSize = sizes.find(
+          (s: any) => String(s?.label || "").toLowerCase() === sizeLabel.toLowerCase(),
+        );
+        if (matchedSize) resolvedPrice = Number(matchedSize.price || 0);
+      }
+      return {
+        ...it,
+        name: dbItem.name,
+        price: resolvedPrice > 0 || it.price <= 0 ? resolvedPrice : it.price,
+      };
+    });
+
+    const calculatedSubtotal = verifiedItems.reduce(
+      (sum, item) => sum + Number(item.price) * Number(item.quantity),
+      0,
+    );
+    const autoEval = await calculateBestEligibleOffer(calculatedSubtotal, verifiedItems);
+    const appliedDiscount = autoEval.bestOffer && autoEval.discountAmount > 0 ? autoEval.discountAmount : 0;
+    const appliedOfferId = autoEval.bestOffer?.id || null;
+    const appliedPromoCode = autoEval.bestOffer?.code || null;
+    const calculatedTotal = Math.max(0, Math.round((calculatedSubtotal - appliedDiscount) * 100) / 100);
+
+    const statusToSet = initialStatus === "served" ? "served" : "accepted";
+    const cleanedTableInput = String(rawTableNumber ?? "").trim() || "Walk-in";
+    const isWalkIn = /^(walk[- ]?in|takeaway|counter|parcel)$/i.test(cleanedTableInput);
+
+    let createdNewSession: any = null;
+    let resolvedSessionId: number;
+    let resolvedTableNumber = cleanedTableInput;
+    let resolvedTableId: number | null = null;
+    let insertedOrder: any = null;
+
+    await client.query("BEGIN");
+
+    if (bodySessionId) {
+      const sessRes = await client.query(
+        `SELECT id, table_number, status FROM table_sessions WHERE id = $1 FOR UPDATE`,
+        [Number(bodySessionId)],
+      );
+      if (sessRes.rows.length === 0 || sessRes.rows[0].status !== "active") {
+        await client.query("ROLLBACK");
+        res.status(400).json({ error: "Selected table session is no longer active." });
+        return;
+      }
+      resolvedSessionId = sessRes.rows[0].id;
+      resolvedTableNumber = sessRes.rows[0].table_number;
+    } else if (!isWalkIn) {
+      const activeSessRes = await client.query(
+        `SELECT id, table_number FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
+        [resolvedTableNumber],
+      );
+      if (activeSessRes.rows.length > 0) {
+        resolvedSessionId = activeSessRes.rows[0].id;
+      } else {
+        const joinCode = String(crypto.randomInt(1000, 10000));
+        const newSess = await client.query(
+          `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
+           VALUES ($1, 1, 'active', $2, NOW())
+           RETURNING *`,
+          [resolvedTableNumber, joinCode],
+        );
+        createdNewSession = newSess.rows[0];
+        resolvedSessionId = createdNewSession.id;
+      }
+    } else {
+      const existingWalkIns = await client.query(
+        `SELECT table_number FROM table_sessions WHERE status = 'active' AND table_number ILIKE $1`,
+        [`${cleanedTableInput}%`],
+      );
+      const usedLabels = new Set(existingWalkIns.rows.map((r) => String(r.table_number).toLowerCase()));
+      if (usedLabels.has(cleanedTableInput.toLowerCase())) {
+        let counter = 2;
+        while (usedLabels.has(`${cleanedTableInput} #${counter}`.toLowerCase())) {
+          counter += 1;
+        }
+        resolvedTableNumber = `${cleanedTableInput} #${counter}`;
+      }
+      const joinCode = String(crypto.randomInt(1000, 10000));
+      const newSess = await client.query(
+        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
+         VALUES ($1, 1, 'active', $2, NOW())
+         RETURNING *`,
+        [resolvedTableNumber, joinCode],
+      );
+      createdNewSession = newSess.rows[0];
+      resolvedSessionId = createdNewSession.id;
+    }
+
+    const numericTableNum = /^\d+$/.test(resolvedTableNumber) ? parseInt(resolvedTableNumber, 10) : null;
+    if (numericTableNum !== null) {
+      const tableLookup = await client.query(
+        `SELECT id FROM restaurant_tables WHERE table_number = $1 LIMIT 1`,
+        [numericTableNum],
+      );
+      resolvedTableId = tableLookup.rows[0]?.id ?? null;
+    }
+
+    const { hash: tokenHash } = generateOrderAccessToken();
+    const orderRes = await client.query(
+      `INSERT INTO orders (
+        cafe_id, table_id, table_number, customer_name, customer_phone,
+        subtotal, discount, promo_code, offer_id, tax, total, status, is_active, is_paid, is_updated,
+        notes, session_id, order_access_token_hash, created_at
+      ) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, true, false, false, $11, $12, $13, NOW())
+      RETURNING *`,
+      [
+        resolvedTableId,
+        resolvedTableNumber,
+        customerName ? String(customerName).trim() : null,
+        customerPhone ? String(customerPhone).trim() : null,
+        calculatedSubtotal,
+        appliedDiscount,
+        appliedPromoCode,
+        appliedOfferId,
+        calculatedTotal,
+        statusToSet,
+        notes ? String(notes).trim() : null,
+        resolvedSessionId,
+        tokenHash,
+      ],
+    );
+    insertedOrder = orderRes.rows[0];
+
+    const insertedItems: any[] = [];
+    for (const item of verifiedItems) {
+      const itemRes = await client.query(
+        `INSERT INTO order_items (
+          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+        RETURNING *`,
+        [
+          insertedOrder.id,
+          item.menuItemId || null,
+          item.name,
+          item.quantity,
+          item.price,
+          item.variations ? JSON.stringify(item.variations) : null,
+          item.specialInstructions || null,
+        ],
+      );
+      insertedItems.push(itemRes.rows[0]);
+    }
+
+    await deductOrderInventory(client, insertedOrder.id, verifiedItems, appliedOfferId);
+
+    await client.query("COMMIT");
+
+    insertedOrder.order_items = insertedItems;
+    delete insertedOrder.order_access_token_hash;
+
+    if (createdNewSession) {
+      broadcastSessionCreated({
+        id: createdNewSession.id,
+        tableNumber: createdNewSession.table_number,
+        partySize: createdNewSession.party_size,
+        membersCount: 0,
+        status: createdNewSession.status,
+        createdAt: createdNewSession.created_at,
+      });
+    }
+    broadcastOrderCreated(insertedOrder);
+
+    let autoKot: {
+      kotNumber?: string;
+      jobId?: number;
+      status?: string;
+      errorMessage?: string | null;
+      printerOnline?: boolean;
+    } | null = null;
+
+    if (enqueueKot) {
+      try {
+        const kotRes = await enqueueOrderKotJob(insertedOrder.id, { auto: false });
+        if (!kotRes.skipped) {
+          autoKot = {
+            kotNumber: kotRes.kot.kot_number,
+            jobId: kotRes.printJob.id,
+            status: kotRes.printJob.status,
+            errorMessage: kotRes.printJob.error_message || null,
+            printerOnline: await isAnyPrinterOnlineNow(),
+          };
+        }
+      } catch (kotErr: any) {
+        console.error("[manual-order] KOT print failed:", kotErr?.message || kotErr);
+      }
+    }
+
+    res.status(201).json({
+      order: insertedOrder,
+      sessionId: resolvedSessionId,
+      tableNumber: resolvedTableNumber,
+      autoKot,
+    });
+  } catch (err: any) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.code === "INSUFFICIENT_STOCK" || err.code === "INSUFFICIENT_RAW_MATERIAL_STOCK" || err.status === 400) {
+      res.status(400).json({ error: err.message, code: err.code || "INSUFFICIENT_STOCK" });
+      return;
+    }
+    res.status(500).json({ error: "Failed to create manual order", details: err.message });
+  } finally {
+    client.release();
+  }
+});
 
 // POST /api/orders (Create new independent order + line items; links to session if guestToken provided)
 router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {

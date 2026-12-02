@@ -304,20 +304,20 @@ export async function applyJobStatusToDb(
     `UPDATE print_jobs
      SET status = CASE
            WHEN print_jobs.status = 'PRINTED' THEN print_jobs.status
-           WHEN $1 = 'PENDING' AND $3 IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.status
-           ELSE $1
+           WHEN $1::text = 'PENDING' AND $3::text IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.status
+           ELSE $1::text
          END,
-         printer_name = COALESCE($2, printer_name),
+         printer_name = COALESCE($2::text, printer_name),
          error_message = CASE
            WHEN print_jobs.status = 'PRINTED' THEN print_jobs.error_message
-           WHEN $1 = 'PENDING' AND $3 IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.error_message
-           ELSE $3
+           WHEN $1::text = 'PENDING' AND $3::text IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.error_message
+           ELSE $3::text
          END,
-         retry_count = COALESCE($4, retry_count),
+         retry_count = COALESCE($4::integer, retry_count),
          next_retry_at = $5::timestamptz,
-         uncertain_reason = CASE WHEN $1 = 'UNCERTAIN' THEN COALESCE($6, uncertain_reason) WHEN $1 = 'PRINTED' THEN NULL ELSE uncertain_reason END,
-         printed_at = CASE WHEN $1 = 'PRINTED' THEN COALESCE($7::timestamptz, NOW()) ELSE printed_at END
-     WHERE id = $8
+         uncertain_reason = CASE WHEN $1::text = 'UNCERTAIN' THEN COALESCE($6::text, uncertain_reason) WHEN $1::text = 'PRINTED' THEN NULL ELSE uncertain_reason END,
+         printed_at = CASE WHEN $1::text = 'PRINTED' THEN COALESCE($7::timestamptz, NOW()) ELSE printed_at END
+     WHERE id = $8::integer
      RETURNING id, session_id, table_number, print_type, kot_id, invoice_id, is_reprint, status, printer_name, created_at, printed_at, error_message, retry_count, next_retry_at, uncertain_reason, claimed_by_agent_id, claimed_at`,
     [
       result.status,

@@ -449,6 +449,40 @@ export async function getOrder(id: number, token?: string, guestToken?: string):
   return request(`/api/orders/${id}`, { headers });
 }
 
+export async function createManualOrder(data: {
+  tableNumber: string;
+  sessionId?: number;
+  customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+  enqueueKot?: boolean;
+  initialStatus?: "accepted" | "served";
+  items: Array<{
+    menuItemId: number;
+    name: string;
+    quantity: number;
+    price: number;
+    variations?: any;
+    specialInstructions?: string;
+  }>;
+}): Promise<{
+  order: Order;
+  sessionId: number;
+  tableNumber: string;
+  autoKot?: {
+    kotNumber?: string;
+    jobId?: number;
+    status?: string;
+    errorMessage?: string | null;
+    printerOnline?: boolean;
+  } | null;
+}> {
+  return request("/api/orders/manual", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
 export async function createOrder(
   data: {
     tableNumber: string | number;

@@ -48,9 +48,13 @@ import {
   RotateCcw,
   Banknote,
   Smartphone,
+  SlidersHorizontal,
+  ChevronDown,
+  Plus,
 } from "lucide-react";
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
+import { ManualOrderDialog } from "@/components/ManualOrderDialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -208,6 +212,8 @@ export default function OrdersPage() {
   const [tableFilter, setTableFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const { toast } = useToast();
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
@@ -783,6 +789,15 @@ export default function OrdersPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            onClick={() => setManualOrderOpen(true)}
+            className="bg-[#8E6314] hover:bg-[#755110] text-white font-semibold active:scale-95 transition-all duration-150 shadow-xs"
+          >
+            <Plus size={14} className="mr-1.5" />
+            New KOT / Bill
+          </Button>
+
           {/* Printer Status Pill */}
           <button
             type="button"
@@ -874,112 +889,191 @@ export default function OrdersPage() {
         </div>
       </div>
 
-      {/* Filter tabs */}
-      <div className="flex gap-2 flex-wrap">
-        {["active", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
-          (s) => (
-            <button
-              key={s}
-              onClick={() => setFilter(s)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all border ${
-                filter === s
-                  ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9] shadow-2xs font-bold"
-                  : "bg-card text-muted-foreground border-border/80 hover:border-[#ECD7A9] hover:text-foreground"
-              }`}
-            >
-              {s === "active" ? "Active Tables" : s.charAt(0).toUpperCase() + s.slice(1)}
-              {counts[s] !== undefined ? (
-                <span className="ml-1 opacity-80">({counts[s]})</span>
-              ) : null}
-            </button>
-          )
-        )}
-      </div>
+      {/* Single Collapsible Filter Trigger & Expandable Filter Options */}
+      {(() => {
+        const activeFilterCount =
+          (filter !== "active" ? 1 : 0) +
+          (dateRange !== "all" ? 1 : 0) +
+          (tableFilter !== "all" ? 1 : 0) +
+          (paymentFilter !== "all" ? 1 : 0) +
+          (searchQuery.trim() ? 1 : 0);
 
-      {/* Historical order filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 rounded-xl border border-border bg-card p-4">
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-          Date range
-          <select
-            value={dateRange}
-            onChange={(event) => setDateRange(event.target.value as OrderDateRange)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-          >
-            <option value="all">All dates</option>
-            <option value="today">Today</option>
-            <option value="yesterday">Yesterday</option>
-            <option value="7days">Last 7 days</option>
-            <option value="30days">Last 30 days</option>
-            <option value="custom">Custom range</option>
-          </select>
-        </label>
+        const activeStatusLabel =
+          filter === "active" ? "Active Tables" : filter.charAt(0).toUpperCase() + filter.slice(1);
 
-        {dateRange === "custom" && (
-          <>
-            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-              From
-              <input
-                type="date"
-                value={dateFrom}
-                max={dateTo || undefined}
-                onChange={(event) => setDateFrom(event.target.value)}
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-              To
-              <input
-                type="date"
-                value={dateTo}
-                min={dateFrom || undefined}
-                onChange={(event) => setDateTo(event.target.value)}
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              />
-            </label>
-          </>
-        )}
+        return (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={showFilters}
+                  onClick={() => setShowFilters((prev) => !prev)}
+                  className={`h-9 px-3.5 text-xs font-semibold transition-all ${
+                    showFilters || activeFilterCount > 0
+                      ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9] hover:bg-[#f3e6cc]"
+                      : "bg-card text-foreground border-border hover:border-[#ECD7A9]"
+                  }`}
+                >
+                  <SlidersHorizontal size={14} className="mr-2" />
+                  <span>Filters</span>
+                  <span className="ml-1.5 text-[11px] opacity-80">• {activeStatusLabel}</span>
+                  {activeFilterCount > 0 && (
+                    <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-[#8E6314] text-white text-[10px] font-bold">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                  <ChevronDown
+                    size={14}
+                    className={`ml-2 transition-transform duration-200 ${showFilters ? "rotate-180" : ""}`}
+                  />
+                </Button>
 
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-          Table
-          <select
-            value={tableFilter}
-            onChange={(event) => setTableFilter(event.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-          >
-            <option value="all">All tables</option>
-            {tableOptions.map((tableNumber) => (
-              <option key={tableNumber} value={tableNumber}>Table {tableNumber}</option>
-            ))}
-          </select>
-        </label>
+                {activeFilterCount > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setFilter("active");
+                      setDateRange("all");
+                      setDateFrom("");
+                      setDateTo("");
+                      setTableFilter("all");
+                      setPaymentFilter("all");
+                      setSearchQuery("");
+                    }}
+                    className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <RotateCcw size={12} className="mr-1" />
+                    Reset
+                  </Button>
+                )}
+              </div>
 
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-          Payment
-          <select
-            value={paymentFilter}
-            onChange={(event) => setPaymentFilter(event.target.value as "all" | "paid" | "unpaid")}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-          >
-            <option value="all">Paid & unpaid</option>
-            <option value="paid">Paid</option>
-            <option value="unpaid">Unpaid</option>
-          </select>
-        </label>
+              <p className="text-[11px] text-muted-foreground" aria-live="polite">
+                Showing {filteredOrders.length} matching {filteredOrders.length === 1 ? "order" : "orders"}. Export uses these filters.
+              </p>
+            </div>
 
-        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground sm:col-span-2 xl:col-span-1">
-          Search orders
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Order, guest, phone, or item"
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground"
-          />
-        </label>
-      </div>
-      <p className="-mt-4 text-[11px] text-muted-foreground" aria-live="polite">
-        Showing {filteredOrders.length} matching {filteredOrders.length === 1 ? "order" : "orders"}. Export uses these filters.
-      </p>
+            {showFilters && (
+              <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+                {/* Status Filter Pills */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Order Status
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    {["active", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
+                      (s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setFilter(s)}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold tracking-wide transition-all border ${
+                            filter === s
+                              ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9] shadow-2xs font-bold"
+                              : "bg-background text-muted-foreground border-border/80 hover:border-[#ECD7A9] hover:text-foreground"
+                          }`}
+                        >
+                          {s === "active" ? "Active Tables" : s.charAt(0).toUpperCase() + s.slice(1)}
+                          {counts[s] !== undefined ? (
+                            <span className="ml-1 opacity-80">({counts[s]})</span>
+                          ) : null}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* Historical order filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 pt-3 border-t border-border/70">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                    Date range
+                    <select
+                      value={dateRange}
+                      onChange={(event) => setDateRange(event.target.value as OrderDateRange)}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="all">All dates</option>
+                      <option value="today">Today</option>
+                      <option value="yesterday">Yesterday</option>
+                      <option value="7days">Last 7 days</option>
+                      <option value="30days">Last 30 days</option>
+                      <option value="custom">Custom range</option>
+                    </select>
+                  </label>
+
+                  {dateRange === "custom" && (
+                    <>
+                      <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                        From
+                        <input
+                          type="date"
+                          value={dateFrom}
+                          max={dateTo || undefined}
+                          onChange={(event) => setDateFrom(event.target.value)}
+                          className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                        To
+                        <input
+                          type="date"
+                          value={dateTo}
+                          min={dateFrom || undefined}
+                          onChange={(event) => setDateTo(event.target.value)}
+                          className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                    Table
+                    <select
+                      value={tableFilter}
+                      onChange={(event) => setTableFilter(event.target.value)}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="all">All tables</option>
+                      {tableOptions.map((tableNumber) => (
+                        <option key={tableNumber} value={tableNumber}>Table {tableNumber}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+                    Payment
+                    <select
+                      value={paymentFilter}
+                      onChange={(event) => setPaymentFilter(event.target.value as "all" | "paid" | "unpaid")}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="all">Paid & unpaid</option>
+                      <option value="paid">Paid</option>
+                      <option value="unpaid">Unpaid</option>
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground sm:col-span-2 xl:col-span-1">
+                    Search orders
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="Order, guest, phone, or item"
+                      className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Grouped Table List */}
       <div className="space-y-6">
@@ -1556,6 +1650,26 @@ export default function OrdersPage() {
           fetchSessions();
           fetchPrinterStatus();
         }}
+      />
+
+      <ManualOrderDialog
+        open={manualOrderOpen}
+        onOpenChange={setManualOrderOpen}
+        activeSessions={activeSessions}
+        existingTableNumbers={tableOptions}
+        printerStatus={printerStatus}
+        onCompleted={() => {
+          fetchOrders();
+          fetchSessions();
+          fetchPrinterStatus();
+        }}
+        onOpenBillPreview={(sessionId, tableNumber) =>
+          setPrintPreviewTarget({
+            type: "INVOICE",
+            sessionId,
+            tableNumber,
+          })
+        }
       />
 
       {/* Payment Method & Generate Bill Dialog */}

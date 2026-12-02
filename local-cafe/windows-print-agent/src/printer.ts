@@ -327,11 +327,15 @@ export class WindowsThermalPrinter {
         ok?: boolean;
         error?: string;
         printerName?: string;
-      }>(args, 15000);
+      }>(args, 25000);
 
       if (!res.ok) {
         const msg = res.error || "Windows spooler rejected ESC/POS payload";
-        const code = /offline/i.test(msg) ? "OFFLINE" : /not found/i.test(msg) ? "NO_PRINTER" : "SPOOL_FAILED";
+        const code = /offline|disconnected|paused|paper/i.test(msg)
+          ? "OFFLINE"
+          : /not found/i.test(msg)
+          ? "NO_PRINTER"
+          : "SPOOL_FAILED";
         throw new PrinterError(msg, code);
       }
 

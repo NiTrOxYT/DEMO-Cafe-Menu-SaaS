@@ -21,6 +21,7 @@ import { deductOrderRawMaterials, reverseOrderRawMaterials } from "./rawMaterial
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
 import { createRateLimiter } from "../lib/security.js";
 import { enqueueOrderKotJob } from "../lib/kotQueue.js";
+import { isAnyPrinterOnlineNow } from "../lib/printerClient.js";
 
 const router = Router();
 
@@ -314,6 +315,12 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
             AND ir.is_superseded = FALSE
             AND ir.created_at >= o.created_at
         ) AS bill_generated,
+        lkj.kot_job_id,
+        lkj.kot_print_status,
+        lkj.kot_print_error,
+        lbj.bill_job_id,
+        lbj.bill_print_status,
+        lbj.bill_print_error,
         o.created_at,
         COALESCE(
           json_agg(
@@ -327,6 +334,8 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
               'variations', oi.variations,
               'special_instructions', oi.special_instructions,
               'kot_id', koi.kot_id,
+              'kot_status', kr.status,
+              'kot_number', kr.kot_number,
               'created_at', oi.created_at
             )
           ) FILTER (WHERE oi.id IS NOT NULL),
@@ -337,7 +346,37 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
       LEFT JOIN table_sessions s ON o.session_id = s.id
       LEFT JOIN order_items oi ON o.id = oi.order_id
       LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
-      GROUP BY o.id, m.guest_name, s.status, s.is_paid
+      LEFT JOIN kot_records kr ON koi.kot_id = kr.id
+      LEFT JOIN LATERAL (
+        SELECT pj.id AS kot_job_id, pj.status AS kot_print_status, pj.error_message AS kot_print_error
+        FROM print_jobs pj
+        WHERE pj.print_type = 'KOT'
+          AND (
+            pj.order_id = o.id
+            OR pj.kot_id IN (
+              SELECT DISTINCT koi2.kot_id
+              FROM order_items oi2
+              JOIN kot_order_items koi2 ON koi2.order_item_id = oi2.id
+              WHERE oi2.order_id = o.id
+            )
+          )
+        ORDER BY pj.id DESC
+        LIMIT 1
+      ) lkj ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT pj.id AS bill_job_id, pj.status AS bill_print_status, pj.error_message AS bill_print_error
+        FROM print_jobs pj
+        JOIN invoice_records ir2 ON ir2.id = pj.invoice_id
+        WHERE pj.session_id = o.session_id
+          AND pj.print_type = 'INVOICE'
+          AND ir2.is_superseded = FALSE
+        ORDER BY pj.id DESC
+        LIMIT 1
+      ) lbj ON TRUE
+      GROUP BY
+        o.id, m.guest_name, s.status, s.is_paid,
+        lkj.kot_job_id, lkj.kot_print_status, lkj.kot_print_error,
+        lbj.bill_job_id, lbj.bill_print_status, lbj.bill_print_error
       ORDER BY o.created_at DESC
     `);
 
@@ -1252,13 +1291,30 @@ router.patch("/orders/:id/status", requirePermission("orders"), async (req: Requ
       const order = result.rows[0];
 
       // Automatically enqueue Kitchen Order Ticket (KOT) when order reaches "accepted"
+      let autoKot: {
+        kotNumber?: string;
+        jobId?: number;
+        status?: string;
+        errorMessage?: string | null;
+        printerOnline?: boolean;
+      } | null = null;
       if (status === "accepted") {
         try {
           const settingsRes = await query(
             "SELECT auto_print_kot FROM restaurant_settings LIMIT 1"
           );
           if (settingsRes.rows[0]?.auto_print_kot !== false) {
-            await enqueueOrderKotJob(id, { auto: true });
+            const kotRes = await enqueueOrderKotJob(id, { auto: true });
+            if (!kotRes.skipped) {
+              const printerOnline = await isAnyPrinterOnlineNow();
+              autoKot = {
+                kotNumber: kotRes.kot.kot_number,
+                jobId: kotRes.printJob.id,
+                status: kotRes.printJob.status,
+                errorMessage: kotRes.printJob.error_message || null,
+                printerOnline,
+              };
+            }
           }
         } catch (kotErr: any) {
           console.error("[auto-kot] Failed to queue KOT for order", id, kotErr?.message || kotErr);
@@ -1268,7 +1324,7 @@ router.patch("/orders/:id/status", requirePermission("orders"), async (req: Requ
       // Broadcast status change over Socket.IO to admin and session room
       broadcastOrderStatusChanged(id, status, order.is_active, order.is_paid, order.session_id);
 
-      res.json(order);
+      res.json(autoKot ? { ...order, autoKot } : order);
     } catch (err: any) {
       await client.query("ROLLBACK");
       throw err;

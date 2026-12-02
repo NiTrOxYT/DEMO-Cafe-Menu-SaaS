@@ -9,6 +9,8 @@ import {
   payTableSession,
   closeTableSession,
   finishTableSession,
+  generateSessionBill,
+  retryPrintJob,
   getPrinterStatus,
   PrinterStatusResponse,
   ActiveTableSessionSummary,
@@ -198,6 +200,7 @@ export default function OrdersPage() {
     unresolvedOrders: Order[];
   } | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<number | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<number | null>(null);
   const [filter, setFilter] = useState<string>("active");
   const [dateRange, setDateRange] = useState<OrderDateRange>("all");
   const [dateFrom, setDateFrom] = useState("");
@@ -322,18 +325,47 @@ export default function OrdersPage() {
     try {
       setPayingSessionId(sessionId);
       await payTableSession(sessionId, { paymentMethod, discount: extraDiscount });
-      toast({
-        title: `Table ${tableNumber} Marked Paid (${paymentMethod})`,
-        description: `Collected ${formatINR(finalCollected)}. Opening customer bill preview...`,
-      });
+
+      let billRes: Awaited<ReturnType<typeof generateSessionBill>> | null = null;
+      let billErrorMsg: string | null = null;
+      try {
+        billRes = await generateSessionBill(sessionId, false);
+      } catch (billErr: any) {
+        billErrorMsg = billErr?.message || "Failed to trigger bill print";
+      }
+
       setPayModal(null);
       fetchSessions();
       fetchOrders();
-      setPrintPreviewTarget({
-        type: "INVOICE",
-        sessionId,
-        tableNumber,
-      });
+
+      const jobStatus = billRes?.printJob?.status;
+      const isOnline = billRes?.printerOnline ?? Boolean(printerStatus?.serviceOnline && printerStatus?.printer?.online);
+
+      if (billRes && jobStatus === "PRINTED") {
+        toast({
+          title: `Table ${tableNumber} Paid & Bill Printed (${paymentMethod})`,
+          description: `Collected ${formatINR(finalCollected)} • ${billRes.invoice.invoice_number} sent to thermal printer.`,
+        });
+      } else if (billErrorMsg || jobStatus === "FAILED" || !isOnline) {
+        toast({
+          variant: jobStatus === "FAILED" || billErrorMsg ? "destructive" : "default",
+          title: `Table ${tableNumber} Marked Paid (${paymentMethod})`,
+          description:
+            billErrorMsg ||
+            billRes?.printJob?.error_message ||
+            "Printer offline — opening 80mm bill preview for Browser print.",
+        });
+        setPrintPreviewTarget({
+          type: "INVOICE",
+          sessionId,
+          tableNumber,
+        });
+      } else {
+        toast({
+          title: `Table ${tableNumber} Paid & Printing Bill (${paymentMethod})`,
+          description: `Collected ${formatINR(finalCollected)} • Printing ${billRes?.invoice?.invoice_number || "customer bill"}...`,
+        });
+      }
     } catch (err: any) {
       toast({
         variant: "destructive",
@@ -430,7 +462,27 @@ export default function OrdersPage() {
   async function updateOrderStatus(id: number, status: string) {
     try {
       setUpdatingOrderId(id);
-      await apiUpdateOrderStatus(id, status);
+      const updated = await apiUpdateOrderStatus(id, status);
+      if (status === "accepted" && updated?.autoKot) {
+        const kot = updated.autoKot;
+        if (kot.status === "FAILED") {
+          toast({
+            variant: "destructive",
+            title: `Order #${id} Accepted — KOT Print Failed`,
+            description: kot.errorMessage || "Check thermal printer or retry from the order card.",
+          });
+        } else if (kot.status === "PRINTED") {
+          toast({
+            title: `Order #${id} Accepted & KOT Printed`,
+            description: `${kot.kotNumber || "KOT"} printed to 80mm thermal printer.`,
+          });
+        } else if (kot.printerOnline === false) {
+          toast({
+            title: `Order #${id} Accepted — KOT Queued`,
+            description: "Windows print agent/printer offline — KOT queued for printing.",
+          });
+        }
+      }
       fetchOrders();
       fetchSessions();
     } catch (err: any) {
@@ -441,6 +493,33 @@ export default function OrdersPage() {
       });
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleRetryKotJob(jobId: number, orderId: number) {
+    try {
+      setRetryingJobId(jobId);
+      const res = await retryPrintJob(jobId);
+      toast({
+        variant: res.printJob.status === "FAILED" ? "destructive" : "default",
+        title:
+          res.printJob.status === "PRINTED"
+            ? `Order #${orderId} KOT Printed`
+            : `Order #${orderId} KOT ${res.printJob.status}`,
+        description:
+          res.printJob.status === "PRINTED"
+            ? "Sent to 80mm thermal printer."
+            : res.printJob.error_message || "Retrying KOT print...",
+      });
+      fetchOrders();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Retry failed",
+        description: err.message,
+      });
+    } finally {
+      setRetryingJobId(null);
     }
   }
 
@@ -1251,45 +1330,87 @@ export default function OrdersPage() {
                             const items = order.order_items ?? [];
                             const unprintedCount = items.filter((it) => !it.kot_id).length;
                             const hasPrinted = items.some((it) => Boolean(it.kot_id));
+                            const kotPrintStatus =
+                              order.kot_print_status ||
+                              items.find((it) => it.kot_status)?.kot_status ||
+                              (hasPrinted ? "PENDING" : null);
                             const orderTable = String(order.table_number || order.table_id || group.tableNumber);
+
+                            const statusLabel =
+                              unprintedCount > 0
+                                ? hasPrinted
+                                  ? `${unprintedCount} new item(s) unprinted`
+                                  : "KOT not printed"
+                                : kotPrintStatus === "PRINTED"
+                                ? "KOT Printed"
+                                : kotPrintStatus === "FAILED"
+                                ? `KOT Print Failed${order.kot_print_error ? `: ${order.kot_print_error}` : ""}`
+                                : kotPrintStatus === "UNCERTAIN"
+                                ? "Verify KOT physical print"
+                                : kotPrintStatus === "PROCESSING"
+                                ? "KOT Sending to printer..."
+                                : "KOT Queued for printer...";
+
+                            const statusToneClass =
+                              unprintedCount === 0 && kotPrintStatus === "PRINTED"
+                                ? "text-emerald-700 font-medium"
+                                : unprintedCount === 0 && kotPrintStatus === "FAILED"
+                                ? "text-rose-700 font-medium"
+                                : unprintedCount === 0 && (kotPrintStatus === "PENDING" || kotPrintStatus === "PROCESSING" || kotPrintStatus === "UNCERTAIN")
+                                ? "text-amber-700 font-medium"
+                                : "text-muted-foreground";
 
                             return (
                               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
-                                <span className="text-[11px] text-muted-foreground">
-                                  {unprintedCount > 0
-                                    ? hasPrinted
-                                      ? `${unprintedCount} new item(s) unprinted`
-                                      : "KOT not printed"
-                                    : "KOT Printed"}
+                                <span className={`text-[11px] truncate ${statusToneClass}`} title={statusLabel}>
+                                  {statusLabel}
                                 </span>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() =>
-                                    setPrintPreviewTarget({
-                                      type: "KOT",
-                                      orderId: order.id,
-                                      tableNumber: orderTable,
-                                    })
-                                  }
-                                  className={`h-7 px-2.5 text-[11px] font-semibold ${
-                                    unprintedCount > 0
-                                      ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-                                      : "border-stone-200 text-stone-700 hover:bg-stone-100"
-                                  }`}
-                                >
-                                  {unprintedCount > 0 ? (
-                                    <>
-                                      <ChefHat size={12} className="mr-1" />
-                                      {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
-                                    </>
-                                  ) : (
-                                    <>
-                                      <RotateCcw size={11} className="mr-1" />
-                                      Reprint KOT
-                                    </>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {unprintedCount === 0 && kotPrintStatus === "FAILED" && order.kot_job_id && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={retryingJobId === order.kot_job_id}
+                                      onClick={() => handleRetryKotJob(order.kot_job_id!, order.id)}
+                                      className="h-7 px-2.5 text-[11px] font-semibold border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                                    >
+                                      {retryingJobId === order.kot_job_id ? (
+                                        <Loader2 size={11} className="mr-1 animate-spin" />
+                                      ) : (
+                                        <RefreshCw size={11} className="mr-1" />
+                                      )}
+                                      Retry Print
+                                    </Button>
                                   )}
-                                </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      setPrintPreviewTarget({
+                                        type: "KOT",
+                                        orderId: order.id,
+                                        tableNumber: orderTable,
+                                      })
+                                    }
+                                    className={`h-7 px-2.5 text-[11px] font-semibold ${
+                                      unprintedCount > 0
+                                        ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                                        : "border-stone-200 text-stone-700 hover:bg-stone-100"
+                                    }`}
+                                  >
+                                    {unprintedCount > 0 ? (
+                                      <>
+                                        <ChefHat size={12} className="mr-1" />
+                                        {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <RotateCcw size={11} className="mr-1" />
+                                        {kotPrintStatus === "PRINTED" ? "Reprint KOT" : "Preview / Print"}
+                                      </>
+                                    )}
+                                  </Button>
+                                </div>
                               </div>
                             );
                           })()}
@@ -1562,7 +1683,7 @@ export default function OrdersPage() {
               ) : (
                 <>
                   <Receipt size={13} className="mr-1.5" />
-                  Confirm Paid & Show Bill
+                  Confirm Paid & Print Bill
                 </>
               )}
             </Button>

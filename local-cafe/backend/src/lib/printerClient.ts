@@ -2,6 +2,44 @@ import { query } from "../db/index.js";
 import { broadcastPrintJobUpdated } from "../socket.js";
 
 const jobWaiters = new Set<() => void>();
+const jobSettlementWaiters = new Map<number, Set<(job: any) => void>>();
+
+function notifyJobSettlement(job: any): void {
+  if (!job?.id) return;
+  const listeners = jobSettlementWaiters.get(job.id);
+  if (!listeners || listeners.size === 0) return;
+  if (job.status !== "PENDING" || job.error_message || job.next_retry_at) {
+    const callbacks = Array.from(listeners);
+    jobSettlementWaiters.delete(job.id);
+    for (const cb of callbacks) cb(job);
+  }
+}
+
+export function waitForJobSettlement(jobId: number, timeoutMs = 4500): Promise<any | null> {
+  if (timeoutMs <= 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (job: any | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const set = jobSettlementWaiters.get(jobId);
+      if (set) {
+        set.delete(onSettled);
+        if (set.size === 0) jobSettlementWaiters.delete(jobId);
+      }
+      resolve(job);
+    };
+    const onSettled = (job: any) => finish(job);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    let set = jobSettlementWaiters.get(jobId);
+    if (!set) {
+      set = new Set();
+      jobSettlementWaiters.set(jobId, set);
+    }
+    set.add(onSettled);
+  });
+}
 
 export function notifyPrintAgentJobReady(): void {
   if (jobWaiters.size === 0) return;
@@ -125,6 +163,35 @@ export async function hasRegisteredOutboundAgents(): Promise<boolean> {
   }
 }
 
+export async function hasLiveOnlineOutboundAgent(): Promise<boolean> {
+  try {
+    const res = await query(
+      `SELECT EXISTS(
+         SELECT 1
+         FROM print_agents
+         WHERE is_active = TRUE
+           AND printer_online = TRUE
+           AND last_heartbeat_at IS NOT NULL
+           AND last_heartbeat_at > NOW() - INTERVAL '45 seconds'
+       ) AS exists`,
+    );
+    return Boolean(res.rows[0]?.exists);
+  } catch {
+    return false;
+  }
+}
+
+export async function isAnyPrinterOnlineNow(): Promise<boolean> {
+  if (await hasLiveOnlineOutboundAgent()) {
+    return true;
+  }
+  if (process.env.DISABLE_LEGACY_PRINTER_PUSH === "true" || (await hasRegisteredOutboundAgents())) {
+    return false;
+  }
+  const legacy = await fetchPrinterStatus();
+  return Boolean(legacy.serviceOnline && legacy.printer?.online);
+}
+
 export async function dispatchPrintJob(jobRow: {
   id: number;
   print_type: "KOT" | "INVOICE" | "TEST" | "CALIBRATION";
@@ -144,9 +211,23 @@ export async function dispatchPrintJob(jobRow: {
   printedAt?: string | null;
 }> {
   // When an outbound Windows Print Agent is registered (recommended for cloud-hosted Docker + café PC),
-  // keep the job PENDING in PostgreSQL for the agent's HTTPS poller instead of pushing to host.docker.internal.
+  // wake the agent poller and briefly await real spooler confirmation if a live printer is connected.
   if (process.env.DISABLE_LEGACY_PRINTER_PUSH === "true" || (await hasRegisteredOutboundAgents())) {
+    const liveOnline = await hasLiveOnlineOutboundAgent();
+    const waitPromise = liveOnline ? waitForJobSettlement(jobRow.id, 4500) : null;
     notifyPrintAgentJobReady();
+    if (waitPromise) {
+      const settled = await waitPromise;
+      if (settled) {
+        return {
+          status: settled.status,
+          printerName: settled.printer_name || jobRow.printer_name,
+          errorMessage: settled.error_message || null,
+          retryCount: settled.retry_count ?? 0,
+          printedAt: settled.printed_at || null,
+        };
+      }
+    }
     return {
       status: "PENDING",
       printerName: jobRow.printer_name,
@@ -221,9 +302,17 @@ export async function applyJobStatusToDb(
 ) {
   const updated = await query(
     `UPDATE print_jobs
-     SET status = $1,
+     SET status = CASE
+           WHEN print_jobs.status = 'PRINTED' THEN print_jobs.status
+           WHEN $1 = 'PENDING' AND $3 IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.status
+           ELSE $1
+         END,
          printer_name = COALESCE($2, printer_name),
-         error_message = $3,
+         error_message = CASE
+           WHEN print_jobs.status = 'PRINTED' THEN print_jobs.error_message
+           WHEN $1 = 'PENDING' AND $3 IS NULL AND $5::timestamptz IS NULL AND print_jobs.status <> 'PENDING' THEN print_jobs.error_message
+           ELSE $3
+         END,
          retry_count = COALESCE($4, retry_count),
          next_retry_at = $5::timestamptz,
          uncertain_reason = CASE WHEN $1 = 'UNCERTAIN' THEN COALESCE($6, uncertain_reason) WHEN $1 = 'PRINTED' THEN NULL ELSE uncertain_reason END,
@@ -246,13 +335,14 @@ export async function applyJobStatusToDb(
   if (job?.kot_id) {
     await query(
       `UPDATE kot_records SET status = $1 WHERE id = $2 AND is_reprint = FALSE`,
-      [result.status, job.kot_id]
+      [job.status, job.kot_id]
     );
   }
   if (job) {
-    if (result.status === "PENDING") {
+    if (job.status === "PENDING" && !job.error_message && !job.next_retry_at) {
       notifyPrintAgentJobReady();
     }
+    notifyJobSettlement(job);
     broadcastPrintJobUpdated(job);
   }
   return job;

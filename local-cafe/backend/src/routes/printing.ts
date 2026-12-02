@@ -20,6 +20,9 @@ import {
   syncPendingPrintJobs,
   reconcileStaleProcessingJobs,
   hasRegisteredOutboundAgents,
+  hasLiveOnlineOutboundAgent,
+  isAnyPrinterOnlineNow,
+  waitForJobSettlement,
 } from "../lib/printerClient.js";
 
 const router = Router();
@@ -1272,11 +1275,13 @@ router.post("/sessions/:id/bill", requirePermission("printers", "orders"), async
     },
   });
   const finalJob = await applyJobStatusToDb(printJobToDispatch.id, dispatchResult);
+  const printerOnline = await isAnyPrinterOnlineNow();
 
   res.status(finalJob.status === "PRINTED" ? 200 : 202).json({
     invoice: targetInvoice,
     printJob: finalJob,
     alreadyGenerated,
+    printerOnline,
   });
 });
 
@@ -1422,13 +1427,17 @@ router.post("/print-jobs/:id/retry", requirePermission("printers", "orders"), as
     );
 
     if (await hasRegisteredOutboundAgents()) {
+      const liveOnline = await hasLiveOnlineOutboundAgent();
+      const waitPromise = liveOnline ? waitForJobSettlement(jobId, 4500) : null;
       const refreshed = await applyJobStatusToDb(jobId, {
         status: "PENDING",
         printerName: job.printer_name || null,
         errorMessage: null,
         nextRetryAt: null,
       });
-      res.status(202).json({ printJob: refreshed });
+      const settled = waitPromise ? await waitPromise : null;
+      const finalJob = settled || refreshed;
+      res.status(finalJob.status === "PRINTED" ? 200 : 202).json({ printJob: finalJob });
       return;
     }
 

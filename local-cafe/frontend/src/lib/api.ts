@@ -65,6 +65,8 @@ export interface OrderItem {
   variations?: any;
   special_instructions?: string | null;
   kot_id?: number | null;
+  kot_status?: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN" | null;
+  kot_number?: string | null;
 }
 
 export interface Order {
@@ -95,6 +97,19 @@ export interface Order {
   session_status?: string | null;
   session_is_paid?: boolean;
   bill_generated?: boolean;
+  kot_job_id?: number | null;
+  kot_print_status?: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN" | null;
+  kot_print_error?: string | null;
+  bill_job_id?: number | null;
+  bill_print_status?: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN" | null;
+  bill_print_error?: string | null;
+  autoKot?: {
+    kotNumber?: string;
+    jobId?: number;
+    status?: string;
+    errorMessage?: string | null;
+    printerOnline?: boolean;
+  } | null;
   guest_member_id?: number | null;
   guest_name?: string;
   is_mine?: boolean;
@@ -1603,6 +1618,7 @@ export async function generateSessionBill(
   printJob: PrintJobRecord | null;
   alreadyGenerated?: boolean;
   message?: string;
+  printerOnline?: boolean;
 }> {
   return request(`/api/sessions/${sessionId}/bill`, {
     method: "POST",

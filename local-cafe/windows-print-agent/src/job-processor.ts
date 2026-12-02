@@ -177,7 +177,22 @@ export class JobProcessor {
       const escposBytes = this.buildEscPosPayload(job, remoteSettings);
       this.retryManager.setInFlight(job.id, job.idempotencyKey, targetPrinter || null, "SPOOLING");
 
-      const spoolResult = await this.printer.sendRawBytes(targetPrinter, escposBytes);
+      let spoolResult: { printerName: string };
+      try {
+        spoolResult = await this.printer.sendRawBytes(targetPrinter, escposBytes);
+      } catch (firstErr: any) {
+        // One-shot immediate local recovery if USB spooler hiccuped before delivery (never on OFFLINE/NO_PRINTER)
+        if (firstErr instanceof PrinterError && firstErr.code === "SPOOL_FAILED") {
+          this.logger.warn("Transient spooler hiccup detected before delivery; retrying immediately once", {
+            jobId: job.id,
+            error: firstErr.message,
+          });
+          await new Promise((r) => setTimeout(r, 250));
+          spoolResult = await this.printer.sendRawBytes(targetPrinter, escposBytes);
+        } else {
+          throw firstErr;
+        }
+      }
 
       // Hardware spool succeeded: record SPOOLED immediately so network drops never cause a reprint
       this.retryManager.setInFlight(job.id, job.idempotencyKey, spoolResult.printerName, "SPOOLED");

@@ -15,7 +15,7 @@ import {
 } from "../src/escpos-formatter.js";
 import type { AgentConfig } from "../src/config.js";
 import type { BackendApiClient, ClaimedPrintJob } from "../src/api-client.js";
-import type { WindowsThermalPrinter } from "../src/printer.js";
+import { PrinterError, type WindowsThermalPrinter } from "../src/printer.js";
 
 function makeTempConfig(baseDir: string): AgentConfig {
   return {
@@ -360,6 +360,65 @@ test("Offline printer schedules exponential retry PENDING then FAILED at maxRetr
     await processor.processJob({ ...baseJob, retryCount: 1 });
     assert.equal(statusReports[1].payload.status, "FAILED");
     assert.equal(statusReports[1].payload.retryCount, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("JobProcessor recovers in one shot from transient SPOOL_FAILED without backend retry delay", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "print-agent-oneshot-"));
+  try {
+    const cfg = makeTempConfig(tmpDir);
+    const logDir = path.join(tmpDir, "logs");
+    const logger = new AgentLogger({ logDir, level: "error", secrets: [cfg.agentToken] });
+    const retryManager = new RetryManager(logDir, cfg.maxRetries, 10, 100);
+
+    let attempts = 0;
+    const statusReports: any[] = [];
+    const flakyThenOkPrinter = {
+      sendRawBytes: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new PrinterError("Windows spooler transient USB hiccup", "SPOOL_FAILED");
+        }
+        return { printerName: "POS80" };
+      },
+    } as unknown as WindowsThermalPrinter;
+
+    const mockApi = {
+      reportJobStatus: async (jobId: number, payload: any) => {
+        statusReports.push({ jobId, payload });
+      },
+    } as unknown as BackendApiClient;
+
+    const processor = new JobProcessor(cfg, mockApi, flakyThenOkPrinter, retryManager, logger);
+    await processor.processJob({
+      id: 404,
+      idempotencyKey: "test-404",
+      printType: "INVOICE",
+      isReprint: false,
+      orderId: null,
+      sessionId: 88,
+      tableNumber: "T-01",
+      printerName: "POS80",
+      retryCount: 0,
+      escposPayload: null,
+      previewText: null,
+      payloadJson: {
+        type: "CUSTOMER_BILL",
+        invoiceNumber: "INV-00404",
+        tableNumber: "T-01",
+        items: [{ itemName: "Cappuccino", quantity: 1, unitPrice: 150, lineTotal: 150 }],
+        subtotal: 150,
+        grandTotal: 150,
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    assert.equal(attempts, 2);
+    assert.equal(statusReports.length, 1);
+    assert.equal(statusReports[0].payload.status, "PRINTED");
+    assert.equal(statusReports[0].payload.printerName, "POS80");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -1,10 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from "react";
-import {
-  buildOrderNetRevenueMap,
-  isCancelledOrder,
-  isClosedUnpaidOrder,
-  isRevenueOrder,
-} from "@/lib/analytics/revenue";
+import { calculateDaySellTotal } from "@/lib/analytics/revenue";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
   useListOrders,
@@ -809,16 +804,10 @@ export default function OrdersPage() {
   ).length;
 
   const todayDateKey = getIndiaDateKey(new Date());
-  const netRevenueMap = useMemo(() => buildOrderNetRevenueMap(orders as any[]), [orders]);
-  const todayRevenue = orders
-    .filter(
-      (o) =>
-        !isCancelledOrder(o as any) &&
-        !isClosedUnpaidOrder(o as any) &&
-        isRevenueOrder(o as any) &&
-        getIndiaDateKey(o.created_at) === todayDateKey,
-    )
-    .reduce((sum, o) => sum + (netRevenueMap.get(o.id) ?? Number(o.total || 0)), 0);
+  const todaySell = calculateDaySellTotal(
+    orders as any[],
+    (o) => getIndiaDateKey(o.created_at || "") === todayDateKey,
+  );
 
   return (
     <div ref={ordersScopeRef} className="space-y-6">
@@ -937,9 +926,9 @@ export default function OrdersPage() {
         </div>
 
         <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
-          <p className="text-xs font-medium text-[#5E544B]">Today&apos;s Revenue</p>
+          <p className="text-xs font-medium text-[#5E544B]">Today&apos;s Sell</p>
           <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-foreground">
-            ₹{Math.round(todayRevenue).toLocaleString("en-IN")}
+            ₹{Math.round(todaySell).toLocaleString("en-IN")}
           </p>
         </div>
       </div>

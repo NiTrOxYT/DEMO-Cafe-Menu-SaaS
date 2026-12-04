@@ -6,6 +6,18 @@ export function getOrderTotal(order: Order): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Sums Total Bill across all non-cancelled orders (paid + unpaid) matching a day predicate.
+ */
+export function calculateDaySellTotal(
+  orders: Order[],
+  isTargetDay: (order: Order) => boolean
+): number {
+  return orders
+    .filter((o) => !isCancelledOrder(o) && isTargetDay(o))
+    .reduce((sum, o) => sum + Math.max(0, getOrderTotal(o)), 0);
+}
+
 export function isOrderPaid(order: Order): boolean {
   return order.is_paid === true || order.session_is_paid === true;
 }

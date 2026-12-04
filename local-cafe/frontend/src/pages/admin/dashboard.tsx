@@ -4,10 +4,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isLiveSessionOrder } from "@/lib/api";
 import {
-  buildOrderNetRevenueMap,
+  calculateDaySellTotal,
   isCancelledOrder,
-  isClosedUnpaidOrder,
-  isRevenueOrder,
 } from "@/lib/analytics/revenue";
 import { getIndiaDateParts, isSameDay as isSameCafeDay, makeIndiaDate } from "@/lib/analytics/date-utils";
 import {
@@ -663,7 +661,6 @@ export default function AdminDashboard() {
   const now = new Date();
   const { year: istYear, month: istMonth, day: istDay } = getIndiaDateParts(now);
   const yesterday = makeIndiaDate(istYear, istMonth, istDay - 1, false);
-  const netRevenueMap = buildOrderNetRevenueMap(orders as any[]);
 
   const pendingOrders = orders.filter(
     (o) => isLiveSessionOrder(o) && o.status === "pending",
@@ -671,28 +668,24 @@ export default function AdminDashboard() {
   const activeOrders = orders.filter(
     (o) => isLiveSessionOrder(o) && !["completed", "cancelled"].includes(o.status || ""),
   ).length;
-  const validOrders = (orders as any[]).filter(
-    (o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o),
-  );
+  const validOrders = (orders as any[]).filter((o) => !isCancelledOrder(o));
   const todayOrders = validOrders.filter((o) =>
     isSameCafeDay(new Date(o.created_at), now),
   );
-  const todayPaidOrders = todayOrders.filter((o) => isRevenueOrder(o));
-  const todayRevenue = todayPaidOrders.reduce(
-    (s: number, o: any) => s + (netRevenueMap.get(o.id) ?? Number(o.total ?? 0)),
-    0,
+  const todaySell = calculateDaySellTotal(validOrders, (o) =>
+    isSameCafeDay(new Date(o.created_at || ""), now),
   );
-  const yesterdayRevenue = validOrders
-    .filter((o) => isSameCafeDay(new Date(o.created_at), yesterday) && isRevenueOrder(o))
-    .reduce((s: number, o: any) => s + (netRevenueMap.get(o.id) ?? Number(o.total ?? 0)), 0);
+  const yesterdaySell = calculateDaySellTotal(validOrders, (o) =>
+    isSameCafeDay(new Date(o.created_at || ""), yesterday),
+  );
   const revenueDelta =
-    yesterdayRevenue > 0
-      ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100
-      : todayRevenue > 0
+    yesterdaySell > 0
+      ? ((todaySell - yesterdaySell) / yesterdaySell) * 100
+      : todaySell > 0
         ? 100
         : 0;
-  const avgOrderToday = todayPaidOrders.length
-    ? todayRevenue / todayPaidOrders.length
+  const avgOrderToday = todayOrders.length
+    ? todaySell / todayOrders.length
     : 0;
 
   const ALL_NAV_ITEMS: { tab: NavTab; label: string; icon: React.ReactNode }[] = [
@@ -833,8 +826,8 @@ export default function AdminDashboard() {
             <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <OverviewMetricTile
                 icon={<BadgeIndianRupee className="h-5 w-5" />}
-                label="Today's revenue"
-                value={formatCurrency(todayRevenue)}
+                label="Today's Sell"
+                value={formatCurrency(todaySell)}
                 detail={`${todayOrders.length} orders today`}
               />
               <OverviewMetricTile

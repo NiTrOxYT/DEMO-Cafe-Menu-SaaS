@@ -806,7 +806,7 @@ router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async 
         String(session.table_number),
         orderIds.length === 1 ? orderIds[0] : null,
         createdKot.id,
-        `kot-orig-${createdKot.id}`,
+        `kot-orig-${createdKot.id}-${crypto.randomUUID()}`,
         rendered.escposBase64,
         rendered.previewText,
       ]
@@ -1241,7 +1241,7 @@ router.post("/sessions/:id/bill", requirePermission("printers", "orders"), async
           String(session.table_number),
           targetInvoice.id,
           settings.selected_printer_name || null,
-          `inv-orig-${targetInvoice.id}`,
+          `inv-orig-${targetInvoice.id}-${crypto.randomUUID()}`,
           rendered.escposBase64,
           rendered.previewText,
           JSON.stringify(billPayload),

@@ -1,12 +1,12 @@
 import { Order, CustomerStats } from "./types";
-import { isCancelledOrder } from "./revenue";
+import { isCancelledOrder, isClosedUnpaidOrder } from "./revenue";
 
 export function calculateCustomerStats(orders: Order[]): CustomerStats {
   const customerCounts: Record<string, number> = {};
   let anonymousCount = 0;
 
-  // Only count non-cancelled orders for customer metrics
-  const validOrders = orders.filter((o) => !isCancelledOrder(o));
+  // Only count valid non-cancelled, non-abandoned orders for customer metrics
+  const validOrders = orders.filter((o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o));
 
   validOrders.forEach((order) => {
     const rawName = order.customer_name || order.customerName || "";

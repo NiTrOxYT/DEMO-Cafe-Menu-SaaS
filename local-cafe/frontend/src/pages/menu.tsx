@@ -1395,8 +1395,10 @@ export default function MenuPage() {
 
   const rawItems = useMemo(() => {
     if (!Array.isArray(menuItems)) return [];
-    // Only items mapped to an active/valid category
-    return (menuItems as MenuItem[]).filter((item) => validCategoryIds.has(item.categoryId));
+    // Only items mapped to an active/valid non-walkin category and visible on QR menu
+    return (menuItems as MenuItem[]).filter(
+      (item) => validCategoryIds.has(item.categoryId) && !item.walkinOnly && !item.categoryWalkinOnly,
+    );
   }, [menuItems, validCategoryIds]);
 
   // Filtered menu items
@@ -1456,11 +1458,18 @@ export default function MenuPage() {
     return map;
   }, [sortedFiltered]);
 
+  const categoriesWithItems = useMemo(() => {
+    const visibleCatIds = new Set(
+      rawItems.filter((item) => item.available).map((item) => item.categoryId),
+    );
+    return sortedCategories.filter((c) => visibleCatIds.has(c.id));
+  }, [sortedCategories, rawItems]);
+
   // Category pill list including static mock fallback matching reference image
   const displayCategories = useMemo(() => [
     { id: null, name: "All", icon: "all" },
-    ...sortedCategories.map((c) => ({ id: c.id, name: c.name, icon: c.name.toLowerCase() })),
-  ], [sortedCategories]);
+    ...categoriesWithItems.map((c) => ({ id: c.id, name: c.name, icon: c.name.toLowerCase() })),
+  ], [categoriesWithItems]);
 
   const menuScopeRef = useRef<HTMLDivElement>(null);
   const heroPlayedRef = useRef(false);
@@ -1863,7 +1872,7 @@ export default function MenuPage() {
         {/* ==================================================== */}
         {/* 3. CATEGORY SCROLLER (Exact Match to Reference)      */}
         {/* ==================================================== */}
-        {sortedCategories.length > 0 && (
+        {categoriesWithItems.length > 0 && (
           <section id="category-scroller" className="space-y-2">
             <div
               ref={categoryBarRef}

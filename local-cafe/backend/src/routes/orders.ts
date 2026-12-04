@@ -39,6 +39,30 @@ async function isOrderStaff(req: Request): Promise<boolean> {
   return hasAnyPermission(admin, ["orders"]);
 }
 
+async function findWalkinOnlyItemsInOrder(client: any, items: any[]): Promise<string[]> {
+  const ids = items
+    .map((it: any) => Number(it.menuItemId || it.menu_item_id || 0))
+    .filter((id: number) => Number.isInteger(id) && id > 0);
+  const names = items
+    .map((it: any) => String(it.name || it.item_name || "").trim().toLowerCase())
+    .filter((n: string) => n.length > 0);
+
+  if (ids.length === 0 && names.length === 0) return [];
+
+  const res = await client.query(
+    `SELECT DISTINCT m.name
+     FROM menu_items m
+     JOIN categories c ON m.category_id = c.id
+     WHERE (m.walkin_only = TRUE OR c.walkin_only = TRUE)
+       AND (
+         ($1::int[] IS NOT NULL AND m.id = ANY($1::int[]))
+         OR ($2::text[] IS NOT NULL AND LOWER(TRIM(m.name)) = ANY($2::text[]))
+       )`,
+    [ids.length > 0 ? ids : null, names.length > 0 ? names : null],
+  );
+  return res.rows.map((r: any) => String(r.name));
+}
+
 /**
  * Resolves all menu items and quantities required for an order,
  * ensuring each item/component is consumed exactly once without double-counting.
@@ -309,6 +333,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         m.guest_name,
         s.status AS session_status,
         COALESCE(s.is_paid, false) AS session_is_paid,
+        COALESCE(s.manual_discount, 0) AS session_manual_discount,
         EXISTS (
           SELECT 1
           FROM invoice_records ir
@@ -375,7 +400,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         LIMIT 1
       ) lbj ON TRUE
       GROUP BY
-        o.id, m.guest_name, s.status, s.is_paid,
+        o.id, m.guest_name, s.status, s.is_paid, s.manual_discount,
         lkj.kot_job_id, lkj.kot_print_status, lkj.kot_print_error,
         lbj.bill_job_id, lbj.bill_print_status, lbj.bill_print_error
       ORDER BY o.created_at DESC
@@ -854,6 +879,16 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     }
 
     const isAdmin = await isOrderStaff(req);
+    if (!isAdmin) {
+      const blockedItems = await findWalkinOnlyItemsInOrder(client, items);
+      if (blockedItems.length > 0) {
+        res.status(403).json({
+          error: `Counter-only items cannot be ordered from QR menu: ${blockedItems.join(", ")}`,
+          code: "WALKIN_ONLY_ITEM",
+        });
+        return;
+      }
+    }
     let resolvedSessionId: number | null = null;
     let resolvedGuestMemberId: number | null = null;
     let resolvedTableNumber = tableNumber ? String(tableNumber).trim() : (tableId ? String(tableId).trim() : null);
@@ -1298,7 +1333,8 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
     const existingOrder = checkRes.rows[0];
 
     // Authorization: Admin OR matching order capability token OR table session member
-    let isAuthorized = (await isOrderStaff(req)) || verifyOrderAccessToken(orderToken, existingOrder.order_access_token_hash);
+    const isAdminStaff = await isOrderStaff(req);
+    let isAuthorized = isAdminStaff || verifyOrderAccessToken(orderToken, existingOrder.order_access_token_hash);
 
     if (!isAuthorized && guestToken && existingOrder.session_id) {
       const hash = hashGuestToken(guestToken);
@@ -1316,6 +1352,17 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
     if (!isAuthorized) {
       res.status(403).json({ error: "Access denied. Valid order or session credentials required." });
       return;
+    }
+
+    if (!isAdminStaff) {
+      const blockedItems = await findWalkinOnlyItemsInOrder(client, items);
+      if (blockedItems.length > 0) {
+        res.status(403).json({
+          error: `Counter-only items cannot be ordered from QR menu: ${blockedItems.join(", ")}`,
+          code: "WALKIN_ONLY_ITEM",
+        });
+        return;
+      }
     }
 
     await client.query("BEGIN");

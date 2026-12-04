@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
   Banknote,
+  CheckCircle2,
   ChefHat,
   Loader2,
   Minus,
@@ -44,14 +45,35 @@ interface CartEntry {
   specialInstructions?: string;
 }
 
+export interface ManualOrderTargetSession {
+  id: number;
+  tableNumber: string;
+  ordersCount: number;
+  totalAmount: number;
+  unservedOrdersCount: number;
+}
+
 interface ManualOrderDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   activeSessions: ActiveTableSessionSummary[];
   existingTableNumbers: string[];
   printerStatus: PrinterStatusResponse | null;
+  targetSession?: ManualOrderTargetSession | null;
   onCompleted: () => void;
   onOpenBillPreview: (sessionId: number, tableNumber: string) => void;
+}
+
+function formatTableLabel(tableNumber: string) {
+  const cleaned = String(tableNumber || "").trim();
+  if (!cleaned) return "Walk-in";
+  return /^\d+$/.test(cleaned) ? `Table ${cleaned}` : cleaned;
+}
+
+function formatShortTableLabel(tableNumber: string) {
+  const cleaned = String(tableNumber || "").trim();
+  if (!cleaned) return "Walk-in";
+  return /^\d+$/.test(cleaned) ? `T${cleaned}` : cleaned;
 }
 
 function formatINR(amount: number) {
@@ -70,6 +92,7 @@ export function ManualOrderDialog({
   activeSessions,
   existingTableNumbers,
   printerStatus,
+  targetSession = null,
   onCompleted,
   onOpenBillPreview,
 }: ManualOrderDialogProps) {
@@ -93,8 +116,29 @@ export function ManualOrderDialog({
   const [alsoPrintKotWithBill, setAlsoPrintKotWithBill] = useState(false);
 
   const [mobileTab, setMobileTab] = useState<"menu" | "ticket">("menu");
-  const [submittingAction, setSubmittingAction] = useState<"kot" | "bill" | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<"order" | "kot" | "served" | "pay_close" | "bill" | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Set<number>>(() => new Set());
+
+  useEffect(() => {
+    if (!open) return;
+    setCart([]);
+    setSearchTerm("");
+    setSelectedCategoryId("all");
+    setCustomerName("");
+    setCustomerPhone("");
+    setOrderNotes("");
+    setExtraDiscountInput("");
+    setAlsoPrintKotWithBill(false);
+    setShowExtraDetails(false);
+    setMobileTab("menu");
+    if (targetSession) {
+      setTableInput(targetSession.tableNumber);
+      setBillPaymentMode(targetSession.unservedOrdersCount > 0 ? "unpaid" : "Cash");
+    } else {
+      setTableInput("Walk-in");
+      setBillPaymentMode("Cash");
+    }
+  }, [open, targetSession]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,7 +146,7 @@ export function ManualOrderDialog({
     async function loadCatalog() {
       setLoadingMenu(true);
       try {
-        const [cats, items] = await Promise.all([getCategories(), getMenu(undefined, true)]);
+        const [cats, items] = await Promise.all([getCategories(true), getMenu(undefined, true, true)]);
         if (cancelled) return;
         setCategories(cats);
         setMenuItems(items.filter((i) => i.available !== false));
@@ -160,6 +204,26 @@ export function ManualOrderDialog({
     return activeSessions.find((s) => String(s.tableNumber) === cleaned) || null;
   }, [tableInput, activeSessions]);
 
+  const effectiveSession = useMemo<ManualOrderTargetSession | null>(() => {
+    if (targetSession) return targetSession;
+    if (!matchingActiveSession) return null;
+    return {
+      id: matchingActiveSession.id,
+      tableNumber: String(matchingActiveSession.tableNumber),
+      ordersCount: matchingActiveSession.ordersCount,
+      totalAmount: matchingActiveSession.totalAmount,
+      unservedOrdersCount: matchingActiveSession.unservedOrdersCount ?? 0,
+    };
+  }, [targetSession, matchingActiveSession]);
+
+  const hasUnservedEarlierOrders = (effectiveSession?.unservedOrdersCount ?? 0) > 0;
+
+  useEffect(() => {
+    if (hasUnservedEarlierOrders && billPaymentMode !== "unpaid") {
+      setBillPaymentMode("unpaid");
+    }
+  }, [hasUnservedEarlierOrders, billPaymentMode]);
+
   const filteredMenu = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return menuItems.filter((item) => {
@@ -207,8 +271,10 @@ export function ManualOrderDialog({
 
   const cartItemCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
   const subtotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
+  const existingSessionTotal = effectiveSession?.totalAmount ?? 0;
+  const combinedSubtotal = existingSessionTotal + subtotal;
   const extraDiscount = billPaymentMode === "unpaid" ? 0 : Math.max(0, Number(extraDiscountInput) || 0);
-  const payablePreview = Math.max(0, subtotal - extraDiscount);
+  const payablePreview = Math.max(0, combinedSubtotal - extraDiscount);
 
   function buildOrderPayloadItems() {
     return cart.map((c) => ({
@@ -221,41 +287,48 @@ export function ManualOrderDialog({
     }));
   }
 
-  async function handleSubmitKot() {
+  async function handleSubmitOrder(printKot: boolean) {
     if (cart.length === 0 || submittingAction) return;
-    setSubmittingAction("kot");
+    setSubmittingAction(printKot ? "kot" : "order");
     try {
       const res = await createManualOrder({
-        tableNumber: tableInput.trim() || "Walk-in",
-        sessionId: matchingActiveSession?.id,
+        tableNumber: effectiveSession?.tableNumber || tableInput.trim() || "Walk-in",
+        sessionId: effectiveSession?.id,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         notes: orderNotes.trim() || undefined,
-        enqueueKot: true,
+        enqueueKot: printKot,
         initialStatus: "accepted",
         items: buildOrderPayloadItems(),
       });
 
-      const kot = res.autoKot;
-      if (kot?.status === "FAILED") {
-        toast({
-          variant: "destructive",
-          title: `Order #${res.order.id} created — KOT print failed`,
-          description: kot.errorMessage || "Check printer or retry from Orders.",
-        });
-      } else if (kot?.status === "PRINTED") {
-        toast({
-          title: `Order #${res.order.id} & KOT Printed (${res.tableNumber})`,
-          description: `${kot.kotNumber || "KOT"} sent to 80mm thermal printer.`,
-        });
-      } else {
+      if (!printKot) {
         toast({
           title: `Order #${res.order.id} Created (${res.tableNumber})`,
-          description:
-            kot?.printerOnline === false
-              ? "Printer offline — KOT queued in print queue."
-              : "KOT sent to kitchen printer.",
+          description: "Order created without printing KOT.",
         });
+      } else {
+        const kot = res.autoKot;
+        if (kot?.status === "FAILED") {
+          toast({
+            variant: "destructive",
+            title: `Order #${res.order.id} created — KOT print failed`,
+            description: kot.errorMessage || "Check printer or retry from Orders.",
+          });
+        } else if (kot?.status === "PRINTED") {
+          toast({
+            title: `Order #${res.order.id} & KOT Printed (${res.tableNumber})`,
+            description: `${kot.kotNumber || "KOT"} sent to 80mm thermal printer.`,
+          });
+        } else {
+          toast({
+            title: `Order #${res.order.id} Created (${res.tableNumber})`,
+            description:
+              kot?.printerOnline === false
+                ? "Printer offline — KOT queued in print queue."
+                : "KOT sent to kitchen printer.",
+          });
+        }
       }
 
       onCompleted();
@@ -264,7 +337,7 @@ export function ManualOrderDialog({
     } catch (err: any) {
       toast({
         variant: "destructive",
-        title: "Failed to create KOT order",
+        title: printKot ? "Failed to create KOT order" : "Failed to create order",
         description: err?.message || "Please try again.",
       });
     } finally {
@@ -272,22 +345,64 @@ export function ManualOrderDialog({
     }
   }
 
-  async function handleSubmitBill() {
+  async function handleSubmitServedNoKot() {
+    if (cart.length === 0 || submittingAction || !effectiveSession) return;
+    setSubmittingAction("served");
+    try {
+      const res = await createManualOrder({
+        tableNumber: effectiveSession.tableNumber,
+        sessionId: effectiveSession.id,
+        customerName: customerName.trim() || undefined,
+        customerPhone: customerPhone.trim() || undefined,
+        notes: orderNotes.trim() || undefined,
+        enqueueKot: false,
+        initialStatus: "served",
+        items: buildOrderPayloadItems(),
+      });
+
+      toast({
+        title: `Items Added to ${formatTableLabel(res.tableNumber)}`,
+        description: `Order #${res.order.id} added as Served to Session #${res.sessionId}.`,
+      });
+
+      onCompleted();
+      resetForm();
+      onOpenChange(false);
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to add items to session",
+        description: err?.message || "Please try again.",
+      });
+    } finally {
+      setSubmittingAction(null);
+    }
+  }
+
+  async function handleSubmitBill(shouldPrintBill = true) {
     if (cart.length === 0 || submittingAction) return;
-    if (extraDiscount > subtotal) {
+    if (billPaymentMode !== "unpaid" && hasUnservedEarlierOrders) {
+      toast({
+        variant: "destructive",
+        title: "Unserved orders in session",
+        description: "Serve or cancel earlier orders in this session before marking it paid, or select Unpaid to print the updated bill.",
+      });
+      return;
+    }
+    if (extraDiscount > combinedSubtotal) {
       toast({
         variant: "destructive",
         title: "Invalid discount",
-        description: `Discount cannot exceed subtotal (${formatINR(subtotal)}).`,
+        description: `Discount cannot exceed total (${formatINR(combinedSubtotal)}).`,
       });
       return;
     }
 
-    setSubmittingAction("bill");
+    setSubmittingAction(shouldPrintBill ? "bill" : "pay_close");
     try {
       const created = await createManualOrder({
-        tableNumber: tableInput.trim() || "Walk-in",
-        sessionId: matchingActiveSession?.id,
+        tableNumber: effectiveSession?.tableNumber || tableInput.trim() || "Walk-in",
+        sessionId: effectiveSession?.id,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         notes: orderNotes.trim() || undefined,
@@ -301,6 +416,17 @@ export function ManualOrderDialog({
           paymentMethod: billPaymentMode,
           discount: extraDiscount,
         });
+      }
+
+      if (!shouldPrintBill) {
+        onCompleted();
+        resetForm();
+        onOpenChange(false);
+        toast({
+          title: `${created.tableNumber} Paid & Closed (${billPaymentMode})`,
+          description: `Collected ${formatINR(payablePreview)} • No bill printed.`,
+        });
+        return;
       }
 
       const billRes = await generateSessionBill(created.sessionId, false);
@@ -364,47 +490,32 @@ export function ManualOrderDialog({
             <div>
               <DialogTitle className="font-serif text-lg sm:text-xl flex items-center gap-2">
                 <UtensilsCrossed className="h-5 w-5 text-[#8E6314]" />
-                Walk-In / Counter Order
+                {targetSession
+                  ? `Add Items — ${formatTableLabel(targetSession.tableNumber)}`
+                  : "Walk-In / Counter Order"}
               </DialogTitle>
               <DialogDescription className="text-xs">
-                Pick items for customers who didn&apos;t scan QR, then print KOT or generate Bill in one tap.
+                {targetSession
+                  ? `Adding items to Session #${targetSession.id}${
+                      targetSession.ordersCount > 0
+                        ? ` • Current bill: ${formatINR(targetSession.totalAmount)} (${targetSession.ordersCount} ${
+                            targetSession.ordersCount === 1 ? "order" : "orders"
+                          })`
+                        : " • No orders placed yet"
+                    }`
+                  : "Pick items for customers who didn't scan QR, then print KOT or generate Bill in one tap."}
               </DialogDescription>
             </div>
           </div>
 
           {/* Table Selector & Optional Guest Info */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar flex-1">
-              {quickTableOptions.map((t) => {
-                const isSelected = tableInput.trim() === t;
-                const isActive = t !== "Walk-in" && activeSessions.some((s) => String(s.tableNumber) === t);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTableInput(t)}
-                    className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 ${
-                      isSelected
-                        ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9] ring-1 ring-[#8E6314]/30"
-                        : "bg-background text-muted-foreground border-border hover:text-foreground"
-                    }`}
-                  >
-                    <span>{t === "Walk-in" ? "Walk-in" : `T${t}`}</span>
-                    {isActive && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Active table session" />}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <input
-                type="text"
-                value={tableInput}
-                onChange={(e) => setTableInput(e.target.value)}
-                placeholder="Table # / Takeaway"
-                aria-label="Table number or label"
-                className="h-8 w-32 sm:w-36 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground"
-              />
+          {targetSession ? (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] text-xs font-semibold">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span>{formatTableLabel(targetSession.tableNumber)}</span>
+                <span className="opacity-75">• Session #{targetSession.id}</span>
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -416,12 +527,59 @@ export function ManualOrderDialog({
                 Note / Guest
               </Button>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar flex-1">
+                  {quickTableOptions.map((t) => {
+                    const isSelected = tableInput.trim() === t;
+                    const isActive = t !== "Walk-in" && activeSessions.some((s) => String(s.tableNumber) === t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setTableInput(t)}
+                        className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1 ${
+                          isSelected
+                            ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9] ring-1 ring-[#8E6314]/30"
+                            : "bg-background text-muted-foreground border-border hover:text-foreground"
+                        }`}
+                      >
+                        <span>{t === "Walk-in" ? "Walk-in" : `T${t}`}</span>
+                        {isActive && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Active table session" />}
+                      </button>
+                    );
+                  })}
+                </div>
 
-          {matchingActiveSession && (
-            <p className="text-[11px] text-emerald-700 font-medium">
-              Joining active Table {matchingActiveSession.tableNumber} session (Session #{matchingActiveSession.id})
-            </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="text"
+                    value={tableInput}
+                    onChange={(e) => setTableInput(e.target.value)}
+                    placeholder="Table # / Takeaway"
+                    aria-label="Table number or label"
+                    className="h-8 w-32 sm:w-36 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowExtraDetails((prev) => !prev)}
+                    className={`h-8 px-2.5 text-xs ${showExtraDetails ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9]" : ""}`}
+                  >
+                    <UserPlus size={13} className="mr-1" />
+                    Note / Guest
+                  </Button>
+                </div>
+              </div>
+
+              {matchingActiveSession && (
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Joining active Table {matchingActiveSession.tableNumber} session (Session #{matchingActiveSession.id})
+                </p>
+              )}
+            </>
           )}
 
           {showExtraDetails && (
@@ -575,9 +733,16 @@ export function ManualOrderDialog({
                               <p className="text-xs sm:text-sm font-semibold text-foreground leading-snug line-clamp-2">
                                 {item.name}
                               </p>
-                              <p className="text-[11px] text-muted-foreground mt-0.5">
-                                {item.categoryName || "Menu"}
-                                {outOfStock ? " • Out of Stock" : ""}
+                              <p className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span>
+                                  {item.categoryName || "Menu"}
+                                  {outOfStock ? " • Out of Stock" : ""}
+                                </span>
+                                {(item.walkinOnly || item.categoryWalkinOnly) && (
+                                  <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-900 border border-amber-500/30 text-[9px] font-bold uppercase tracking-wider">
+                                    Walk-in
+                                  </span>
+                                )}
                               </p>
                             </div>
                             {!hasSizes && (
@@ -663,7 +828,11 @@ export function ManualOrderDialog({
                   <p className="text-xs font-bold text-foreground">
                     {cartItemCount} {cartItemCount === 1 ? "item" : "items"} • {formatINR(subtotal)}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">Table: {tableInput.trim() || "Walk-in"}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {effectiveSession
+                      ? `${formatTableLabel(effectiveSession.tableNumber)} • Session #${effectiveSession.id}`
+                      : `Table: ${tableInput.trim() || "Walk-in"}`}
+                  </p>
                 </div>
                 <Button
                   type="button"
@@ -687,7 +856,9 @@ export function ManualOrderDialog({
               <div className="flex items-center gap-2">
                 <ShoppingBag size={14} className="text-[#8E6314]" />
                 <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                  Ticket ({tableInput.trim() || "Walk-in"})
+                  {effectiveSession
+                    ? `Ticket (${formatShortTableLabel(effectiveSession.tableNumber)} • #${effectiveSession.id})`
+                    : `Ticket (${tableInput.trim() || "Walk-in"})`}
                 </span>
               </div>
               {cart.length > 0 && (
@@ -765,32 +936,87 @@ export function ManualOrderDialog({
             </div>
 
             {/* One-Shot Print / Bill Action Footer */}
-            <div className="border-t border-border bg-card p-3 sm:p-4 space-y-3 shrink-0">
-              <div className="flex items-center justify-between text-sm font-bold">
-                <span>Subtotal ({cartItemCount} items)</span>
-                <span>{formatINR(subtotal)}</span>
+            <div className="border-t border-border bg-card p-3 sm:p-4 space-y-2.5 shrink-0">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-sm font-bold">
+                  <span>{effectiveSession ? `New Items (${cartItemCount})` : `Subtotal (${cartItemCount} items)`}</span>
+                  <span>{formatINR(subtotal)}</span>
+                </div>
+                {effectiveSession && effectiveSession.ordersCount > 0 && (
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Existing Session Bill + New</span>
+                    <span className="font-semibold text-foreground">
+                      {formatINR(existingSessionTotal)} + {formatINR(subtotal)} = {formatINR(combinedSubtotal)}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {/* Action 1: Send KOT */}
-              <Button
-                type="button"
-                disabled={cart.length === 0 || Boolean(submittingAction)}
-                onClick={handleSubmitKot}
-                variant="outline"
-                className="w-full h-10 text-xs font-bold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-              >
-                {submittingAction === "kot" ? (
-                  <>
-                    <Loader2 size={14} className="mr-1.5 animate-spin" />
-                    Creating &amp; Printing KOT...
-                  </>
-                ) : (
-                  <>
-                    <ChefHat size={14} className="mr-1.5" />
-                    Create Order &amp; Print KOT
-                  </>
-                )}
-              </Button>
+              {/* Action 1: Create Order (without KOT) or Create Order & Print KOT */}
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  disabled={cart.length === 0 || Boolean(submittingAction)}
+                  onClick={() => handleSubmitOrder(false)}
+                  variant="outline"
+                  className="h-auto min-h-10 py-2 px-2 text-xs font-bold border-border bg-background text-foreground hover:bg-muted/60 leading-tight"
+                >
+                  {submittingAction === "order" ? (
+                    <>
+                      <Loader2 size={13} className="mr-1 animate-spin shrink-0" />
+                      {effectiveSession ? "Adding..." : "Creating..."}
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={13} className="mr-1 shrink-0" />
+                      {effectiveSession ? "Add Items (No KOT)" : "Create Order"}
+                    </>
+                  )}
+                </Button>
+
+                <Button
+                  type="button"
+                  disabled={cart.length === 0 || Boolean(submittingAction)}
+                  onClick={() => handleSubmitOrder(true)}
+                  variant="outline"
+                  className="h-auto min-h-10 py-2 px-2 text-xs font-bold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc] leading-tight"
+                >
+                  {submittingAction === "kot" ? (
+                    <>
+                      <Loader2 size={13} className="mr-1 animate-spin shrink-0" />
+                      Printing KOT...
+                    </>
+                  ) : (
+                    <>
+                      <ChefHat size={13} className="mr-1 shrink-0" />
+                      {effectiveSession ? "Add & Print KOT" : "Create Order & Print KOT"}
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              {/* Action 1b: Add directly as Served without KOT when targeting an active session */}
+              {effectiveSession && (
+                <Button
+                  type="button"
+                  disabled={cart.length === 0 || Boolean(submittingAction)}
+                  onClick={handleSubmitServedNoKot}
+                  variant="outline"
+                  className="w-full h-9 text-xs font-semibold border-border hover:bg-muted/50"
+                >
+                  {submittingAction === "served" ? (
+                    <>
+                      <Loader2 size={13} className="mr-1.5 animate-spin" />
+                      Adding to Session...
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={13} className="mr-1.5" />
+                      Add as Served (No KOT)
+                    </>
+                  )}
+                </Button>
+              )}
 
               {/* Action 2: Bill Options & Print Bill */}
               <div className="rounded-xl border border-border/80 bg-muted/30 p-2.5 space-y-2.5">
@@ -812,8 +1038,10 @@ export function ManualOrderDialog({
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
+                    disabled={hasUnservedEarlierOrders}
                     onClick={() => setBillPaymentMode("Cash")}
-                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                    title={hasUnservedEarlierOrders ? "Serve or cancel earlier orders in this session before marking paid" : undefined}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
                       billPaymentMode === "Cash"
                         ? "border-emerald-600 bg-emerald-50 text-emerald-900"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
@@ -823,8 +1051,10 @@ export function ManualOrderDialog({
                   </button>
                   <button
                     type="button"
+                    disabled={hasUnservedEarlierOrders}
                     onClick={() => setBillPaymentMode("UPI")}
-                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                    title={hasUnservedEarlierOrders ? "Serve or cancel earlier orders in this session before marking paid" : undefined}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
                       billPaymentMode === "UPI"
                         ? "border-emerald-600 bg-emerald-50 text-emerald-900"
                         : "border-border bg-background text-muted-foreground hover:text-foreground"
@@ -845,13 +1075,19 @@ export function ManualOrderDialog({
                   </button>
                 </div>
 
+                {hasUnservedEarlierOrders && (
+                  <p className="text-[11px] text-amber-700 leading-snug">
+                    {effectiveSession?.unservedOrdersCount} earlier order(s) still in progress — serve/cancel them to mark paid, or print updated unpaid bill.
+                  </p>
+                )}
+
                 {billPaymentMode !== "unpaid" && (
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-muted-foreground font-medium">Discount (₹):</span>
                     <input
                       type="number"
                       min="0"
-                      max={subtotal}
+                      max={combinedSubtotal}
                       step="1"
                       value={extraDiscountInput}
                       onChange={(e) => setExtraDiscountInput(e.target.value)}
@@ -861,26 +1097,68 @@ export function ManualOrderDialog({
                   </div>
                 )}
 
-                <Button
-                  type="button"
-                  disabled={cart.length === 0 || Boolean(submittingAction)}
-                  onClick={handleSubmitBill}
-                  className="w-full h-10 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
-                >
-                  {submittingAction === "bill" ? (
-                    <>
-                      <Loader2 size={14} className="mr-1.5 animate-spin" />
-                      Generating &amp; Printing Bill...
-                    </>
-                  ) : (
-                    <>
-                      <Receipt size={14} className="mr-1.5" />
-                      {billPaymentMode === "unpaid"
-                        ? `Create Bill (${formatINR(subtotal)})`
-                        : `Pay ${billPaymentMode} & Print Bill (${formatINR(payablePreview)})`}
-                    </>
-                  )}
-                </Button>
+                {billPaymentMode === "unpaid" ? (
+                  <Button
+                    type="button"
+                    disabled={cart.length === 0 || Boolean(submittingAction)}
+                    onClick={() => handleSubmitBill(true)}
+                    className="w-full h-10 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    {submittingAction === "bill" ? (
+                      <>
+                        <Loader2 size={14} className="mr-1.5 animate-spin" />
+                        Generating &amp; Printing Bill...
+                      </>
+                    ) : (
+                      <>
+                        <Receipt size={14} className="mr-1.5" />
+                        {effectiveSession && effectiveSession.ordersCount > 0
+                          ? `Add & Print Bill (${formatINR(combinedSubtotal)})`
+                          : `Create Bill (${formatINR(combinedSubtotal)})`}
+                      </>
+                    )}
+                  </Button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={cart.length === 0 || Boolean(submittingAction)}
+                      onClick={() => handleSubmitBill(false)}
+                      className="h-10 px-2.5 text-xs font-bold border-emerald-600/40 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80"
+                    >
+                      {submittingAction === "pay_close" ? (
+                        <>
+                          <Loader2 size={13} className="mr-1 animate-spin shrink-0" />
+                          Closing...
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 size={13} className="mr-1 shrink-0 text-emerald-700" />
+                          <span className="truncate">Pay &amp; Close ({formatINR(payablePreview)})</span>
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={cart.length === 0 || Boolean(submittingAction)}
+                      onClick={() => handleSubmitBill(true)}
+                      className="h-10 px-2.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      {submittingAction === "bill" ? (
+                        <>
+                          <Loader2 size={13} className="mr-1 animate-spin shrink-0" />
+                          Printing...
+                        </>
+                      ) : (
+                        <>
+                          <Receipt size={13} className="mr-1 shrink-0" />
+                          <span className="truncate">Pay &amp; Print Bill ({formatINR(payablePreview)})</span>
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

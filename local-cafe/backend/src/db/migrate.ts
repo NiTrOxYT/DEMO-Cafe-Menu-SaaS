@@ -46,6 +46,7 @@ export async function runMigrations() {
         name TEXT NOT NULL,
         sort_order INTEGER NOT NULL DEFAULT 0
       );
+      ALTER TABLE categories ADD COLUMN IF NOT EXISTS walkin_only BOOLEAN NOT NULL DEFAULT FALSE;
 
       CREATE TABLE IF NOT EXISTS menu_items (
         id SERIAL PRIMARY KEY,
@@ -62,6 +63,7 @@ export async function runMigrations() {
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
       );
       ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS sizes JSONB NOT NULL DEFAULT '[]'::jsonb;
+      ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS walkin_only BOOLEAN NOT NULL DEFAULT FALSE;
 
       CREATE INDEX IF NOT EXISTS idx_menu_items_category_id ON menu_items(category_id);
       CREATE INDEX IF NOT EXISTS idx_menu_items_available ON menu_items(available);

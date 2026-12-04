@@ -1,10 +1,12 @@
-import { Order, Category, MenuItem, RangeKey, AnalyticsResult, ItemStat, TableStat } from "./types";
-import { getComparisonWindows, getOrderDate, isSameDay } from "./date-utils";
+import { Order, Category, MenuItem, RangeKey, AnalyticsResult } from "./types";
+import { getComparisonWindows, getIndiaDateParts, getOrderDate, isSameDay, makeIndiaDate } from "./date-utils";
 import {
+  buildOrderNetRevenueMap,
   calculateRevenueStats,
   getOrderTotal,
   isCompletedOrder,
   isCancelledOrder,
+  isClosedUnpaidOrder,
   isActiveOrder,
   isRevenueOrder,
 } from "./revenue";
@@ -20,10 +22,13 @@ export function calculateAnalytics(
   range: RangeKey
 ): AnalyticsResult {
   const now = new Date();
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
+  const { year, month, day } = getIndiaDateParts(now);
+  const yesterday = makeIndiaDate(year, month, day - 1, false);
 
-  const { currentStart, currentEnd, prevStart, prevEnd } = getComparisonWindows(range);
+  const { currentStart, currentEnd, prevStart, prevEnd, hasComparison } = getComparisonWindows(range);
+
+  // Compute net revenue per order across full dataset so cross-day session discounts allocate accurately
+  const netRevenueMap = buildOrderNetRevenueMap(orders);
 
   // 1. Scoped Orders for Current Period
   const scopedOrders = orders.filter((order) => {
@@ -36,40 +41,41 @@ export function calculateAnalytics(
   // 2. Filter Active & Completed
   const activeOrders = scopedOrders.filter(isActiveOrder);
   const completedOrders = scopedOrders.filter(isCompletedOrder);
+  const validScopedOrders = scopedOrders.filter(
+    (o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o)
+  );
 
   // 3. Compute Financial Metrics
-  const revenueStats = calculateRevenueStats(scopedOrders);
+  const revenueStats = calculateRevenueStats(scopedOrders, netRevenueMap);
 
   // 4. Today vs Yesterday Revenue & Period-over-period Delta
   const todayRevenue = orders
     .filter((order) => isSameDay(getOrderDate(order), now) && isRevenueOrder(order))
-    .reduce((sum, order) => sum + getOrderTotal(order), 0);
+    .reduce((sum, order) => sum + (netRevenueMap.get(order.id) ?? getOrderTotal(order)), 0);
 
   const yesterdayRevenue = orders
     .filter((order) => isSameDay(getOrderDate(order), yesterday) && isRevenueOrder(order))
-    .reduce((sum, order) => sum + getOrderTotal(order), 0);
+    .reduce((sum, order) => sum + (netRevenueMap.get(order.id) ?? getOrderTotal(order)), 0);
 
-  const currentPeriodPaidRevenue = orders
-    .filter((order) => {
-      const date = getOrderDate(order);
-      if (currentStart && date < currentStart) return false;
-      if (currentEnd && date > currentEnd) return false;
-      return isRevenueOrder(order);
-    })
-    .reduce((sum, order) => sum + getOrderTotal(order), 0);
+  const currentPeriodPaidRevenue = scopedOrders
+    .filter((order) => isRevenueOrder(order))
+    .reduce((sum, order) => sum + (netRevenueMap.get(order.id) ?? getOrderTotal(order)), 0);
 
-  const prevPeriodPaidRevenue = orders
-    .filter((order) => {
-      const date = getOrderDate(order);
-      if (prevStart && date < prevStart) return false;
-      if (prevEnd && date > prevEnd) return false;
-      return isRevenueOrder(order);
-    })
-    .reduce((sum, order) => sum + getOrderTotal(order), 0);
+  const prevPeriodPaidRevenue = hasComparison
+    ? orders
+        .filter((order) => {
+          const date = getOrderDate(order);
+          if (prevStart && date < prevStart) return false;
+          if (prevEnd && date > prevEnd) return false;
+          return isRevenueOrder(order);
+        })
+        .reduce((sum, order) => sum + (netRevenueMap.get(order.id) ?? getOrderTotal(order)), 0)
+    : yesterdayRevenue;
 
+  const baseCurrent = hasComparison ? currentPeriodPaidRevenue : todayRevenue;
   const revenueDelta = prevPeriodPaidRevenue > 0
-    ? ((currentPeriodPaidRevenue - prevPeriodPaidRevenue) / prevPeriodPaidRevenue) * 100
-    : currentPeriodPaidRevenue > 0
+    ? ((baseCurrent - prevPeriodPaidRevenue) / prevPeriodPaidRevenue) * 100
+    : baseCurrent > 0
       ? 100
       : 0;
 
@@ -96,17 +102,32 @@ export function calculateAnalytics(
     const status = order.status || "unknown";
     statusStats[status] = (statusStats[status] || 0) + 1;
 
+    if (isCancelledOrder(order) || isClosedUnpaidOrder(order)) {
+      return;
+    }
+
+    const isPaid = isRevenueOrder(order);
+    const netOrderTotal = netRevenueMap.get(order.id) ?? getOrderTotal(order);
+
     // Table Stats
-    const table = String(order.table_id ?? order.tableNumber ?? "Walk-in");
+    const table =
+      String(order.table_number ?? order.tableNumber ?? order.table_id ?? "Walk-in").trim() ||
+      "Walk-in";
     tableStats[table] = tableStats[table] || { table, orders: 0, revenue: 0 };
     tableStats[table].orders += 1;
-    if (!isCancelledOrder(order)) {
-      tableStats[table].revenue += getOrderTotal(order);
+    if (isPaid) {
+      tableStats[table].revenue += netOrderTotal;
     }
 
     const orderItemNames = new Set<string>();
+    const items = order.order_items ?? [];
+    const sumLineTotals = items.reduce(
+      (sum, it) => sum + Number(it?.price ?? 0) * Number(it?.quantity ?? 1),
+      0
+    );
+    const netScale = sumLineTotals > 0 ? netOrderTotal / sumLineTotals : 1;
 
-    order.order_items?.forEach((item) => {
+    items.forEach((item) => {
       if (!item || typeof item !== "object") {
         if (import.meta.env.DEV) {
           console.warn(`Skipping malformed order item in order #${order.id}`, item);
@@ -117,7 +138,7 @@ export function calculateAnalytics(
       const name = (item.item_name || item.name || item.menu_items?.name || "Unknown item").trim();
       const qty = Number(item.quantity ?? 1);
       const price = Number(item.price ?? 0);
-      const lineRevenue = price * qty;
+      const lineRevenue = price * qty * netScale;
 
       totalItemsCount += qty;
 
@@ -129,7 +150,7 @@ export function calculateAnalytics(
       };
 
       itemStats[name].quantity += qty;
-      if (!isCancelledOrder(order)) {
+      if (isPaid) {
         itemStats[name].revenue += lineRevenue;
       }
       orderItemNames.add(name);
@@ -140,9 +161,9 @@ export function calculateAnalytics(
     });
   });
 
-  const avgItems = scopedOrders.length ? totalItemsCount / scopedOrders.length : 0;
-  const completionRate = scopedOrders.length
-    ? (completedOrders.length / scopedOrders.length) * 100
+  const avgItems = validScopedOrders.length ? totalItemsCount / validScopedOrders.length : 0;
+  const completionRate = validScopedOrders.length
+    ? (completedOrders.length / validScopedOrders.length) * 100
     : 0;
 
   // 6. Winners, Tables & Demand
@@ -156,22 +177,22 @@ export function calculateAnalytics(
   const peakHour =
     [...hourlyDemandRaw].sort((a, b) => b.orders - a.orders)[0]?.hour || "No peak";
 
-  const dayTrend = generateDayTrend(scopedOrders, range);
+  const dayTrend = generateDayTrend(scopedOrders, range, netRevenueMap);
   const statusMix = Object.entries(statusStats).map(([name, value]) => ({
     name: name.charAt(0).toUpperCase() + name.slice(1),
     key: name,
     value,
   }));
 
-  const highValueOrders = [...scopedOrders]
-    .sort((a, b) => getOrderTotal(b) - getOrderTotal(a))
+  const highValueOrders = [...validScopedOrders]
+    .sort((a, b) => (netRevenueMap.get(b.id) ?? getOrderTotal(b)) - (netRevenueMap.get(a.id) ?? getOrderTotal(a)))
     .slice(0, 5);
 
   // 7. Customer Metrics
   const customers = calculateCustomerStats(scopedOrders);
 
   // 8. Category Metrics
-  const categoryStats = calculateCategoryStats(scopedOrders, categories, menuItems);
+  const categoryStats = calculateCategoryStats(scopedOrders, categories, menuItems, netRevenueMap);
 
   const result: AnalyticsResult = {
     scopedOrders,
@@ -193,7 +214,7 @@ export function calculateAnalytics(
     peakHour,
     dayTrend,
     statusMix,
-    hourlyDemand: hourlyDemandRaw.slice(-12),
+    hourlyDemand: hourlyDemandRaw.filter((h, idx) => idx >= 9 || h.orders > 0),
     revenueItems: revenueItems.slice(0, 8),
     quantityItems: quantityItems.slice(0, 8),
     highValueOrders,

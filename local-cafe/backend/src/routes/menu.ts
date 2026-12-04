@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import { pool, query } from "../db/index.js";
-import { requirePermission } from "../lib/auth.js";
+import { hasAnyPermission, requirePermission, resolveAdminFromRequest } from "../lib/auth.js";
 import {
   extractCsvText,
   parseCsvBoolean,
@@ -24,14 +24,26 @@ function normalizeSizes(raw: unknown): { label: string; price: number }[] {
     .filter((entry) => entry.label.length > 0 && Number.isFinite(entry.price) && entry.price >= 0);
 }
 
+async function canIncludeWalkinOnly(req: Request): Promise<boolean> {
+  if (String(req.query.includeWalkinOnly) !== "true") return false;
+  const admin = await resolveAdminFromRequest(req);
+  return hasAnyPermission(admin, ["menu", "orders", "overview"]);
+}
+
 // ==========================================
 // CATEGORIES
 // ==========================================
 
 // GET /api/categories
-router.get("/categories", requireCustomerLocationOrAdmin, async (_req: Request, res: Response) => {
+router.get("/categories", requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
   try {
-    const result = await query("SELECT id, name, sort_order FROM categories ORDER BY sort_order ASC, id ASC");
+    const includeWalkinOnly = await canIncludeWalkinOnly(req);
+    const result = await query(
+      `SELECT id, name, sort_order, walkin_only AS "walkinOnly"
+       FROM categories
+       ${includeWalkinOnly ? "" : "WHERE walkin_only = FALSE"}
+       ORDER BY sort_order ASC, id ASC`,
+    );
     res.json(result.rows);
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch categories", details: err.message });
@@ -41,7 +53,7 @@ router.get("/categories", requireCustomerLocationOrAdmin, async (_req: Request, 
 // POST /api/categories (Admin only)
 router.post("/categories", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
-    const { name, sort_order } = req.body || {};
+    const { name, sort_order, walkinOnly = false } = req.body || {};
     if (!name || typeof name !== "string") {
       res.status(400).json({ error: "Category name is required." });
       return;
@@ -49,8 +61,8 @@ router.post("/categories", requirePermission("menu"), async (req: Request, res: 
 
     const sortOrder = typeof sort_order === "number" ? sort_order : 0;
     const result = await query(
-      "INSERT INTO categories (name, sort_order) VALUES ($1, $2) RETURNING id, name, sort_order",
-      [name.trim(), sortOrder]
+      'INSERT INTO categories (name, sort_order, walkin_only) VALUES ($1, $2, $3) RETURNING id, name, sort_order, walkin_only AS "walkinOnly"',
+      [name.trim(), sortOrder, Boolean(walkinOnly)]
     );
 
     res.status(201).json(result.rows[0]);
@@ -63,7 +75,7 @@ router.post("/categories", requirePermission("menu"), async (req: Request, res: 
 router.patch("/categories/:id", requirePermission("menu"), async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10);
-    const { name, sort_order } = req.body || {};
+    const { name, sort_order, walkinOnly } = req.body || {};
 
     const updates: string[] = [];
     const values: any[] = [];
@@ -82,6 +94,10 @@ router.patch("/categories/:id", requirePermission("menu"), async (req: Request, 
       updates.push(`sort_order = $${idx++}`);
       values.push(Number(sort_order));
     }
+    if (walkinOnly !== undefined) {
+      updates.push(`walkin_only = $${idx++}`);
+      values.push(Boolean(walkinOnly));
+    }
 
     if (updates.length === 0) {
       res.status(400).json({ error: "No fields provided to update." });
@@ -90,7 +106,7 @@ router.patch("/categories/:id", requirePermission("menu"), async (req: Request, 
 
     values.push(id);
     const result = await query(
-      `UPDATE categories SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, sort_order`,
+      `UPDATE categories SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, sort_order, walkin_only AS "walkinOnly"`,
       values
     );
 
@@ -153,9 +169,15 @@ router.get("/menu/summary", requirePermission("menu", "overview"), async (_req: 
 router.get("/menu", requireCustomerLocationOrAdmin, async (req: Request, res: Response) => {
   try {
     const { categoryId, available } = req.query;
+    const includeWalkinOnly = await canIncludeWalkinOnly(req);
     const conditions: string[] = [];
     const values: any[] = [];
     let idx = 1;
+
+    if (!includeWalkinOnly) {
+      conditions.push("m.walkin_only = FALSE");
+      conditions.push("c.walkin_only = FALSE");
+    }
 
     if (categoryId !== undefined && categoryId !== null && categoryId !== "") {
       conditions.push(`m.category_id = $${idx++}`);
@@ -179,6 +201,8 @@ router.get("/menu", requireCustomerLocationOrAdmin, async (req: Request, res: Re
         m.category_id AS "categoryId",
         c.name AS "categoryName",
         m.available,
+        m.walkin_only AS "walkinOnly",
+        c.walkin_only AS "categoryWalkinOnly",
         m.sort_order AS "sortOrder",
         m.is_veg AS "isVeg",
         m.is_bestseller AS "isBestseller",
@@ -278,7 +302,12 @@ router.post("/menu/:id/reviews", requireCustomerLocationOrAdmin, async (req: Req
     const savedResult = await query(
       `INSERT INTO menu_item_reviews (menu_item_id, reviewer_key_hash, rating, review_text)
        SELECT $1, $2, $3, $4
-       WHERE EXISTS (SELECT 1 FROM menu_items WHERE id = $1 AND available = TRUE)
+       WHERE EXISTS (
+         SELECT 1
+         FROM menu_items mi
+         JOIN categories cat ON cat.id = mi.category_id
+         WHERE mi.id = $1 AND mi.available = TRUE AND mi.walkin_only = FALSE AND cat.walkin_only = FALSE
+       )
        ON CONFLICT (menu_item_id, reviewer_key_hash)
        DO UPDATE SET rating = EXCLUDED.rating,
                      review_text = EXCLUDED.review_text,
@@ -326,6 +355,7 @@ router.post("/menu", requirePermission("menu"), async (req: Request, res: Respon
       inventoryUnit = "portions",
       lowStockThreshold = 5,
       sizes = [],
+      walkinOnly = false,
     } = req.body || {};
 
     const normalizedSizes = normalizeSizes(sizes);
@@ -349,11 +379,11 @@ router.post("/menu", requirePermission("menu"), async (req: Request, res: Respon
     const result = await query(
       `INSERT INTO menu_items (
         name, description, price, image_url, category_id, available, sort_order, is_veg, is_bestseller, is_spicy,
-        track_inventory, inventory_quantity, inventory_unit, low_stock_threshold, sizes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
+        track_inventory, inventory_quantity, inventory_unit, low_stock_threshold, sizes, walkin_only
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16)
       RETURNING 
         id, name, description, price, image_url AS "imageUrl", category_id AS "categoryId",
-        available, sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
+        available, walkin_only AS "walkinOnly", sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
         track_inventory AS "trackInventory", inventory_quantity AS "inventoryQuantity",
         inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold",
         COALESCE(sizes, '[]'::jsonb) AS sizes`,
@@ -373,6 +403,7 @@ router.post("/menu", requirePermission("menu"), async (req: Request, res: Respon
         String(inventoryUnit || "portions").trim(),
         Math.max(0, Number(lowStockThreshold) || 5),
         JSON.stringify(normalizedSizes),
+        Boolean(walkinOnly),
       ]
     );
 
@@ -415,6 +446,7 @@ router.patch("/menu/:id", requirePermission("menu"), async (req: Request, res: R
       inventoryUnit,
       lowStockThreshold,
       sizes,
+      walkinOnly,
     } = req.body || {};
 
     const updates: string[] = [];
@@ -444,6 +476,7 @@ router.patch("/menu/:id", requirePermission("menu"), async (req: Request, res: R
     if (inventoryUnit !== undefined) { updates.push(`inventory_unit = $${idx++}`); values.push(String(inventoryUnit).trim()); }
     if (lowStockThreshold !== undefined) { updates.push(`low_stock_threshold = $${idx++}`); values.push(Math.max(0, Number(lowStockThreshold))); }
     if (sizes !== undefined) { updates.push(`sizes = $${idx++}::jsonb`); values.push(JSON.stringify(normalizeSizes(sizes))); }
+    if (walkinOnly !== undefined) { updates.push(`walkin_only = $${idx++}`); values.push(Boolean(walkinOnly)); }
 
     if (updates.length === 0) {
       res.status(400).json({ error: "No fields provided to update." });
@@ -454,7 +487,7 @@ router.patch("/menu/:id", requirePermission("menu"), async (req: Request, res: R
     const result = await query(
       `UPDATE menu_items SET ${updates.join(", ")} WHERE id = $${idx}
        RETURNING id, name, description, price, image_url AS "imageUrl", category_id AS "categoryId",
-       available, sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
+       available, walkin_only AS "walkinOnly", sort_order AS "sortOrder", is_veg AS "isVeg", is_bestseller AS "isBestseller", is_spicy AS "isSpicy",
        track_inventory AS "trackInventory", inventory_quantity AS "inventoryQuantity",
        inventory_unit AS "inventoryUnit", low_stock_threshold AS "lowStockThreshold",
        COALESCE(sizes, '[]'::jsonb) AS sizes`,
@@ -603,6 +636,7 @@ router.post(
         const invQty = Math.max(0, Number(data.inventoryquantity) || 0);
         const invUnit = (data.inventoryunit || "portions").trim() || "portions";
         const lowThreshold = Math.max(0, Number(data.lowstockthreshold) || 5);
+        const walkinOnly = parseCsvBoolean(data.walkinonly ?? data.walkin_only, false);
         const description = data.description ? data.description.trim() : null;
 
         const itemKey = `${categoryId}:${name.toLowerCase()}`;
@@ -614,8 +648,8 @@ router.post(
              SET description = $1, price = $2, image_url = COALESCE($3, image_url),
                  available = $4, sort_order = $5, is_veg = $6, is_bestseller = $7, is_spicy = $8,
                  track_inventory = $9, inventory_quantity = $10, inventory_unit = $11,
-                 low_stock_threshold = $12, sizes = $13::jsonb
-             WHERE id = $14`,
+                 low_stock_threshold = $12, sizes = $13::jsonb, walkin_only = $14
+             WHERE id = $15`,
             [
               description,
               parsedPrice,
@@ -630,6 +664,7 @@ router.post(
               invUnit,
               lowThreshold,
               JSON.stringify(sizes),
+              walkinOnly,
               existingId,
             ],
           );
@@ -639,8 +674,8 @@ router.post(
             `INSERT INTO menu_items (
                name, description, price, image_url, category_id, available, sort_order,
                is_veg, is_bestseller, is_spicy, track_inventory, inventory_quantity,
-               inventory_unit, low_stock_threshold, sizes
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
+               inventory_unit, low_stock_threshold, sizes, walkin_only
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16)
              RETURNING id`,
             [
               name,
@@ -658,6 +693,7 @@ router.post(
               invUnit,
               lowThreshold,
               JSON.stringify(sizes),
+              walkinOnly,
             ],
           );
           const createdId = ins.rows[0].id as number;

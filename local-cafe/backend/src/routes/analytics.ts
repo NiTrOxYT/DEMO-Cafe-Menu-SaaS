@@ -4,80 +4,136 @@ import { requirePermission } from "../lib/auth.js";
 
 const router = Router();
 
+function getIndiaStartOfDay(offsetDays = 0): Date {
+  const now = new Date();
+  const istDateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const base = new Date(`${istDateStr}T00:00:00+05:30`);
+  if (offsetDays !== 0) {
+    base.setUTCDate(base.getUTCDate() + offsetDays);
+  }
+  return base;
+}
+
 // GET /api/analytics (Admin/Analytics only)
 router.get("/analytics", requirePermission("analytics"), async (req: Request, res: Response) => {
   try {
     const { range = "all" } = req.query;
-    const now = new Date();
     let startDate: Date | null = null;
+    let endDate: Date | null = null;
 
     if (range === "today") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      startDate = getIndiaStartOfDay(0);
     } else if (range === "yesterday") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      startDate = getIndiaStartOfDay(-1);
+      endDate = getIndiaStartOfDay(0);
     } else if (range === "7d") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+      startDate = getIndiaStartOfDay(-6);
     } else if (range === "30d") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      startDate = getIndiaStartOfDay(-29);
     } else if (range === "thisMonth") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      const todayStr = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+      }).format(new Date());
+      startDate = new Date(`${todayStr}-01T00:00:00+05:30`);
     }
 
     const conditions: string[] = [];
     const values: any[] = [];
     if (startDate) {
-      conditions.push("created_at >= $1");
       values.push(startDate.toISOString());
+      conditions.push(`o.created_at >= $${values.length}`);
+    }
+    if (endDate) {
+      values.push(endDate.toISOString());
+      conditions.push(`o.created_at < $${values.length}`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
-    // 1. Overall stats
+    const effectiveOrdersCte = `
+      WITH scoped_orders AS (
+        SELECT
+          o.id,
+          o.session_id,
+          o.total,
+          o.status,
+          o.created_at,
+          (o.is_paid OR COALESCE(s.is_paid, FALSE)) AS effective_paid,
+          (o.status != 'cancelled' AND NOT (o.is_paid OR COALESCE(s.is_paid, FALSE)) AND s.status = 'closed') AS closed_unpaid,
+          COALESCE(s.manual_discount, 0) AS session_manual_discount,
+          SUM(CASE WHEN o.status != 'cancelled' THEN o.total ELSE 0 END) OVER (PARTITION BY o.session_id) AS session_orders_total
+        FROM orders o
+        LEFT JOIN table_sessions s ON o.session_id = s.id
+        ${whereClause}
+      ),
+      net_orders AS (
+        SELECT
+          *,
+          CASE
+            WHEN status = 'cancelled' OR closed_unpaid THEN 0
+            WHEN session_id IS NOT NULL AND session_manual_discount > 0 AND session_orders_total > 0
+              THEN GREATEST(0, total - (session_manual_discount * (total / session_orders_total)))
+            ELSE total
+          END AS net_total
+        FROM scoped_orders
+      )
+    `;
+
+    // 1. Overall stats (revenue excludes cancelled & abandoned closed-unpaid orders, and accounts for session discounts)
     const statsSql = `
+      ${effectiveOrdersCte}
       SELECT
-        COALESCE(SUM(total), 0) AS "totalRevenue",
-        COALESCE(COUNT(*), 0) AS "totalOrders",
-        COALESCE(AVG(total), 0) AS "averageOrderValue",
-        COALESCE(COUNT(*) FILTER (WHERE status = 'completed'), 0) AS "completedOrders",
+        COALESCE(SUM(net_total) FILTER (WHERE status != 'cancelled' AND NOT closed_unpaid), 0) AS "totalRevenue",
+        COALESCE(COUNT(*) FILTER (WHERE status != 'cancelled' AND NOT closed_unpaid), 0) AS "totalOrders",
+        COALESCE(AVG(net_total) FILTER (WHERE status != 'cancelled' AND NOT closed_unpaid), 0) AS "averageOrderValue",
+        COALESCE(COUNT(*) FILTER (WHERE status = 'completed' OR (status = 'served' AND effective_paid)), 0) AS "completedOrders",
         COALESCE(COUNT(*) FILTER (WHERE status = 'cancelled'), 0) AS "cancelledOrders"
-      FROM orders
-      ${whereClause}
+      FROM net_orders
     `;
     const statsRes = await query(statsSql, values);
     const stats = statsRes.rows[0];
 
     // 2. Orders by Status
     const statusSql = `
-      SELECT status, count(*) AS count
-      FROM orders
+      SELECT o.status, count(*) AS count
+      FROM orders o
       ${whereClause}
-      GROUP BY status
+      GROUP BY o.status
     `;
     const statusRes = await query(statusSql, values);
 
     // 3. Top Selling Items
     const topItemsSql = `
+      ${effectiveOrdersCte}
       SELECT 
         oi.item_name AS name,
         SUM(oi.quantity) AS "quantitySold",
         SUM(oi.quantity * oi.price) AS "totalSales"
       FROM order_items oi
-      JOIN orders o ON oi.order_id = o.id
-      ${whereClause ? whereClause.replace("created_at", "o.created_at") : ""}
+      JOIN net_orders no ON oi.order_id = no.id
+      WHERE no.status != 'cancelled' AND NOT no.closed_unpaid
       GROUP BY oi.item_name
       ORDER BY "quantitySold" DESC
       LIMIT 10
     `;
     const topItemsRes = await query(topItemsSql, values);
 
-    // 4. Hourly distribution
+    // 4. Hourly distribution (Asia/Kolkata local hour)
     const hourlySql = `
+      ${effectiveOrdersCte}
       SELECT 
-        EXTRACT(HOUR FROM created_at) AS hour,
+        EXTRACT(HOUR FROM (created_at AT TIME ZONE 'Asia/Kolkata')) AS hour,
         COUNT(*) AS count,
-        SUM(total) AS revenue
-      FROM orders
-      ${whereClause}
+        COALESCE(SUM(net_total), 0) AS revenue
+      FROM net_orders
+      WHERE status != 'cancelled' AND NOT closed_unpaid
       GROUP BY hour
       ORDER BY hour ASC
     `;

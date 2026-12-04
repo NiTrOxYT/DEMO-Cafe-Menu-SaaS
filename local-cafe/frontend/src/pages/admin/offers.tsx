@@ -107,7 +107,7 @@ export default function OffersPage() {
       setLoading(true);
       const [offersData, menuData] = await Promise.all([
         getOffers(true),
-        getMenu().catch(() => []),
+        getMenu(undefined, undefined, true).catch(() => []),
       ]);
       setOffers(offersData);
       setMenuItems(menuData);

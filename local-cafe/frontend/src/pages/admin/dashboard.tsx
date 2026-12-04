@@ -4,6 +4,13 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { isLiveSessionOrder } from "@/lib/api";
 import {
+  buildOrderNetRevenueMap,
+  isCancelledOrder,
+  isClosedUnpaidOrder,
+  isRevenueOrder,
+} from "@/lib/analytics/revenue";
+import { getIndiaDateParts, isSameDay as isSameCafeDay, makeIndiaDate } from "@/lib/analytics/date-utils";
+import {
   joinAdminRoom,
   onOrderCreated,
   onOrderUpdated,
@@ -134,11 +141,13 @@ const menuItemSchema = z.object({
   inventoryQuantity: z.coerce.number().default(0),
   inventoryUnit: z.string().default("portions"),
   lowStockThreshold: z.coerce.number().default(5),
+  walkinOnly: z.boolean().default(false),
 });
 
 const categorySchema = z.object({
   name: z.string().min(1, "Name is required"),
   sortOrder: z.coerce.number().default(0),
+  walkinOnly: z.boolean().default(false),
 });
 
 type MenuItemFormValues = z.infer<typeof menuItemSchema>;
@@ -158,18 +167,12 @@ function formatCurrency(value: number) {
   }).format(value);
 }
 
-function isSameDay(a: Date, b: Date) {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
 const OVERVIEW_STATUS_COLORS: Record<string, string> = {
   pending: "#d97706",
+  accepted: "#8b5cf6",
   preparing: "#2563eb",
   ready: "#059669",
+  served: "#b58428",
   completed: "#18181b",
   cancelled: "#dc2626",
 };
@@ -279,7 +282,7 @@ export default function AdminDashboard() {
   const [editingItem, setEditingItem] = useState<any>(null);
   const [itemSizes, setItemSizes] = useState<{ label: string; price: string }[]>([]);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<{ id: number; name: string; sort_order: number } | null>(null);
+  const [editingCategory, setEditingCategory] = useState<{ id: number; name: string; sort_order: number; walkinOnly?: boolean } | null>(null);
   const [newOrderPopup, setNewOrderPopup] = useState(false);
   const [latestOrder, setLatestOrder] = useState<any>(null);
   // const [audioEnabled, setAudioEnabled] = useState(false);
@@ -309,10 +312,14 @@ export default function AdminDashboard() {
   const { data: summary, isLoading: summaryLoading } = useGetMenuSummary({
     query: q({ enabled: Boolean(me && canViewSummary) }),
   });
-  const { data: items, isLoading: itemsLoading } = useListMenuItems(undefined, {
-    query: q({ enabled: Boolean(me && canViewSummary) }),
-  });
+  const { data: items, isLoading: itemsLoading } = useListMenuItems(
+    { includeWalkinOnly: true },
+    {
+      query: q({ enabled: Boolean(me && canViewSummary) }),
+    },
+  );
   const { data: categories } = useListCategories({
+    includeWalkinOnly: true,
     query: q({ enabled: Boolean(me && canViewSummary) }),
   });
   // const [orders, setOrders] = useState<any[]>([]);
@@ -338,12 +345,13 @@ export default function AdminDashboard() {
       isVeg: true,
       isBestseller: false,
       isSpicy: false,
+      walkinOnly: false,
     },
   });
 
   const categoryForm = useForm<CategoryFormValues>({
     resolver: zodResolver(categorySchema),
-    defaultValues: { name: "", sortOrder: 0 },
+    defaultValues: { name: "", sortOrder: 0, walkinOnly: false },
   });
 
   React.useEffect(() => {
@@ -514,6 +522,7 @@ export default function AdminDashboard() {
       inventoryQuantity: item.inventoryQuantity ?? 0,
       inventoryUnit: item.inventoryUnit || "portions",
       lowStockThreshold: item.lowStockThreshold ?? 5,
+      walkinOnly: item.walkinOnly ?? false,
     });
     setItemSizes(
       Array.isArray(item.sizes)
@@ -543,6 +552,7 @@ export default function AdminDashboard() {
       inventoryQuantity: 0,
       inventoryUnit: "portions",
       lowStockThreshold: 5,
+      walkinOnly: false,
     });
     setItemSizes([]);
     setItemDialogOpen(true);
@@ -595,13 +605,17 @@ export default function AdminDashboard() {
 
   const openNewCategoryDialog = () => {
     setEditingCategory(null);
-    categoryForm.reset({ name: "", sortOrder: 0 });
+    categoryForm.reset({ name: "", sortOrder: 0, walkinOnly: false });
     setCategoryDialogOpen(true);
   };
 
-  const openEditCategoryDialog = (category: { id: number; name: string; sort_order: number }) => {
+  const openEditCategoryDialog = (category: { id: number; name: string; sort_order: number; walkinOnly?: boolean }) => {
     setEditingCategory(category);
-    categoryForm.reset({ name: category.name, sortOrder: category.sort_order ?? 0 });
+    categoryForm.reset({
+      name: category.name,
+      sortOrder: category.sort_order ?? 0,
+      walkinOnly: Boolean(category.walkinOnly),
+    });
     setCategoryDialogOpen(true);
   };
 
@@ -609,7 +623,7 @@ export default function AdminDashboard() {
     const trimmedName = data.name.trim();
     if (editingCategory) {
       updateCategoryMutation.mutate(
-        { id: editingCategory.id, data: { name: trimmedName, sort_order: data.sortOrder } },
+        { id: editingCategory.id, data: { name: trimmedName, sort_order: data.sortOrder, walkinOnly: data.walkinOnly } },
         {
           onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: getListCategoriesQueryKey() });
@@ -629,7 +643,7 @@ export default function AdminDashboard() {
     }
 
     createCategoryMutation.mutate(
-      { data: { name: trimmedName, sortOrder: data.sortOrder } },
+      { data: { name: trimmedName, sortOrder: data.sortOrder, walkinOnly: data.walkinOnly } },
       {
         onSuccess: () => {
           queryClient.invalidateQueries({
@@ -647,8 +661,9 @@ export default function AdminDashboard() {
   };
 
   const now = new Date();
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
+  const { year: istYear, month: istMonth, day: istDay } = getIndiaDateParts(now);
+  const yesterday = makeIndiaDate(istYear, istMonth, istDay - 1, false);
+  const netRevenueMap = buildOrderNetRevenueMap(orders as any[]);
 
   const pendingOrders = orders.filter(
     (o) => isLiveSessionOrder(o) && o.status === "pending",
@@ -656,24 +671,28 @@ export default function AdminDashboard() {
   const activeOrders = orders.filter(
     (o) => isLiveSessionOrder(o) && !["completed", "cancelled"].includes(o.status || ""),
   ).length;
-  const todayOrders = (orders as any[]).filter((o) =>
-    isSameDay(new Date(o.created_at), now),
+  const validOrders = (orders as any[]).filter(
+    (o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o),
   );
-  const todayRevenue = todayOrders.reduce(
-    (s: number, o: any) => s + Number(o.total ?? 0),
+  const todayOrders = validOrders.filter((o) =>
+    isSameCafeDay(new Date(o.created_at), now),
+  );
+  const todayPaidOrders = todayOrders.filter((o) => isRevenueOrder(o));
+  const todayRevenue = todayPaidOrders.reduce(
+    (s: number, o: any) => s + (netRevenueMap.get(o.id) ?? Number(o.total ?? 0)),
     0,
   );
-  const yesterdayRevenue = (orders as any[])
-    .filter((o) => isSameDay(new Date(o.created_at), yesterday))
-    .reduce((s: number, o: any) => s + Number(o.total ?? 0), 0);
+  const yesterdayRevenue = validOrders
+    .filter((o) => isSameCafeDay(new Date(o.created_at), yesterday) && isRevenueOrder(o))
+    .reduce((s: number, o: any) => s + (netRevenueMap.get(o.id) ?? Number(o.total ?? 0)), 0);
   const revenueDelta =
     yesterdayRevenue > 0
       ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100
       : todayRevenue > 0
         ? 100
         : 0;
-  const avgOrderToday = todayOrders.length
-    ? todayRevenue / todayOrders.length
+  const avgOrderToday = todayPaidOrders.length
+    ? todayRevenue / todayPaidOrders.length
     : 0;
 
   const ALL_NAV_ITEMS: { tab: NavTab; label: string; icon: React.ReactNode }[] = [
@@ -1256,10 +1275,39 @@ export default function AdminDashboard() {
                             control={itemForm.control}
                             name="available"
                             render={({ field }) => (
-                              <FormItem className="flex flex-row items-center justify-between rounded-lg border p-3 mt-[32px]">
-                                <FormLabel className="text-base">
-                                  Available
-                                </FormLabel>
+                              <FormItem className="flex flex-row items-center justify-between rounded-lg border p-3 mt-[24px] gap-2">
+                                <div className="space-y-0.5">
+                                  <FormLabel className="text-sm font-semibold">
+                                    In Stock (Available)
+                                  </FormLabel>
+                                  <p className="text-[11px] text-muted-foreground leading-tight">
+                                    Turn off only when out of stock (hides from QR &amp; Walk-in).
+                                  </p>
+                                </div>
+                                <FormControl>
+                                  <Switch
+                                    checked={field.value}
+                                    onCheckedChange={field.onChange}
+                                  />
+                                </FormControl>
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        {/* Walk-in / Admin Only Visibility */}
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+                          <FormField
+                            control={itemForm.control}
+                            name="walkinOnly"
+                            render={({ field }) => (
+                              <FormItem className="flex flex-row items-center justify-between gap-3">
+                                <div className="space-y-0.5">
+                                  <FormLabel className="text-sm font-semibold">Walk-in / Admin Only</FormLabel>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Hide from customer QR menu. Only visible when Admin creates Walk-in / Add Items orders.
+                                  </p>
+                                </div>
                                 <FormControl>
                                   <Switch
                                     checked={field.value}
@@ -1425,7 +1473,17 @@ export default function AdminDashboard() {
                                 )}
                               </TableCell>
                               <TableCell className="font-medium text-sm">
-                                {item.name}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span>{item.name}</span>
+                                  {(item.walkinOnly || item.categoryWalkinOnly) && (
+                                    <Badge
+                                      variant="outline"
+                                      className="bg-amber-500/10 text-amber-800 border-amber-500/30 text-[10px] font-semibold px-1.5 py-0"
+                                    >
+                                      Walk-in Only
+                                    </Badge>
+                                  )}
+                                </div>
                               </TableCell>
                               <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
                                 {item.categoryName}
@@ -1567,6 +1625,26 @@ export default function AdminDashboard() {
                             </FormItem>
                           )}
                         />
+                        <FormField
+                          control={categoryForm.control}
+                          name="walkinOnly"
+                          render={({ field }) => (
+                            <FormItem className="flex flex-row items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 gap-3">
+                              <div className="space-y-0.5">
+                                <FormLabel className="text-sm font-semibold">Walk-in / Admin Only</FormLabel>
+                                <p className="text-[11px] text-muted-foreground">
+                                  Hide this entire category &amp; its items from the customer QR menu.
+                                </p>
+                              </div>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value}
+                                  onCheckedChange={field.onChange}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
                         <Button
                           type="submit"
                           className="w-full"
@@ -1590,7 +1668,17 @@ export default function AdminDashboard() {
                       .map((c) => (
                         <TableRow key={c.id}>
                           <TableCell className="font-medium text-sm">
-                            {c.name}
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{c.name}</span>
+                              {c.walkinOnly && (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-amber-500/10 text-amber-800 border-amber-500/30 text-[10px] font-semibold px-1.5 py-0"
+                                >
+                                  Walk-in Only
+                                </Badge>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">

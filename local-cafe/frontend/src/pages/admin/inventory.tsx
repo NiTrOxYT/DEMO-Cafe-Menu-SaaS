@@ -121,7 +121,7 @@ export default function InventoryDashboard() {
   }, [datePreset, customStartDate, customEndDate]);
 
   // Queries
-  const { data: categories = [] } = useListCategories();
+  const { data: categories = [] } = useListCategories({ includeWalkinOnly: true });
 
   const {
     data: summary,

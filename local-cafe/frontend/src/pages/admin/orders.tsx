@@ -1,4 +1,10 @@
 import { useEffect, useState, useMemo, useRef } from "react";
+import {
+  buildOrderNetRevenueMap,
+  isCancelledOrder,
+  isClosedUnpaidOrder,
+  isRevenueOrder,
+} from "@/lib/analytics/revenue";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
   useListOrders,
@@ -54,7 +60,7 @@ import {
 } from "lucide-react";
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
-import { ManualOrderDialog } from "@/components/ManualOrderDialog";
+import { ManualOrderDialog, ManualOrderTargetSession } from "@/components/ManualOrderDialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -181,6 +187,7 @@ export default function OrdersPage() {
   } = useListOrders({ query: { refetchInterval: 15000 } });
   const [activeSessions, setActiveSessions] = useState<ActiveTableSessionSummary[]>([]);
   const [payingSessionId, setPayingSessionId] = useState<number | null>(null);
+  const [payAction, setPayAction] = useState<"close" | "print" | null>(null);
   const [payModal, setPayModal] = useState<{
     sessionId: number;
     tableNumber: string;
@@ -214,6 +221,7 @@ export default function OrdersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
+  const [manualOrderTarget, setManualOrderTarget] = useState<ManualOrderTargetSession | null>(null);
   const { toast } = useToast();
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
@@ -302,6 +310,22 @@ export default function OrdersPage() {
     }
   }
 
+  function openAddItemsForSession(
+    session: ActiveTableSessionSummary,
+    ordersCount: number,
+    totalAmount: number,
+    unservedOrdersCount: number,
+  ) {
+    setManualOrderTarget({
+      id: session.id,
+      tableNumber: String(session.tableNumber),
+      ordersCount,
+      totalAmount,
+      unservedOrdersCount,
+    });
+    setManualOrderOpen(true);
+  }
+
   function openPayModal(sessionId: number, tableNumber: string, totalAmount: number, existingDiscount: number) {
     setPayModal({
       sessionId,
@@ -313,7 +337,7 @@ export default function OrdersPage() {
     });
   }
 
-  async function handleConfirmPayAndGenerateBill() {
+  async function handleConfirmPayAndGenerateBill(shouldPrintBill = true) {
     if (!payModal || !payModal.paymentMethod) return;
     const extraDiscount = Math.max(0, Number(payModal.discountInput) || 0);
     if (extraDiscount > payModal.totalAmount) {
@@ -330,7 +354,19 @@ export default function OrdersPage() {
 
     try {
       setPayingSessionId(sessionId);
+      setPayAction(shouldPrintBill ? "print" : "close");
       await payTableSession(sessionId, { paymentMethod, discount: extraDiscount });
+
+      if (!shouldPrintBill) {
+        setPayModal(null);
+        fetchSessions();
+        fetchOrders();
+        toast({
+          title: `Table ${tableNumber} Paid & Closed (${paymentMethod})`,
+          description: `Collected ${formatINR(finalCollected)} • No bill printed.`,
+        });
+        return;
+      }
 
       let billRes: Awaited<ReturnType<typeof generateSessionBill>> | null = null;
       let billErrorMsg: string | null = null;
@@ -380,6 +416,7 @@ export default function OrdersPage() {
       });
     } finally {
       setPayingSessionId(null);
+      setPayAction(null);
     }
   }
 
@@ -772,26 +809,36 @@ export default function OrdersPage() {
   ).length;
 
   const todayDateKey = getIndiaDateKey(new Date());
+  const netRevenueMap = useMemo(() => buildOrderNetRevenueMap(orders as any[]), [orders]);
   const todayRevenue = orders
-    .filter((o) => o.status !== "cancelled" && getIndiaDateKey(o.created_at) === todayDateKey)
-    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+    .filter(
+      (o) =>
+        !isCancelledOrder(o as any) &&
+        !isClosedUnpaidOrder(o as any) &&
+        isRevenueOrder(o as any) &&
+        getIndiaDateKey(o.created_at) === todayDateKey,
+    )
+    .reduce((sum, o) => sum + (netRevenueMap.get(o.id) ?? Number(o.total || 0)), 0);
 
   return (
     <div ref={ordersScopeRef} className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-serif font-bold text-foreground">
-            Table Orders & Kitchen Workflow
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Accept individual guest orders, print KOTs & bills, and settle table sessions.
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <h1 className="font-sans text-xl sm:text-2xl font-bold tracking-[-0.02em] leading-tight text-foreground text-balance">
+            Table Orders &amp; Kitchen Workflow
+          </h1>
+          <p className="text-[13px] sm:text-sm text-[#5E544B] leading-snug max-w-[65ch]">
+            Accept guest orders, print KOTs &amp; bills, and settle table sessions.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
-            onClick={() => setManualOrderOpen(true)}
+            onClick={() => {
+              setManualOrderTarget(null);
+              setManualOrderOpen(true);
+            }}
             className="bg-[#8E6314] hover:bg-[#755110] text-white font-semibold active:scale-95 transition-all duration-150 shadow-xs"
           >
             <Plus size={14} className="mr-1.5" />
@@ -867,25 +914,33 @@ export default function OrdersPage() {
       </div>
 
       {/* Dashboard Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
-          <p className="text-xs text-muted-foreground">Active Tables</p>
-          <p className="text-2xl font-bold">{activeSessions.length}</p>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+        <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
+          <p className="text-xs font-medium text-[#5E544B]">Active Tables</p>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-foreground">
+            {activeSessions.length}
+          </p>
         </div>
 
-        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
-          <p className="text-xs text-muted-foreground">In Progress Orders</p>
-          <p className="text-2xl font-bold text-amber-600">{inProgressOrdersCount}</p>
+        <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
+          <p className="text-xs font-medium text-[#5E544B]">In Progress Orders</p>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-amber-600">
+            {inProgressOrdersCount}
+          </p>
         </div>
 
-        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
-          <p className="text-xs text-muted-foreground">Served (Ready for Bill)</p>
-          <p className="text-2xl font-bold text-teal-600">{servedReadyForBillCount}</p>
+        <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
+          <p className="text-xs font-medium text-[#5E544B]">Served (Ready for Bill)</p>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-teal-700">
+            {servedReadyForBillCount}
+          </p>
         </div>
 
-        <div className="orders-stat-card bg-card border border-border rounded-xl p-4">
-          <p className="text-xs text-muted-foreground">Today&apos;s Revenue</p>
-          <p className="text-2xl font-bold">₹{Math.round(todayRevenue).toLocaleString("en-IN")}</p>
+        <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
+          <p className="text-xs font-medium text-[#5E544B]">Today&apos;s Revenue</p>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-foreground">
+            ₹{Math.round(todayRevenue).toLocaleString("en-IN")}
+          </p>
         </div>
       </div>
 
@@ -953,7 +1008,7 @@ export default function OrdersPage() {
                 )}
               </div>
 
-              <p className="text-[11px] text-muted-foreground" aria-live="polite">
+              <p className="text-xs text-[#5E544B] tabular-nums" aria-live="polite">
                 Showing {filteredOrders.length} matching {filteredOrders.length === 1 ? "order" : "orders"}. Export uses these filters.
               </p>
             </div>
@@ -1082,16 +1137,18 @@ export default function OrdersPage() {
 
           if (filteredGroups.length === 0) {
             return (
-              <div className="text-center py-20 text-muted-foreground border border-dashed border-border/80 bg-card/60 rounded-xl">
-                <p className="text-4xl mb-3">{filter === "active" ? "🪑" : "📋"}</p>
-                <p className="font-medium text-sm">
+              <div className="text-center py-14 px-6 border border-dashed border-border/90 bg-card/70 rounded-xl space-y-2">
+                <div className="w-11 h-11 rounded-full bg-muted/70 text-[#645A50] mx-auto flex items-center justify-center">
+                  <Utensils size={20} />
+                </div>
+                <p className="font-semibold text-sm text-foreground">
                   {filter === "active"
-                    ? "No active table sessions right now."
-                    : `No orders found for '${filter}'.`}
+                    ? "No active table sessions right now"
+                    : `No orders found for '${filter}'`}
                 </p>
                 {filter === "active" && (
-                  <p className="text-xs text-muted-foreground/80 mt-1">
-                    When guests scan a table QR code, their active session will appear here.
+                  <p className="text-xs text-[#5E544B] max-w-sm mx-auto leading-relaxed">
+                    When guests scan a table QR code, or when you add one via New KOT / Bill, active sessions appear here.
                   </p>
                 )}
               </div>
@@ -1123,47 +1180,65 @@ export default function OrdersPage() {
               >
                 {/* Table Header with Session Status & Paid Action */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xl font-bold font-serif text-foreground">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
                         Table {group.tableNumber}
                       </span>
                       {activeSession ? (
                         <>
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1">
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
                             <Users size={12} />
-                            {activeSession.membersCount} / {activeSession.partySize} Guests
+                            {activeSession.membersCount}/{activeSession.partySize} Guests
                           </span>
                           {activeSession.joinCode && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
-                              PIN: {activeSession.joinCode}
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                              PIN {activeSession.joinCode}
                             </span>
                           )}
-                          <span className="text-[10px] font-semibold text-muted-foreground">
-                            (Session #{activeSession.id})
+                          <span className="text-xs font-medium text-[#5E544B] tabular-nums">
+                            Session #{activeSession.id}
                           </span>
                         </>
                       ) : (
-                        <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200">
-                          {group.statusLabel || "Past Session"} {group.sessionId ? `(Session #${group.sessionId})` : ""}
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
+                          {group.statusLabel || "Past Session"} {group.sessionId ? `(#${group.sessionId})` : ""}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-2.5 text-xs text-[#5E544B] tabular-nums">
                       <span>
                         {validSessionOrders.length} {validSessionOrders.length === 1 ? "order" : "orders"} placed
                       </span>
-                      <span>•</span>
-                      <span className="font-bold text-foreground">
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-foreground">
                         Total Bill: {formatINR(tableTotal)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Session Actions (Generate Bill, History, Close Session & Paid) */}
+                  {/* Session Actions (Add Items, Generate Bill, History, Close Session & Paid) */}
                   {activeSession ? (
                     <div className="flex flex-col sm:items-end gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
+                        {/* Add Items to Session */}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            openAddItemsForSession(
+                              activeSession,
+                              validSessionOrders.length,
+                              tableTotal,
+                              unservedCount,
+                            )
+                          }
+                          className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                        >
+                          <Plus size={13} className="mr-1.5" />
+                          Add Items
+                        </Button>
+
                         {/* Generate Bill */}
                         <Button
                           size="sm"
@@ -1278,9 +1353,31 @@ export default function OrdersPage() {
                 {/* Individual Orders for this Table */}
                 {displayedOrders.length === 0 ? (
                   <div className="py-6 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-background/50">
-                    {group.isCurrentActive
-                      ? `No orders placed yet for Table ${group.tableNumber} in this session.`
-                      : `No orders matching the current filter for Table ${group.tableNumber}.`}
+                    {group.isCurrentActive ? (
+                      <div className="space-y-2.5">
+                        <p>No orders placed yet for Table {group.tableNumber} in this session.</p>
+                        {activeSession && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              openAddItemsForSession(
+                                activeSession,
+                                validSessionOrders.length,
+                                tableTotal,
+                                unservedCount,
+                              )
+                            }
+                            className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                          >
+                            <Plus size={13} className="mr-1.5" />
+                            Add Items to Session #{activeSession.id}
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      `No orders matching the current filter for Table ${group.tableNumber}.`
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pt-1">
@@ -1305,11 +1402,11 @@ export default function OrdersPage() {
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold font-serif text-foreground">
+                                <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
                                   Order #{order.id}
                                 </span>
                                 <span
-                                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${cfg.color}`}
+                                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
                                 >
                                   {cfg.icon} {cfg.label}
                                 </span>
@@ -1324,11 +1421,12 @@ export default function OrdersPage() {
                             </div>
 
                             {/* Guest identifier & submission time */}
-                            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                              <span className="font-semibold text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200">
-                                👤 {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
+                            <div className="flex items-center justify-between text-xs text-[#5E544B] tabular-nums">
+                              <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
+                                <Users size={11} />
+                                {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
                               </span>
-                              <span className="flex flex-col items-end leading-tight">
+                              <span className="flex flex-col items-end leading-tight text-[11px]">
                                 <span>{formatOrderDate(order.created_at)}</span>
                                 <span>{formatOrderTime(order.created_at)}</span>
                               </span>
@@ -1654,10 +1752,14 @@ export default function OrdersPage() {
 
       <ManualOrderDialog
         open={manualOrderOpen}
-        onOpenChange={setManualOrderOpen}
+        onOpenChange={(open) => {
+          setManualOrderOpen(open);
+          if (!open) setManualOrderTarget(null);
+        }}
         activeSessions={activeSessions}
         existingTableNumbers={tableOptions}
         printerStatus={printerStatus}
+        targetSession={manualOrderTarget}
         onCompleted={() => {
           fetchOrders();
           fetchSessions();
@@ -1771,7 +1873,7 @@ export default function OrdersPage() {
             );
           })()}
 
-          <DialogFooter className="gap-2 sm:gap-2">
+          <DialogFooter className="gap-2 sm:gap-2 flex-wrap">
             <Button
               type="button"
               variant="outline"
@@ -1784,12 +1886,32 @@ export default function OrdersPage() {
             </Button>
             <Button
               type="button"
+              variant="outline"
               size="sm"
               disabled={!payModal?.paymentMethod || Boolean(payingSessionId)}
-              onClick={handleConfirmPayAndGenerateBill}
+              onClick={() => handleConfirmPayAndGenerateBill(false)}
+              className="text-xs font-semibold border-emerald-600/40 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80"
+            >
+              {payingSessionId && payAction === "close" ? (
+                <>
+                  <Loader2 size={13} className="mr-1.5 animate-spin" />
+                  Closing...
+                </>
+              ) : (
+                <>
+                  <CheckCircle size={13} className="mr-1.5 text-emerald-700" />
+                  Pay &amp; Close
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!payModal?.paymentMethod || Boolean(payingSessionId)}
+              onClick={() => handleConfirmPayAndGenerateBill(true)}
               className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
             >
-              {payingSessionId ? (
+              {payingSessionId && payAction === "print" ? (
                 <>
                   <Loader2 size={13} className="mr-1.5 animate-spin" />
                   Processing...
@@ -1797,7 +1919,7 @@ export default function OrdersPage() {
               ) : (
                 <>
                   <Receipt size={13} className="mr-1.5" />
-                  Confirm Paid & Print Bill
+                  Pay &amp; Print Bill
                 </>
               )}
             </Button>

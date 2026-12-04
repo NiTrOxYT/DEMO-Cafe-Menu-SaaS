@@ -5,6 +5,7 @@ export interface Category {
   id: number;
   name: string;
   sort_order: number;
+  walkinOnly?: boolean;
 }
 
 export interface MenuItemSize {
@@ -21,6 +22,8 @@ export interface MenuItem {
   categoryId: number;
   categoryName?: string;
   available: boolean;
+  walkinOnly?: boolean;
+  categoryWalkinOnly?: boolean;
   sortOrder: number;
   isVeg: boolean;
   isBestseller: boolean;
@@ -96,6 +99,7 @@ export interface Order {
   session_id?: number | null;
   session_status?: string | null;
   session_is_paid?: boolean;
+  session_manual_discount?: number | string;
   bill_generated?: boolean;
   kot_job_id?: number | null;
   kot_print_status?: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN" | null;
@@ -341,14 +345,14 @@ export async function getAdminMe(): Promise<{ user: AdminUserSession }> {
 // CATEGORIES & MENU
 // ==========================================
 
-export async function getCategories(): Promise<Category[]> {
-  return request("/api/categories");
+export async function getCategories(includeWalkinOnly = false): Promise<Category[]> {
+  return request(`/api/categories${includeWalkinOnly ? "?includeWalkinOnly=true" : ""}`);
 }
 
-export async function createCategory(name: string, sort_order = 0): Promise<Category> {
+export async function createCategory(name: string, sort_order = 0, walkinOnly = false): Promise<Category> {
   return request("/api/categories", {
     method: "POST",
-    body: JSON.stringify({ name, sort_order }),
+    body: JSON.stringify({ name, sort_order, walkinOnly }),
   });
 }
 
@@ -363,10 +367,15 @@ export async function deleteCategory(id: number): Promise<any> {
   return request(`/api/categories/${id}`, { method: "DELETE" });
 }
 
-export async function getMenu(categoryId?: number, available?: boolean): Promise<MenuItem[]> {
+export async function getMenu(
+  categoryId?: number,
+  available?: boolean,
+  includeWalkinOnly = false,
+): Promise<MenuItem[]> {
   const params = new URLSearchParams();
   if (categoryId !== undefined && categoryId !== 0) params.set("categoryId", String(categoryId));
   if (available !== undefined) params.set("available", String(available));
+  if (includeWalkinOnly) params.set("includeWalkinOnly", "true");
   const queryStr = params.toString() ? `?${params.toString()}` : "";
   return request(`/api/menu${queryStr}`);
 }
@@ -760,25 +769,29 @@ export function useGetMe(options?: { query?: any }) {
   });
 }
 
-export const getListCategoriesQueryKey = () => ["/api/categories"] as const;
-export function useListCategories(options?: { query?: any }) {
+export const getListCategoriesQueryKey = (includeWalkinOnly?: boolean) =>
+  ["/api/categories", ...(includeWalkinOnly ? [{ includeWalkinOnly }] : [])] as const;
+export function useListCategories(options?: { includeWalkinOnly?: boolean; query?: any }) {
   return useQuery<Category[]>({
-    queryKey: getListCategoriesQueryKey(),
-    queryFn: () => getCategories(),
+    queryKey: getListCategoriesQueryKey(options?.includeWalkinOnly),
+    queryFn: () => getCategories(Boolean(options?.includeWalkinOnly)),
     ...options?.query,
   });
 }
 
-export const getListMenuItemsQueryKey = (params?: { categoryId?: number; available?: boolean }) =>
-  ["/api/menu", ...(params ? [params] : [])] as const;
+export const getListMenuItemsQueryKey = (params?: {
+  categoryId?: number;
+  available?: boolean;
+  includeWalkinOnly?: boolean;
+}) => ["/api/menu", ...(params ? [params] : [])] as const;
 
 export function useListMenuItems(
-  params?: { categoryId?: number; available?: boolean },
+  params?: { categoryId?: number; available?: boolean; includeWalkinOnly?: boolean },
   options?: { query?: any }
 ) {
   return useQuery<MenuItem[]>({
     queryKey: getListMenuItemsQueryKey(params),
-    queryFn: () => getMenu(params?.categoryId, params?.available),
+    queryFn: () => getMenu(params?.categoryId, params?.available, Boolean(params?.includeWalkinOnly)),
     ...options?.query,
   });
 }
@@ -841,8 +854,8 @@ export function useDeleteMenuItem(options?: { mutation?: any }) {
 
 export function useCreateCategory(options?: { mutation?: any }) {
   return useMutation({
-    mutationFn: ({ data }: { data: { name: string; sortOrder?: number } }) =>
-      createCategory(data.name, data.sortOrder),
+    mutationFn: ({ data }: { data: { name: string; sortOrder?: number; walkinOnly?: boolean } }) =>
+      createCategory(data.name, data.sortOrder, Boolean(data.walkinOnly)),
     ...options?.mutation,
   });
 }

@@ -17,7 +17,7 @@ export class AnalyticsService {
     const fetchCategories = async (): Promise<Category[]> => {
       if (injectedCategories && injectedCategories.length > 0) return injectedCategories;
       try {
-        const data = await getCategories();
+        const data = await getCategories(true);
         return (data || []).map((c: any) => ({ id: c.id, name: c.name }));
       } catch {
         return [];
@@ -27,7 +27,7 @@ export class AnalyticsService {
     const fetchMenuItems = async (): Promise<MenuItem[]> => {
       if (injectedMenuItems && injectedMenuItems.length > 0) return injectedMenuItems;
       try {
-        const data = await getMenu();
+        const data = await getMenu(undefined, undefined, true);
         return (data || []).map((m: any) => ({
           id: m.id,
           name: m.name,
@@ -47,37 +47,15 @@ export class AnalyticsService {
 
     const t1 = performance.now();
 
-    // Filter by date range on client
-    const now = new Date();
-    let fetchStart: Date | null = null;
-
-    if (range === "today") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    } else if (range === "yesterday") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2);
-    } else if (range === "7d") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13);
-    } else if (range === "30d") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 59);
-    } else if (range === "thisMonth") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    } else if (range === "prevMonth") {
-      fetchStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    }
-
-    const filteredOrders = fetchStart
-      ? (allOrders as any[]).filter((o) => new Date(o.created_at) >= fetchStart!)
-      : (allOrders as any[]);
-
     const t2 = performance.now();
-    const result = calculateAnalytics(filteredOrders, categories, menuItems, range);
+    const result = calculateAnalytics(allOrders as any[], categories, menuItems, range);
     const t3 = performance.now();
 
     const report: AnalyticsResult = {
       ...result,
       fetchTimeMs: Math.round(t1 - t0),
       calcTimeMs: Math.round(t3 - t2),
-      processedCount: filteredOrders.length,
+      processedCount: result.scopedOrders.length,
     };
 
     return report;

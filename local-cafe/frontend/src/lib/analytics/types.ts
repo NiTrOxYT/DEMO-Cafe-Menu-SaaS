@@ -2,6 +2,7 @@ export type RangeKey = "today" | "yesterday" | "7d" | "30d" | "thisMonth" | "pre
 
 export interface OrderItem {
   id?: number;
+  menu_item_id?: number | null;
   item_name?: string | null;
   name?: string | null;
   price?: number | string | null;
@@ -12,10 +13,13 @@ export interface OrderItem {
 export interface Order {
   id: number;
   status?: string | null;
+  subtotal?: number | string | null;
+  discount?: number | string | null;
   total?: number | string | null;
   total_amount?: number | string | null;
   totalAmount?: number | string | null;
   table_id?: number | string | null;
+  table_number?: string | null;
   tableNumber?: string | null;
   customer_name?: string | null;
   customerName?: string | null;
@@ -23,6 +27,10 @@ export interface Order {
   createdAt?: string | null;
   is_paid?: boolean | null;
   is_active?: boolean | null;
+  session_id?: number | null;
+  session_status?: string | null;
+  session_is_paid?: boolean | null;
+  session_manual_discount?: number | string | null;
   order_items?: OrderItem[] | null;
   cafe_id?: number | string | null;
 }

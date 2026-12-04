@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { pool, query } from "../db/index.js";
 import { renderKotTicket } from "./printTemplates.js";
 import { applyJobStatusToDb, dispatchPrintJob } from "./printerClient.js";
@@ -148,7 +149,7 @@ export async function enqueueOrderKotJob(
         order.id,
         createdKot.id,
         settings.selected_printer_name || null,
-        `kot-orig-${createdKot.id}`,
+        `kot-orig-${createdKot.id}-${crypto.randomUUID()}`,
         rendered.escposBase64,
         rendered.previewText,
         JSON.stringify(structuredPayload),

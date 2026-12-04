@@ -1,4 +1,5 @@
 import { AnalyticsResult } from "./types";
+import { isCancelledOrder, isClosedUnpaidOrder } from "./revenue";
 
 export function validateAnalytics(data: AnalyticsResult): void {
   const warnings: string[] = [];
@@ -49,9 +50,11 @@ export function validateAnalytics(data: AnalyticsResult): void {
     );
   }
 
-  // 8. Chart-to-KPI reconciliation: sum of daily trend orders must match non-cancelled scoped orders
+  // 8. Chart-to-KPI reconciliation: sum of daily trend orders must match valid non-cancelled scoped orders
   const trendOrders = data.dayTrend.reduce((s, d) => s + d.orders, 0);
-  const nonCancelledOrdersCount = data.scopedOrders.filter(o => o.status !== "cancelled").length;
+  const nonCancelledOrdersCount = data.scopedOrders.filter(
+    (o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o)
+  ).length;
   if (trendOrders !== nonCancelledOrdersCount) {
     warnings.push(
       `Reconciliation failed: Sum of trend orders (${trendOrders}) does not match active/completed orders count (${nonCancelledOrdersCount})`

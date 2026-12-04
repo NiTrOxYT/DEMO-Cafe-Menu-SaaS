@@ -1,81 +1,144 @@
 import { Order, RangeKey } from "./types";
 
+const CAFE_TIMEZONE = "Asia/Kolkata";
+
 export function getOrderDate(order: Order): Date {
   const raw = order.created_at ?? order.createdAt;
   const date = raw ? new Date(raw) : new Date();
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
+export function getIndiaDateParts(date: Date): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: CAFE_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const getNum = (type: string) => {
+    const val = Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return Number.isFinite(val) ? val : 0;
+  };
+  const rawHour = getNum("hour");
+  return {
+    year: getNum("year"),
+    month: getNum("month"),
+    day: getNum("day"),
+    hour: rawHour === 24 ? 0 : rawHour,
+  };
+}
+
+export function makeIndiaDate(
+  year: number,
+  month1Based: number,
+  day: number,
+  endOfDay = false
+): Date {
+  // Normalize overflow/underflow via UTC calendar math
+  const utc = new Date(Date.UTC(year, month1Based - 1, day));
+  const yyyy = utc.getUTCFullYear();
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(utc.getUTCDate()).padStart(2, "0");
+  return new Date(`${yyyy}-${mm}-${dd}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}+05:30`);
+}
+
 export function formatDateKey(date: Date): string {
-  // Use local timezone formatting (YYYY-MM-DD)
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+  const { year, month, day } = getIndiaDateParts(date);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function shortDate(date: Date): string {
-  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return date.toLocaleDateString("en-IN", {
+    timeZone: CAFE_TIMEZONE,
+    day: "numeric",
+    month: "short",
+  });
 }
 
 export function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
+  return formatDateKey(a) === formatDateKey(b);
 }
 
 export function getComparisonWindows(range: RangeKey): {
-  currentStart: Date;
-  currentEnd: Date;
-  prevStart: Date;
-  prevEnd: Date;
+  currentStart: Date | null;
+  currentEnd: Date | null;
+  prevStart: Date | null;
+  prevEnd: Date | null;
   hasComparison: boolean;
 } {
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-
-  let currentStart = new Date();
-  let currentEnd = new Date();
-  let prevStart = new Date();
-  let prevEnd = new Date();
-  let hasComparison = true;
+  const { year, month, day } = getIndiaDateParts(now);
+  const startOfToday = makeIndiaDate(year, month, day, false);
+  const startOfYesterday = makeIndiaDate(year, month, day - 1, false);
 
   if (range === "today") {
-    currentStart = startOfToday;
-    currentEnd = now;
-    prevStart = startOfYesterday;
-    prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, now.getHours(), now.getMinutes(), now.getSeconds());
-  } else if (range === "yesterday") {
-    currentStart = startOfYesterday;
-    currentEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, -1);
-    prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2);
-    prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, -1);
-  } else if (range === "7d") {
-    currentStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
-    currentEnd = now;
-    prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13);
-    prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 23, 59, 59, 999);
-  } else if (range === "30d") {
-    currentStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
-    currentEnd = now;
-    prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 59);
-    prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 23, 59, 59, 999);
-  } else if (range === "thisMonth") {
-    currentStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    currentEnd = now;
-    prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    prevEnd = new Date(now.getFullYear(), now.getMonth(), 0, now.getHours(), now.getMinutes(), now.getSeconds());
-  } else if (range === "prevMonth") {
-    currentStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    currentEnd = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, -1);
-    prevStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    prevEnd = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, -1);
-  } else {
-    hasComparison = false;
+    return {
+      currentStart: startOfToday,
+      currentEnd: now,
+      prevStart: startOfYesterday,
+      prevEnd: new Date(startOfYesterday.getTime() + (now.getTime() - startOfToday.getTime())),
+      hasComparison: true,
+    };
+  }
+  if (range === "yesterday") {
+    return {
+      currentStart: startOfYesterday,
+      currentEnd: makeIndiaDate(year, month, day - 1, true),
+      prevStart: makeIndiaDate(year, month, day - 2, false),
+      prevEnd: makeIndiaDate(year, month, day - 2, true),
+      hasComparison: true,
+    };
+  }
+  if (range === "7d") {
+    return {
+      currentStart: makeIndiaDate(year, month, day - 6, false),
+      currentEnd: now,
+      prevStart: makeIndiaDate(year, month, day - 13, false),
+      prevEnd: makeIndiaDate(year, month, day - 7, true),
+      hasComparison: true,
+    };
+  }
+  if (range === "30d") {
+    return {
+      currentStart: makeIndiaDate(year, month, day - 29, false),
+      currentEnd: now,
+      prevStart: makeIndiaDate(year, month, day - 59, false),
+      prevEnd: makeIndiaDate(year, month, day - 30, true),
+      hasComparison: true,
+    };
+  }
+  if (range === "thisMonth") {
+    const prevMonthEndDay = 0; // day 0 of current month = last day of previous month
+    return {
+      currentStart: makeIndiaDate(year, month, 1, false),
+      currentEnd: now,
+      prevStart: makeIndiaDate(year, month - 1, 1, false),
+      prevEnd: makeIndiaDate(year, month, prevMonthEndDay, true),
+      hasComparison: true,
+    };
+  }
+  if (range === "prevMonth") {
+    return {
+      currentStart: makeIndiaDate(year, month - 1, 1, false),
+      currentEnd: makeIndiaDate(year, month, 0, true),
+      prevStart: makeIndiaDate(year, month - 2, 1, false),
+      prevEnd: makeIndiaDate(year, month - 1, 0, true),
+      hasComparison: true,
+    };
   }
 
-  return { currentStart, currentEnd, prevStart, prevEnd, hasComparison };
+  return {
+    currentStart: null,
+    currentEnd: null,
+    prevStart: null,
+    prevEnd: null,
+    hasComparison: false,
+  };
 }

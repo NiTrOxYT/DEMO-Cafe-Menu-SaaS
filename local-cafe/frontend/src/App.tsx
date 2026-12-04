@@ -75,7 +75,9 @@ function Router() {
       <Route path="/admin/orders">
         {() => (
           <AdminRouteGuard permission="orders">
-            <OrdersPage />
+            <main className="min-h-[100dvh] bg-background text-foreground max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-7">
+              <OrdersPage />
+            </main>
           </AdminRouteGuard>
         )}
       </Route>

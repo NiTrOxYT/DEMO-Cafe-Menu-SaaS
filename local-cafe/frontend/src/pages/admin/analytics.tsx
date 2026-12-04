@@ -45,9 +45,11 @@ import { getOrderTotal } from "@/lib/analytics/revenue";
 
 const STATUS_COLORS: Record<string, string> = {
   pending: "#D97706",
+  accepted: "#8B5CF6",
   preparing: "#2563EB",
   ready: "#059669",
-  completed: "#B58428",
+  served: "#B58428",
+  completed: "#0D9488",
   cancelled: "#DC2626",
 };
 
@@ -64,7 +66,12 @@ const RANGE_LABELS: Record<RangeKey, string> = {
 const ANALYTICS_READ_TIMEOUT_MS = 6000;
 
 function getTableLabel(order: Order) {
-  return String(order.table_id ?? order.tableNumber ?? "Walk-in");
+  return String(order.table_number ?? order.tableNumber ?? order.table_id ?? "Walk-in").trim() || "Walk-in";
+}
+
+function formatTableDisplay(table: string) {
+  if (/^(walk[- ]?in|counter|takeaway|parcel)/i.test(table)) return table;
+  return `Table ${table}`;
 }
 
 function formatCurrency(value: number) {
@@ -276,7 +283,8 @@ export default function AnalyticsPage() {
                   }`}
                 >
                   {revenueDelta >= 0 ? "+" : ""}
-                  {Math.round(revenueDelta)}% today
+                  {Math.round(revenueDelta)}%{" "}
+                  {range === "today" ? "today" : range === "all" ? "today vs yesterday" : "vs prev"}
                 </span>
               </div>
               <div className="h-72">
@@ -356,7 +364,7 @@ export default function AnalyticsPage() {
                 label="Best table"
                 value={
                   analytics.topTables[0]
-                    ? `Table ${analytics.topTables[0].table}`
+                    ? formatTableDisplay(analytics.topTables[0].table)
                     : "No table yet"
                 }
                 detail={
@@ -460,7 +468,7 @@ export default function AnalyticsPage() {
                     <RankRow
                       key={table.table}
                       rank={index + 1}
-                      name={`Table ${table.table}`}
+                      name={formatTableDisplay(table.table)}
                       value={formatCurrency(table.revenue)}
                       detail={`${table.orders} orders`}
                       percent={(table.revenue / max) * 100}
@@ -560,7 +568,7 @@ export default function AnalyticsPage() {
                     <tr key={order.id} className="border-b border-border/60">
                       <td className="py-3 font-bold">#{order.id}</td>
                       <td className="py-3 text-muted-foreground">
-                        Table {getTableLabel(order)}
+                        {formatTableDisplay(getTableLabel(order))}
                       </td>
                       <td className="py-3 text-muted-foreground">
                         {getOrderDate(order).toLocaleString("en-IN", {

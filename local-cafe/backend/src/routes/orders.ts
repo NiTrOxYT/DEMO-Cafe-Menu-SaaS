@@ -1148,6 +1148,18 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
 
     await client.query("BEGIN");
 
+    if (resolvedSessionId) {
+      const lockedSessRes = await client.query(
+        `SELECT status FROM table_sessions WHERE id = $1 FOR UPDATE`,
+        [resolvedSessionId],
+      );
+      if (lockedSessRes.rows.length === 0 || lockedSessRes.rows[0].status !== "active") {
+        await client.query("ROLLBACK");
+        res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
+        return;
+      }
+    }
+
     const dailyOrderNum = await allocateDailyOrderNumber(client);
 
     // 1. Create parent order with idempotency_key and idempotency_payload_hash

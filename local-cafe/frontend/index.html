@@ -11,7 +11,22 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Café Menu" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (() => {
+        const path = window.location.pathname;
+        const isOrders = path === "/admin/orders" || path.startsWith("/admin/orders/");
+        const link = document.createElement("link");
+        link.id = "app-manifest";
+        link.rel = "manifest";
+        link.href = isOrders ? "/admin-orders.webmanifest" : "/manifest.webmanifest";
+        document.head.appendChild(link);
+        if (isOrders) {
+          document.title = "Orders — Kusum Kunja Café";
+          const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+          if (appleTitle) appleTitle.setAttribute("content", "Orders");
+        }
+      })();
+    </script>
     <link rel="icon" type="image/png" href="/kusum-kunja-cafe-logo.png" />
     <link rel="apple-touch-icon" href="/kusum-kunja-cafe-logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">

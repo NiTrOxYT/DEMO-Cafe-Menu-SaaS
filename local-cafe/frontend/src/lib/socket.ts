@@ -1,6 +1,7 @@
 import { io, Socket } from "socket.io-client";
 
 let socket: Socket | null = null;
+let lifecycleListenersRegistered = false;
 let activeAdminSubscription = false;
 const activeOrderSubscriptions = new Map<number, string>();
 const activeSessionSubscriptions = new Map<number, string>();
@@ -43,6 +44,22 @@ export function getSocket(): Socket {
         }
       });
     });
+
+    if (!lifecycleListenersRegistered && typeof window !== "undefined") {
+      lifecycleListenersRegistered = true;
+      window.addEventListener("pagehide", () => {
+        if (!socket?.connected) return;
+        activeSessionSubscriptions.forEach((_guestToken, sessionId) => {
+          socket?.emit("leave:session", { sessionId });
+        });
+      });
+      window.addEventListener("pageshow", (event) => {
+        if (!event.persisted || !socket?.connected) return;
+        activeSessionSubscriptions.forEach((guestToken, sessionId) => {
+          socket?.emit("join:session", { sessionId, guestToken });
+        });
+      });
+    }
   }
   return socket;
 }
@@ -98,6 +115,9 @@ export function joinSessionRoom(sessionId: number, guestToken: string): void {
 
 export function leaveSessionRoom(sessionId: number): void {
   activeSessionSubscriptions.delete(sessionId);
+  if (socket?.connected) {
+    socket.emit("leave:session", { sessionId });
+  }
 }
 
 export function onOrderCreated(callback: (order: any) => void): () => void {
@@ -140,6 +160,14 @@ export function onSessionFinished(callback: (data: { sessionId: number; tableNum
   const s = getSocket();
   s.on("session:finished", callback);
   return () => { s.off("session:finished", callback); };
+}
+
+export function onSessionPresenceChanged(
+  callback: (data: { sessionId: number; autoCloseAt: string | null; openClients: number }) => void,
+): () => void {
+  const s = getSocket();
+  s.on("session:presence_changed", callback);
+  return () => { s.off("session:presence_changed", callback); };
 }
 
 export function onPrintJobUpdated(callback: (job: any) => void): () => void {

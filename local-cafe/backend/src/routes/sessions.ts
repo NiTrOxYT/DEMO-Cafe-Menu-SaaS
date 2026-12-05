@@ -20,6 +20,7 @@ import {
   broadcastSessionUpdated,
   broadcastSessionFinished,
   broadcastSessionClosed,
+  getSessionAutoCloseAt,
 } from "../socket.js";
 
 const router = Router();
@@ -517,6 +518,7 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
         s.created_at,
         COALESCE(m.members_count, 0) AS members_count,
         COALESCE(o.orders_count, 0) AS orders_count,
+        COALESCE(o.any_orders_count, 0) AS any_orders_count,
         COALESCE(o.total_amount, 0) AS total_amount,
         COALESCE(o.unserved_orders_count, 0) AS unserved_orders_count,
         COALESCE(k.unprinted_items_count, 0) AS unprinted_items_count,
@@ -531,11 +533,11 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
       LEFT JOIN (
         SELECT 
           session_id, 
-          COUNT(*) AS orders_count, 
-          COALESCE(SUM(total), 0) AS total_amount,
+          COUNT(*) FILTER (WHERE status != 'cancelled') AS orders_count, 
+          COUNT(*) AS any_orders_count,
+          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled'), 0) AS total_amount,
           COUNT(*) FILTER (WHERE status NOT IN ('served', 'cancelled', 'completed')) AS unserved_orders_count
         FROM orders
-        WHERE status != 'cancelled'
         GROUP BY session_id
       ) o ON s.id = o.session_id
       LEFT JOIN (
@@ -573,6 +575,11 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
         unprintedItemsCount: parseInt(r.unprinted_items_count || "0", 10),
         kotsCount: parseInt(r.kots_count || "0", 10),
         latestInvoiceNumber: r.latest_invoice_number || null,
+        autoCloseAt: getSessionAutoCloseAt(
+          Number(r.id),
+          r.created_at,
+          parseInt(r.any_orders_count || "0", 10) > 0,
+        ),
       }))
     );
   } catch (err: any) {

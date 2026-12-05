@@ -162,6 +162,7 @@ export interface ActiveTableSessionSummary {
   unprintedItemsCount?: number;
   kotsCount?: number;
   latestInvoiceNumber?: string | null;
+  autoCloseAt?: string | null;
   isPaid?: boolean;
 }
 

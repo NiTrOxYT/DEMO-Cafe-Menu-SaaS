@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Kusum Kunja Café",
   "short_name": "Café Menu",
   "description": "Artisan coffee, seasonal pastries, and seamless contactless table ordering.",
@@ -9,6 +10,18 @@
   "theme_color": "#FAF8F5",
   "orientation": "portrait-primary",
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "/favicon.svg",
       "sizes": "any",

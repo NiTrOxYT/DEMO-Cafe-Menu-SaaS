@@ -1,7 +1,7 @@
 import http from "http";
 import { validateEnvironment } from "./lib/envCheck.js";
 import { createApp } from "./app.js";
-import { initSocket } from "./socket.js";
+import { initSocket, startEmptySessionCleanupLoop } from "./socket.js";
 import { runMigrations } from "./db/migrate.js";
 import { startPrintJobRecoveryLoop } from "./lib/printerClient.js";
 import { startServerBackupScheduler } from "./lib/backup.js";
@@ -26,6 +26,7 @@ async function startServer() {
     // 4. Start background reconciliation loop for pending print jobs across restarts
     startPrintJobRecoveryLoop();
     startServerBackupScheduler();
+    startEmptySessionCleanupLoop();
 
     // 4. Start listening
     server.listen(PORT, "0.0.0.0", () => {

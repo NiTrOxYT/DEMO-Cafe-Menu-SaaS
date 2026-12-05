@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import { calculateDaySellTotal } from "@/lib/analytics/revenue";
-import { animateStaggerIn, useGSAP } from "@/lib/gsap";
+import { animateStaggerIn, gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
 import {
   useListOrders,
   getOrderDisplayNumber,
@@ -27,6 +27,7 @@ import {
   onSessionCreated,
   onSessionUpdated,
   onSessionFinished,
+  onSessionPresenceChanged,
   onPrintJobUpdated,
   onSocketConnect,
 } from "@/lib/socket";
@@ -216,6 +217,9 @@ export default function OrdersPage() {
   const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
+  const prevExpandedGroupKeyRef = useRef<string | null>(null);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [manualOrderTarget, setManualOrderTarget] = useState<ManualOrderTargetSession | null>(null);
   const { toast } = useToast();
@@ -227,6 +231,113 @@ export default function OrdersPage() {
       animateStaggerIn(".orders-stat-card", { y: 10, duration: 0.34, stagger: 0.035 });
     },
     { scope: ordersScopeRef, dependencies: [isLoading] },
+  );
+
+  useEffect(() => {
+    const hasIdleTimer = activeSessions.some(
+      (s) => Boolean(s.autoCloseAt) && (s.ordersCount || 0) === 0,
+    );
+    if (!hasIdleTimer) return;
+    setCountdownNowMs(Date.now());
+    const id = setInterval(() => setCountdownNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeSessions]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const handleViewportChange = () => {
+      if (!mq.matches && ordersScopeRef.current) {
+        gsap.set(ordersScopeRef.current.querySelectorAll("[data-session-details]"), {
+          clearProps: "display,height,overflow,transform,opacity",
+        });
+      }
+    };
+    mq.addEventListener("change", handleViewportChange);
+    return () => mq.removeEventListener("change", handleViewportChange);
+  }, []);
+
+  useGSAP(
+    () => {
+      const root = ordersScopeRef.current;
+      if (!root) {
+        prevExpandedGroupKeyRef.current = expandedGroupKey;
+        return;
+      }
+
+      const isMobile =
+        typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+      const detailsEls = Array.from(root.querySelectorAll<HTMLElement>("[data-session-details]"));
+      const chevronEls = Array.from(root.querySelectorAll<HTMLElement>("[data-session-chevron]"));
+
+      if (!isMobile) {
+        gsap.set(detailsEls, { clearProps: "display,height,overflow,transform,opacity" });
+        prevExpandedGroupKeyRef.current = expandedGroupKey;
+        return;
+      }
+
+      const prevKey = prevExpandedGroupKeyRef.current;
+      prevExpandedGroupKeyRef.current = expandedGroupKey;
+
+      const reduced = prefersReducedMotion();
+      for (const chev of chevronEls) {
+        const open = chev.dataset.sessionChevron === expandedGroupKey;
+        if (reduced) {
+          gsap.set(chev, { rotation: open ? 180 : 0 });
+        } else {
+          gsap.to(chev, { rotation: open ? 180 : 0, duration: 0.22, ease: "power2.out", overwrite: true });
+        }
+      }
+
+      if (prevKey && prevKey !== expandedGroupKey) {
+        const prevEl = detailsEls.find((el) => el.dataset.sessionDetails === prevKey);
+        if (prevEl) {
+          gsap.killTweensOf(prevEl);
+          if (reduced) {
+            gsap.set(prevEl, { clearProps: "display,height,overflow,transform,opacity" });
+          } else {
+            const currentHeight = prevEl.offsetHeight;
+            gsap.set(prevEl, { display: "block", overflow: "hidden", height: currentHeight, opacity: 1, y: 0 });
+            gsap.to(prevEl, {
+              height: 0,
+              opacity: 0,
+              y: -4,
+              duration: 0.22,
+              ease: "power2.inOut",
+              onComplete: () => {
+                gsap.set(prevEl, { clearProps: "display,height,overflow,transform,opacity" });
+              },
+            });
+          }
+        }
+      }
+
+      if (expandedGroupKey) {
+        const nextEl = detailsEls.find((el) => el.dataset.sessionDetails === expandedGroupKey);
+        if (nextEl) {
+          gsap.killTweensOf(nextEl);
+          if (reduced) {
+            gsap.set(nextEl, { display: "block", opacity: 1, clearProps: "height,overflow,transform" });
+          } else {
+            gsap.set(nextEl, { display: "block", overflow: "hidden", height: "auto", opacity: 1, y: 0 });
+            const targetHeight = nextEl.scrollHeight;
+            gsap.fromTo(
+              nextEl,
+              { height: 0, opacity: 0, y: -6 },
+              {
+                height: targetHeight,
+                opacity: 1,
+                y: 0,
+                duration: 0.28,
+                ease: "power3.out",
+                clearProps: "height,overflow,transform,opacity",
+              },
+            );
+          }
+        }
+      }
+    },
+    { scope: ordersScopeRef, dependencies: [expandedGroupKey] },
   );
 
   useGSAP(
@@ -472,6 +583,13 @@ export default function OrdersPage() {
       fetchOrders();
     });
 
+    const unsubSessionPresence = onSessionPresenceChanged(({ sessionId, autoCloseAt }) => {
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, autoCloseAt } : s)),
+      );
+      if (autoCloseAt) setCountdownNowMs(Date.now());
+    });
+
     const unsubPrintJob = onPrintJobUpdated(() => {
       fetchPrinterStatus();
       fetchSessions();
@@ -493,6 +611,7 @@ export default function OrdersPage() {
       unsubSessionCreated();
       unsubSessionUpdated();
       unsubSessionFinished();
+      unsubSessionPresence();
       unsubPrintJob();
       unsubReconnect();
     };
@@ -1165,18 +1284,260 @@ export default function OrdersPage() {
             ).length;
 
             const canPay = Boolean(activeSession) && validSessionOrders.length > 0 && unservedCount === 0;
+            const autoCloseSec =
+              activeSession?.autoCloseAt && group.orders.length === 0
+                ? Math.max(0, Math.ceil((new Date(activeSession.autoCloseAt).getTime() - countdownNowMs) / 1000))
+                : null;
+            const autoCloseLabel =
+              autoCloseSec !== null
+                ? autoCloseSec === 0
+                  ? "Closing..."
+                  : `${Math.floor(autoCloseSec / 60)}:${String(autoCloseSec % 60).padStart(2, "0")}`
+                : null;
+            const isExpanded = expandedGroupKey === group.groupKey;
+            const sessionTitle = /^walk-in/i.test(group.tableNumber)
+              ? group.tableNumber
+              : `Table ${group.tableNumber}`;
+            const itemSourceOrders = validSessionOrders.length > 0 ? displayedOrders.filter((o) => o.status !== "cancelled") : displayedOrders;
+            const compactItems = itemSourceOrders.flatMap((ord) => ord.order_items ?? []);
+            const visibleCompactItems = compactItems.slice(0, 4);
+            const hiddenItemsCount = Math.max(0, compactItems.length - visibleCompactItems.length);
+
+            const renderSessionActions = (mobile: boolean) => {
+              if (activeSession) {
+                return (
+                  <div className={mobile ? "space-y-2" : "flex flex-col sm:items-end gap-2"}>
+                    <div className={mobile ? "grid grid-cols-2 gap-2" : "flex items-center gap-2 flex-wrap"}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          openAddItemsForSession(
+                            activeSession,
+                            validSessionOrders.length,
+                            tableTotal,
+                            unservedCount,
+                          )
+                        }
+                        className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                      >
+                        <Plus size={13} className="mr-1.5" />
+                        Add Items
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={validSessionOrders.length === 0}
+                        onClick={() =>
+                          setPrintPreviewTarget({
+                            type: "INVOICE",
+                            sessionId: activeSession.id,
+                            tableNumber: group.tableNumber,
+                          })
+                        }
+                        className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
+                      >
+                        <FileText size={13} className="mr-1.5 text-[#8E6314]" />
+                        Generate Bill
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant={mobile ? "outline" : "ghost"}
+                        onClick={() =>
+                          setPrintHistoryModal({
+                            open: true,
+                            sessionId: activeSession.id,
+                            tableNumber: group.tableNumber,
+                          })
+                        }
+                        className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        <History size={13} className="mr-1" />
+                        Prints
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={closingSessionId === activeSession.id}
+                        onClick={() => initiateCloseSession(activeSession, group.orders)}
+                        className="text-xs font-medium border-border hover:bg-stone-100 hover:text-stone-900"
+                      >
+                        <XCircle size={13} className="mr-1.5 text-amber-700" />
+                        Close Session
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        disabled={!canPay || payingSessionId === activeSession.id}
+                        onClick={() => openPayModal(activeSession.id, group.tableNumber, tableTotal, tableDiscount)}
+                        className={`${mobile ? "col-span-2 h-9 " : ""}${
+                          canPay
+                            ? "bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
+                            : "bg-muted text-muted-foreground border border-border text-xs cursor-not-allowed opacity-70"
+                        }`}
+                      >
+                        <Receipt size={14} className="mr-1.5" />
+                        {payingSessionId === activeSession.id
+                          ? "Processing Payment..."
+                          : `Mark Paid & Generate Bill (${formatINR(tableTotal)})`}
+                      </Button>
+                    </div>
+
+                    {!canPay && (
+                      <p className="text-[11px] text-amber-700 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 flex items-center gap-1">
+                        <AlertCircle size={11} className="shrink-0" />
+                        <span>
+                          {validSessionOrders.length === 0
+                            ? "No orders placed yet for this session"
+                            : `Must serve or cancel all orders before payment (${unservedCount} in progress)`}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+
+              if (!group.sessionId) return null;
+
+              return (
+                <div className={mobile ? "grid grid-cols-2 gap-2" : "flex items-center gap-2 flex-wrap self-start sm:self-center"}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={validSessionOrders.length === 0}
+                    onClick={() =>
+                      setPrintPreviewTarget({
+                        type: "INVOICE",
+                        sessionId: group.sessionId!,
+                        tableNumber: group.tableNumber,
+                      })
+                    }
+                    className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
+                  >
+                    <FileText size={13} className="mr-1.5 text-[#8E6314]" />
+                    Generate Bill
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setPrintHistoryModal({
+                        open: true,
+                        sessionId: group.sessionId,
+                        tableNumber: group.tableNumber,
+                      })
+                    }
+                    className="text-xs font-medium"
+                  >
+                    <History size={13} className="mr-1.5" />
+                    {mobile ? "Prints" : "Print History / Reprint"}
+                  </Button>
+                </div>
+              );
+            };
 
             return (
               <div
                 key={group.groupKey}
-                className="orders-session-card bg-card border border-border rounded-2xl p-5 space-y-4 shadow-xs"
+                className={`orders-session-card bg-card border rounded-2xl p-3.5 md:p-5 space-y-3 md:space-y-4 shadow-xs transition-colors ${
+                  isExpanded ? "max-md:border-[#D9BA78]" : "border-border"
+                }`}
               >
-                {/* Table Header with Session Status & Paid Action */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+                {/* Mobile Compact Accordion Trigger (always shows table/walk-in, items, and total price) */}
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() =>
+                    setExpandedGroupKey((prev) => (prev === group.groupKey ? null : group.groupKey))
+                  }
+                  className="md:hidden w-full text-left space-y-2 focus:outline-none"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-sans text-[15px] font-bold tracking-[-0.01em] text-foreground truncate">
+                        {sessionTitle}
+                      </span>
+                      {unservedCount > 0 ? (
+                        <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
+                          {unservedCount} active
+                        </span>
+                      ) : activeSession ? (
+                        autoCloseLabel ? (
+                          <span
+                            title="User closed browser with no orders — session auto-closes when timer hits 0"
+                            className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums"
+                          >
+                            <Clock size={10} />
+                            {autoCloseLabel === "Closing..." ? autoCloseLabel : `Closes in ${autoCloseLabel}`}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-800 border border-teal-500/25">
+                            {validSessionOrders.length > 0 ? "Ready" : "Open"}
+                          </span>
+                        )
+                      ) : (
+                        <span className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                          {group.statusLabel || "Past"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-sans text-[15px] font-bold tabular-nums text-foreground">
+                        {formatINR(tableTotal)}
+                      </span>
+                      <ChevronDown
+                        size={16}
+                        data-session-chevron={group.groupKey}
+                        className="text-muted-foreground shrink-0"
+                      />
+                    </div>
+                  </div>
+
+                  {!isExpanded && (
+                    <div className="border-t border-border/60 pt-2 space-y-1">
+                      {compactItems.length === 0 ? (
+                        <p className="text-xs text-muted-foreground italic">
+                          No orders placed yet — tap for options
+                        </p>
+                      ) : (
+                        <>
+                          {visibleCompactItems.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 text-xs leading-snug"
+                            >
+                              <span className="text-foreground/90 truncate">
+                                <span className="font-semibold text-[#8E6314] tabular-nums mr-1">
+                                  {item.quantity}×
+                                </span>
+                                {item.item_name}
+                              </span>
+                              <span className="text-[#5E544B] font-medium tabular-nums shrink-0">
+                                {formatINR(item.price * item.quantity)}
+                              </span>
+                            </div>
+                          ))}
+                          {hiddenItemsCount > 0 && (
+                            <p className="text-[11px] font-medium text-[#8E6314]">
+                              +{hiddenItemsCount} more {hiddenItemsCount === 1 ? "item" : "items"} · Tap to expand
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </button>
+
+                {/* Desktop Table Header with Session Status & Paid Action */}
+                <div className="hidden md:flex md:items-center justify-between gap-3 pb-4 border-b border-border">
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
-                        Table {group.tableNumber}
+                        {sessionTitle}
                       </span>
                       {activeSession ? (
                         <>
@@ -1192,6 +1553,15 @@ export default function OrdersPage() {
                           <span className="text-xs font-medium text-[#5E544B] tabular-nums">
                             Session #{activeSession.id}
                           </span>
+                          {autoCloseLabel && (
+                            <span
+                              title="User closed browser with no orders — session auto-closes when timer hits 0"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums"
+                            >
+                              <Clock size={11} />
+                              {autoCloseLabel === "Closing..." ? autoCloseLabel : `Closes in ${autoCloseLabel}`}
+                            </span>
+                          )}
                         </>
                       ) : (
                         <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
@@ -1210,170 +1580,77 @@ export default function OrdersPage() {
                     </div>
                   </div>
 
-                  {/* Session Actions (Add Items, Generate Bill, History, Close Session & Paid) */}
-                  {activeSession ? (
-                    <div className="flex flex-col sm:items-end gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {/* Add Items to Session */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            openAddItemsForSession(
-                              activeSession,
-                              validSessionOrders.length,
-                              tableTotal,
-                              unservedCount,
-                            )
-                          }
-                          className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-                        >
-                          <Plus size={13} className="mr-1.5" />
-                          Add Items
-                        </Button>
-
-                        {/* Generate Bill */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={validSessionOrders.length === 0}
-                          onClick={() =>
-                            setPrintPreviewTarget({
-                              type: "INVOICE",
-                              sessionId: activeSession.id,
-                              tableNumber: group.tableNumber,
-                            })
-                          }
-                          className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
-                        >
-                          <FileText size={13} className="mr-1.5 text-[#8E6314]" />
-                          Generate Bill
-                        </Button>
-
-                        {/* Session Print History / Reprints */}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setPrintHistoryModal({
-                              open: true,
-                              sessionId: activeSession.id,
-                              tableNumber: group.tableNumber,
-                            })
-                          }
-                          className="text-xs font-medium text-muted-foreground hover:text-foreground"
-                        >
-                          <History size={13} className="mr-1" />
-                          Prints
-                        </Button>
-
-                        {/* Close Session (Unpaid) */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={closingSessionId === activeSession.id}
-                          onClick={() => initiateCloseSession(activeSession, group.orders)}
-                          className="text-xs font-medium border-border hover:bg-stone-100 hover:text-stone-900"
-                        >
-                          <XCircle size={13} className="mr-1.5 text-amber-700" />
-                          Close Session
-                        </Button>
-
-                        {/* Paid Action */}
-                        <Button
-                          size="sm"
-                          disabled={!canPay || payingSessionId === activeSession.id}
-                          onClick={() => openPayModal(activeSession.id, group.tableNumber, tableTotal, tableDiscount)}
-                          className={
-                            canPay
-                              ? "bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs"
-                              : "bg-muted text-muted-foreground border border-border text-xs cursor-not-allowed opacity-70"
-                          }
-                        >
-                          <Receipt size={14} className="mr-1.5" />
-                          {payingSessionId === activeSession.id
-                            ? "Processing Payment..."
-                            : `Mark Paid & Generate Bill (${formatINR(tableTotal)})`}
-                        </Button>
-                      </div>
-
-                      {!canPay && (
-                        <p className="text-[11px] text-amber-700 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 flex items-center gap-1">
-                          <AlertCircle size={11} />
-                          {validSessionOrders.length === 0
-                            ? "No orders placed yet for this session"
-                            : `Must serve or cancel all orders before payment (${unservedCount} in progress)`}
-                        </p>
-                      )}
-                    </div>
-                  ) : group.sessionId ? (
-                    <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={validSessionOrders.length === 0}
-                        onClick={() =>
-                          setPrintPreviewTarget({
-                            type: "INVOICE",
-                            sessionId: group.sessionId!,
-                            tableNumber: group.tableNumber,
-                          })
-                        }
-                        className="text-xs font-semibold border-stone-300 bg-white hover:bg-stone-100 text-stone-900 disabled:opacity-50"
-                      >
-                        <FileText size={13} className="mr-1.5 text-[#8E6314]" />
-                        Generate Bill
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setPrintHistoryModal({
-                            open: true,
-                            sessionId: group.sessionId,
-                            tableNumber: group.tableNumber,
-                          })
-                        }
-                        className="text-xs font-medium"
-                      >
-                        <History size={13} className="mr-1.5" />
-                        Print History / Reprint
-                      </Button>
-                    </div>
-                  ) : null}
+                  {renderSessionActions(false)}
                 </div>
 
-                {/* Individual Orders for this Table */}
-                {displayedOrders.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-background/50">
-                    {group.isCurrentActive ? (
-                      <div className="space-y-2.5">
-                        <p>No orders placed yet for Table {group.tableNumber} in this session.</p>
-                        {activeSession && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              openAddItemsForSession(
-                                activeSession,
-                                validSessionOrders.length,
-                                tableTotal,
-                                unservedCount,
-                              )
-                            }
-                            className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-                          >
-                            <Plus size={13} className="mr-1.5" />
-                            Add Items to Session #{activeSession.id}
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      `No orders matching the current filter for Table ${group.tableNumber}.`
-                    )}
+                {/* Expandable Body (accordion-controlled via GSAP on mobile, always visible on desktop) */}
+                <div
+                  data-session-details={group.groupKey}
+                  data-open={isExpanded ? "true" : "false"}
+                  className="max-md:data-[open=false]:hidden space-y-3 md:space-y-4 max-md:border-t max-md:border-border/70 max-md:pt-3"
+                >
+                  {/* Mobile-only Session Metadata & Controls revealed on expand */}
+                  <div className="md:hidden space-y-2.5">
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[#5E544B] tabular-nums">
+                      {activeSession ? (
+                        <>
+                          <span className="font-semibold px-2 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] inline-flex items-center gap-1">
+                            <Users size={11} />
+                            {activeSession.membersCount}/{activeSession.partySize} Guests
+                          </span>
+                          {activeSession.joinCode && (
+                            <span className="font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              PIN {activeSession.joinCode}
+                            </span>
+                          )}
+                          <span>Session #{activeSession.id}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      ) : group.sessionId ? (
+                        <>
+                          <span>Session #{group.sessionId}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      ) : null}
+                      <span>
+                        {validSessionOrders.length} {validSessionOrders.length === 1 ? "order" : "orders"}
+                      </span>
+                    </div>
+
+                    {renderSessionActions(true)}
                   </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pt-1">
+
+                  {/* Individual Orders for this Table */}
+                  {displayedOrders.length === 0 ? (
+                    <div className="py-5 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-background/50">
+                      {group.isCurrentActive ? (
+                        <div className="space-y-2.5">
+                          <p>No orders placed yet for {sessionTitle} in this session.</p>
+                          {activeSession && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                openAddItemsForSession(
+                                  activeSession,
+                                  validSessionOrders.length,
+                                  tableTotal,
+                                  unservedCount,
+                                )
+                              }
+                              className="text-xs font-semibold border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                            >
+                              <Plus size={13} className="mr-1.5" />
+                              Add Items to Session #{activeSession.id}
+                            </Button>
+                          )}
+                        </div>
+                      ) : (
+                        `No orders matching the current filter for ${sessionTitle}.`
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4 pt-0.5">
                     {[...displayedOrders]
                       .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
                       .map((order) => {
@@ -1604,6 +1881,7 @@ export default function OrdersPage() {
                     })}
                   </div>
                 )}
+                </div>
               </div>
             );
           });

@@ -1,5 +1,5 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
-import { Switch, Route, Router as WouterRouter } from "wouter";
+import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -63,9 +63,32 @@ class AppErrorBoundary extends Component<
   }
 }
 
+function RoutePwaMetaSync() {
+  const [location] = useLocation();
+
+  useEffect(() => {
+    const isOrders = location === "/admin/orders" || location.startsWith("/admin/orders/");
+    const manifestLink = document.getElementById("app-manifest") as HTMLLinkElement | null;
+    const desiredHref = isOrders ? "/admin-orders.webmanifest" : "/manifest.webmanifest";
+    if (manifestLink && manifestLink.getAttribute("href") !== desiredHref) {
+      manifestLink.setAttribute("href", desiredHref);
+    }
+
+    document.title = isOrders ? "Orders — Kusum Kunja Café" : "Kusum Kunja Café";
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitle) {
+      appleTitle.setAttribute("content", isOrders ? "Orders" : "Café Menu");
+    }
+  }, [location]);
+
+  return null;
+}
+
 function Router() {
   return (
-    <Switch>
+    <>
+      <RoutePwaMetaSync />
+      <Switch>
       <Route path="/" component={Menu} />
       <Route path="/qr-menu" component={Menu} />
       <Route path="/offers" component={Menu} />
@@ -129,6 +152,7 @@ function Router() {
       <Route path="/bill" component={BillPage} />
       <Route component={NotFound} />
     </Switch>
+    </>
   );
 }
 

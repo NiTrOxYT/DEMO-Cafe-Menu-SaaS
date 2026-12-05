@@ -72,8 +72,14 @@ export interface OrderItem {
   kot_number?: string | null;
 }
 
+export function getOrderDisplayNumber(order?: { id: number; daily_order_number?: number | null } | null): number {
+  if (!order) return 0;
+  return Number(order.daily_order_number || order.id);
+}
+
 export interface Order {
   id: number;
+  daily_order_number?: number | null;
   cafe_id?: number;
   table_id?: number;
   table_number?: string;
@@ -1594,6 +1600,7 @@ export async function getSessionPrintSummary(sessionId: number): Promise<Session
 export interface KotPreviewResponse {
   mode: "NEW" | "REPRINT";
   orderId: number;
+  orderDisplayNumber?: number;
   sessionId: number | null;
   tableNumber: string;
   kotId: number | null;

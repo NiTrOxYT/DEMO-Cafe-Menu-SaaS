@@ -39,6 +39,17 @@ async function isOrderStaff(req: Request): Promise<boolean> {
   return hasAnyPermission(admin, ["orders"]);
 }
 
+async function allocateDailyOrderNumber(client: any): Promise<number> {
+  const seqRes = await client.query(
+    `INSERT INTO daily_order_counters (order_date, last_number)
+     VALUES ((NOW() AT TIME ZONE 'Asia/Kolkata')::date, 1)
+     ON CONFLICT (order_date)
+     DO UPDATE SET last_number = daily_order_counters.last_number + 1
+     RETURNING last_number`,
+  );
+  return Number(seqRes.rows[0].last_number);
+}
+
 async function findWalkinOnlyItemsInOrder(client: any, items: any[]): Promise<string[]> {
   const ids = items
     .map((it: any) => Number(it.menuItemId || it.menu_item_id || 0))
@@ -309,6 +320,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
     const ordersRes = await query(`
       SELECT 
         o.id,
+        o.daily_order_number,
         o.cafe_id,
         o.table_id,
         o.table_number,
@@ -422,6 +434,7 @@ router.get("/orders/:id", async (req: Request, res: Response) => {
     const ordersRes = await query(`
       SELECT 
         o.id,
+        o.daily_order_number,
         o.cafe_id,
         o.table_id,
         o.table_number,
@@ -737,12 +750,13 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
     }
 
     const { hash: tokenHash } = generateOrderAccessToken();
+    const dailyOrderNum = await allocateDailyOrderNumber(client);
     const orderRes = await client.query(
       `INSERT INTO orders (
         cafe_id, table_id, table_number, customer_name, customer_phone,
         subtotal, discount, promo_code, offer_id, tax, total, status, is_active, is_paid, is_updated,
-        notes, session_id, order_access_token_hash, created_at
-      ) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, true, false, false, $11, $12, $13, NOW())
+        notes, session_id, order_access_token_hash, daily_order_number, created_at
+      ) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, true, false, false, $11, $12, $13, $14, NOW())
       RETURNING *`,
       [
         resolvedTableId,
@@ -758,6 +772,7 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
         notes ? String(notes).trim() : null,
         resolvedSessionId,
         tokenHash,
+        dailyOrderNum,
       ],
     );
     insertedOrder = orderRes.rows[0];
@@ -1029,6 +1044,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
         const existingRes = await client.query(
           `SELECT 
             o.id,
+            o.daily_order_number,
             o.cafe_id,
             o.table_id,
             o.table_number,
@@ -1132,18 +1148,20 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
 
     await client.query("BEGIN");
 
+    const dailyOrderNum = await allocateDailyOrderNumber(client);
+
     // 1. Create parent order with idempotency_key and idempotency_payload_hash
     const orderRes = await client.query(
       `INSERT INTO orders (
         cafe_id, table_id, table_number, customer_name, customer_phone,
         subtotal, discount, promo_code, offer_id, tax, total, status, is_active, is_paid, is_updated,
         notes, session_id, guest_member_id, order_access_token_hash,
-        idempotency_key, idempotency_payload_hash, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', true, false, false, $12, $13, $14, $15, $16, $17, NOW())
+        idempotency_key, idempotency_payload_hash, daily_order_number, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', true, false, false, $12, $13, $14, $15, $16, $17, $18, NOW())
       RETURNING *`,
       [
         Number(cafeId) || 1,
-        tableId ? Number(tableId) : (resolvedTableNumber ? Number(resolvedTableNumber) : null),
+        tableId ? Number(tableId) : (resolvedTableNumber && /^\d+$/.test(resolvedTableNumber) ? Number(resolvedTableNumber) : null),
         resolvedTableNumber,
         customerName || null,
         customerPhone || null,
@@ -1159,6 +1177,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
         tokenHash,
         idempotencyKey || null,
         idempotencyKey ? incomingPayloadHash : null,
+        dailyOrderNum,
       ]
     );
 
@@ -1224,6 +1243,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       const existingRes = await query(
         `SELECT 
           o.id,
+          o.daily_order_number,
           o.cafe_id,
           o.table_id,
           o.table_number,

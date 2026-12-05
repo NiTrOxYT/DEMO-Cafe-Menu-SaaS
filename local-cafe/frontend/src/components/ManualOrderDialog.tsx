@@ -6,6 +6,7 @@ import {
   generateSessionBill,
   getCategories,
   getMenu,
+  getOrderDisplayNumber,
   MenuItem,
   payTableSession,
   PrinterStatusResponse,
@@ -302,9 +303,10 @@ export function ManualOrderDialog({
         items: buildOrderPayloadItems(),
       });
 
+      const displayOrderNum = getOrderDisplayNumber(res.order);
       if (!printKot) {
         toast({
-          title: `Order #${res.order.id} Created (${res.tableNumber})`,
+          title: `Order #${displayOrderNum} Created (${res.tableNumber})`,
           description: "Order created without printing KOT.",
         });
       } else {
@@ -312,17 +314,17 @@ export function ManualOrderDialog({
         if (kot?.status === "FAILED") {
           toast({
             variant: "destructive",
-            title: `Order #${res.order.id} created — KOT print failed`,
+            title: `Order #${displayOrderNum} created — KOT print failed`,
             description: kot.errorMessage || "Check printer or retry from Orders.",
           });
         } else if (kot?.status === "PRINTED") {
           toast({
-            title: `Order #${res.order.id} & KOT Printed (${res.tableNumber})`,
+            title: `Order #${displayOrderNum} & KOT Printed (${res.tableNumber})`,
             description: `${kot.kotNumber || "KOT"} sent to 80mm thermal printer.`,
           });
         } else {
           toast({
-            title: `Order #${res.order.id} Created (${res.tableNumber})`,
+            title: `Order #${displayOrderNum} Created (${res.tableNumber})`,
             description:
               kot?.printerOnline === false
                 ? "Printer offline — KOT queued in print queue."
@@ -362,7 +364,7 @@ export function ManualOrderDialog({
 
       toast({
         title: `Items Added to ${formatTableLabel(res.tableNumber)}`,
-        description: `Order #${res.order.id} added as Served to Session #${res.sessionId}.`,
+        description: `Order #${getOrderDisplayNumber(res.order)} added as Served to Session #${res.sessionId}.`,
       });
 
       onCompleted();
@@ -450,7 +452,7 @@ export function ManualOrderDialog({
       } else if (jobStatus === "FAILED" || !isOnline) {
         toast({
           variant: jobStatus === "FAILED" ? "destructive" : "default",
-          title: `Order #${created.order.id} Saved — Opening Bill Preview`,
+          title: `Order #${getOrderDisplayNumber(created.order)} Saved — Opening Bill Preview`,
           description:
             billRes.printJob?.error_message ||
             "Printer offline — use Print 80mm (Browser) or Retry.",

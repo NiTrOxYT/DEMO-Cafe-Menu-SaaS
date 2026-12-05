@@ -663,6 +663,39 @@ export async function runMigrations() {
       UPDATE admin_users
       SET role_id = (SELECT id FROM admin_roles WHERE name = 'Owner' LIMIT 1)
       WHERE role_id IS NULL;
+
+      -- 14. Daily resetting order numbers (#1 each day in Asia/Kolkata)
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS daily_order_number INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_orders_daily_order_number ON orders(daily_order_number);
+
+      CREATE TABLE IF NOT EXISTS daily_order_counters (
+        order_date DATE PRIMARY KEY,
+        last_number INTEGER NOT NULL DEFAULT 0
+      );
+
+      WITH numbered AS (
+        SELECT
+          id,
+          ROW_NUMBER() OVER (
+            PARTITION BY (created_at AT TIME ZONE 'Asia/Kolkata')::date
+            ORDER BY created_at ASC, id ASC
+          )::integer AS seq_num
+        FROM orders
+      )
+      UPDATE orders o
+      SET daily_order_number = numbered.seq_num
+      FROM numbered
+      WHERE o.id = numbered.id
+        AND o.daily_order_number IS NULL;
+
+      INSERT INTO daily_order_counters (order_date, last_number)
+      SELECT
+        (created_at AT TIME ZONE 'Asia/Kolkata')::date AS order_date,
+        COALESCE(MAX(daily_order_number), 0)::integer AS last_number
+      FROM orders
+      GROUP BY 1
+      ON CONFLICT (order_date) DO UPDATE
+        SET last_number = GREATEST(daily_order_counters.last_number, EXCLUDED.last_number);
     `);
 
     console.log("[Migration] Schema migration completed successfully with zero copied production rows.");

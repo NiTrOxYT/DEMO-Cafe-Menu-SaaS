@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getOrder } from "@/lib/api";
+import { getOrder, getOrderDisplayNumber } from "@/lib/api";
 import { joinOrderRoom, onOrderUpdated, onOrderStatusChanged, onSocketConnect, onSessionFinished } from "@/lib/socket";
 import { ArrowLeft, Clock, ChefHat, CheckCircle, Sparkles, Receipt } from "lucide-react";
 import { animateStaggerIn, gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
@@ -294,7 +294,7 @@ export default function CurrentOrder() {
             Live Order
           </p>
           <h1 className="font-serif text-base font-bold" style={{ color: CREAM }}>
-            Order #{order.id}
+            Order #{getOrderDisplayNumber(order)}
           </h1>
         </div>
         <div

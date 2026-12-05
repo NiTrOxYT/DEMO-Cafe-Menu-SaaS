@@ -445,6 +445,7 @@ router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
     const ordersRes = await query(
       `SELECT 
         o.id,
+        o.daily_order_number,
         o.cafe_id,
         o.table_id,
         o.table_number,

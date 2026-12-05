@@ -389,7 +389,7 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
   try {
     const orderId = parseInt(String(req.params.id), 10);
     const orderRes = await query(
-      `SELECT id, session_id, table_id, table_number, status, notes, created_at
+      `SELECT id, daily_order_number, session_id, table_id, table_number, status, notes, created_at
        FROM orders WHERE id = $1`,
       [orderId]
     );
@@ -421,8 +421,9 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
     const unprintedRows = itemsRes.rows.filter((r) => !r.kot_id);
     const settings = await getCafeSettings();
     const tableNum = String(order.table_number || order.table_id || "1");
+    const displayOrderNum = Number(order.daily_order_number || order.id);
     const orderNotes = order.notes && String(order.notes).trim()
-      ? [{ orderId: order.id, note: String(order.notes).trim() }]
+      ? [{ orderId: displayOrderNum, note: String(order.notes).trim() }]
       : [];
 
     if (unprintedRows.length > 0) {
@@ -438,7 +439,7 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
         cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
         kotNumber: "NEW KOT",
         tableNumber: tableNum,
-        orderNumbers: [order.id],
+        orderNumbers: [displayOrderNum],
         createdAt: new Date(),
         items,
         orderNotes,
@@ -449,6 +450,7 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
       res.json({
         mode: "NEW" as const,
         orderId: order.id,
+        orderDisplayNumber: displayOrderNum,
         sessionId: order.session_id,
         tableNumber: tableNum,
         kotId: null,
@@ -476,11 +478,18 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
     }));
     const snapNotes = Array.isArray(snapshot) ? orderNotes : snapshot.orderNotes || orderNotes;
 
+    const origOrderIds = Array.isArray(origKot?.order_ids) ? origKot.order_ids.map(Number) : [order.id];
+    const displayNumsRes = await query(
+      `SELECT id, COALESCE(daily_order_number, id) AS display_num FROM orders WHERE id = ANY($1::int[]) ORDER BY id ASC`,
+      [origOrderIds]
+    );
+    const displayNums = displayNumsRes.rows.length > 0 ? displayNumsRes.rows.map((r) => Number(r.display_num)) : [displayOrderNum];
+
     const rendered = renderKotTicket({
       cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
       kotNumber: origKot?.kot_number || `KOT-${latestKotId}`,
       tableNumber: tableNum,
-      orderNumbers: Array.isArray(origKot?.order_ids) ? origKot.order_ids : [order.id],
+      orderNumbers: displayNums,
       createdAt: origKot?.created_at || order.created_at,
       items,
       orderNotes: snapNotes,
@@ -491,6 +500,7 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
     res.json({
       mode: "REPRINT" as const,
       orderId: order.id,
+      orderDisplayNumber: displayOrderNum,
       sessionId: order.session_id,
       tableNumber: tableNum,
       kotId: origKot?.id || latestKotId,
@@ -715,7 +725,8 @@ router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async 
         oi.variations,
         oi.special_instructions,
         o.notes AS order_notes,
-        o.table_id
+        o.table_id,
+        o.daily_order_number
        FROM order_items oi
        JOIN orders o ON oi.order_id = o.id
        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
@@ -739,17 +750,22 @@ router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async 
     const kotNumber = `KOT-${String(seqRes.rows[0].seq).padStart(5, "0")}`;
 
     const orderIds = Array.from(new Set(unprintedRes.rows.map((r) => Number(r.order_id))));
+    const displayNumMap = new Map<number, number>();
+    for (const row of unprintedRes.rows) {
+      displayNumMap.set(Number(row.order_id), Number(row.daily_order_number || row.order_id));
+    }
+    const displayOrderNumbers = orderIds.map((id) => displayNumMap.get(id) ?? id);
     const notesMap = new Map<number, string>();
     for (const row of unprintedRes.rows) {
       if (row.order_notes && String(row.order_notes).trim()) {
-        notesMap.set(Number(row.order_id), String(row.order_notes).trim());
+        notesMap.set(Number(row.daily_order_number || row.order_id), String(row.order_notes).trim());
       }
     }
     const orderNotes = Array.from(notesMap.entries()).map(([orderId, note]) => ({ orderId, note }));
 
     const itemsSnapshot = unprintedRes.rows.map((r) => ({
       orderItemId: r.order_item_id,
-      orderId: r.order_id,
+      orderId: Number(r.daily_order_number || r.order_id),
       itemName: r.item_name,
       quantity: Number(r.quantity),
       variations: r.variations || null,
@@ -761,7 +777,7 @@ router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async 
       cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
       kotNumber,
       tableNumber: String(session.table_number),
-      orderNumbers: orderIds,
+      orderNumbers: displayOrderNumbers,
       createdAt: new Date(),
       items: itemsSnapshot,
       orderNotes,
@@ -876,14 +892,23 @@ router.post("/kots/:id/reprint", requirePermission("printers", "orders"), async 
     const snapshot = targetKot.items_snapshot || {};
     const items = Array.isArray(snapshot) ? snapshot : snapshot.items || [];
     const orderNotes = Array.isArray(snapshot) ? [] : snapshot.orderNotes || [];
-    const orderIds = Array.isArray(targetKot.order_ids) ? targetKot.order_ids : [];
+    const orderIds = Array.isArray(targetKot.order_ids) ? targetKot.order_ids.map(Number) : [];
+    const displayNumsRes = orderIds.length > 0
+      ? await client.query(
+          `SELECT id, COALESCE(daily_order_number, id) AS display_num FROM orders WHERE id = ANY($1::int[]) ORDER BY id ASC`,
+          [orderIds]
+        )
+      : { rows: [] };
+    const displayOrderNumbers = displayNumsRes.rows.length > 0
+      ? displayNumsRes.rows.map((r) => Number(r.display_num))
+      : orderIds;
 
     const settings = await getCafeSettings();
     const rendered = renderKotTicket({
       cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
       kotNumber: targetKot.kot_number,
       tableNumber: String(targetKot.table_number),
-      orderNumbers: orderIds,
+      orderNumbers: displayOrderNumbers,
       createdAt: targetKot.created_at,
       items,
       orderNotes,

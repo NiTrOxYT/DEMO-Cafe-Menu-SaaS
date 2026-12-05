@@ -315,7 +315,7 @@ export function PrintPreviewDialog({
           toast({
             title:
               job.status === "PRINTED"
-                ? `${kotPreview.mode === "REPRINT" ? "Reprinted " : ""}KOT ${res.kot.kot_number} (Order #${target.orderId})`
+                ? `${kotPreview.mode === "REPRINT" ? "Reprinted " : ""}KOT ${res.kot.kot_number} (Order #${kotPreview.orderDisplayNumber ?? target.orderId})`
                 : job.status === "FAILED"
                 ? `KOT ${res.kot.kot_number} Print Failed`
                 : `KOT ${res.kot.kot_number} Queued`,
@@ -401,7 +401,7 @@ export function PrintPreviewDialog({
               <Receipt className="h-5 w-5 text-[#8E6314]" />
             )}
             {target?.type === "KOT"
-              ? `KOT Print Preview — Order #${target.orderId} (Table ${target.tableNumber})`
+              ? `KOT Print Preview — Order #${kotPreview?.orderDisplayNumber ?? target.orderId} (Table ${target.tableNumber})`
               : target
               ? `Customer Bill Preview — Table ${target.tableNumber} (Session #${target.sessionId})`
               : "Print Preview"}

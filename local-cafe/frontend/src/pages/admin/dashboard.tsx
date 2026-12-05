@@ -2,7 +2,7 @@ import React, { useState, useRef } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { isLiveSessionOrder } from "@/lib/api";
+import { getOrderDisplayNumber, isLiveSessionOrder } from "@/lib/api";
 import {
   calculateDaySellTotal,
   isCancelledOrder,
@@ -384,7 +384,7 @@ export default function AdminDashboard() {
       setNewOrderPopup(true);
       toast({
         title: "🔔 New Order",
-        description: `Order #${newOrder.id}`,
+        description: `Order #${getOrderDisplayNumber(newOrder)}`,
       });
 
       playOrderNotificationSound();
@@ -400,7 +400,7 @@ export default function AdminDashboard() {
       setNewOrderPopup(true);
       toast({
         title: "➕ Order Updated",
-        description: `Items added to Order #${updatedOrder.id}`,
+        description: `Items added to Order #${getOrderDisplayNumber(updatedOrder)}`,
       });
 
       playOrderNotificationSound();
@@ -1740,7 +1740,7 @@ export default function AdminDashboard() {
           {/* <div className="text-lg font-bold mb-2">{notificationTitle}</div> */}
 
           {/* <div className="text-sm text-muted-foreground mb-1">
-              Order #{latestOrder?.id ?? "-"}
+              Order #{latestOrder ? getOrderDisplayNumber(latestOrder) : "-"}
             </div>
 
             <div className="text-sm text-muted-foreground mb-4">

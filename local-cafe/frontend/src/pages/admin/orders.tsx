@@ -3,6 +3,7 @@ import { calculateDaySellTotal } from "@/lib/analytics/revenue";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
   useListOrders,
+  getOrderDisplayNumber,
   isLiveSessionOrder,
   updateOrderStatus as apiUpdateOrderStatus,
   deleteOrder as apiDeleteOrder,
@@ -431,7 +432,7 @@ export default function OrdersPage() {
       playOrderNotificationSound();
       toast({
         title: "⚡ New Order Received!",
-        description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${newOrder.id}`,
+        description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${getOrderDisplayNumber(newOrder)}`,
       });
       fetchOrders();
       fetchSessions();
@@ -441,7 +442,7 @@ export default function OrdersPage() {
       playOrderNotificationSound();
       toast({
         title: "⚡ Order Updated!",
-        description: `Items added to Table ${updatedOrder.table_number || updatedOrder.table_id || 1} (Order #${updatedOrder.id})`,
+        description: `Items added to Table ${updatedOrder.table_number || updatedOrder.table_id || 1} (Order #${getOrderDisplayNumber(updatedOrder)})`,
       });
       fetchOrders();
       fetchSessions();
@@ -501,22 +502,23 @@ export default function OrdersPage() {
     try {
       setUpdatingOrderId(id);
       const updated = await apiUpdateOrderStatus(id, status);
+      const displayNum = getOrderDisplayNumber(updated || orders.find((o) => o.id === id) || { id });
       if (status === "accepted" && updated?.autoKot) {
         const kot = updated.autoKot;
         if (kot.status === "FAILED") {
           toast({
             variant: "destructive",
-            title: `Order #${id} Accepted — KOT Print Failed`,
+            title: `Order #${displayNum} Accepted — KOT Print Failed`,
             description: kot.errorMessage || "Check thermal printer or retry from the order card.",
           });
         } else if (kot.status === "PRINTED") {
           toast({
-            title: `Order #${id} Accepted & KOT Printed`,
+            title: `Order #${displayNum} Accepted & KOT Printed`,
             description: `${kot.kotNumber || "KOT"} printed to 80mm thermal printer.`,
           });
         } else if (kot.printerOnline === false) {
           toast({
-            title: `Order #${id} Accepted — KOT Queued`,
+            title: `Order #${displayNum} Accepted — KOT Queued`,
             description: "Windows print agent/printer offline — KOT queued for printing.",
           });
         }
@@ -538,12 +540,13 @@ export default function OrdersPage() {
     try {
       setRetryingJobId(jobId);
       const res = await retryPrintJob(jobId);
+      const displayNum = getOrderDisplayNumber(orders.find((o) => o.id === orderId) || { id: orderId });
       toast({
         variant: res.printJob.status === "FAILED" ? "destructive" : "default",
         title:
           res.printJob.status === "PRINTED"
-            ? `Order #${orderId} KOT Printed`
-            : `Order #${orderId} KOT ${res.printJob.status}`,
+            ? `Order #${displayNum} KOT Printed`
+            : `Order #${displayNum} KOT ${res.printJob.status}`,
         description:
           res.printJob.status === "PRINTED"
             ? "Sent to 80mm thermal printer."
@@ -711,6 +714,7 @@ export default function OrdersPage() {
 
       if (normalizedSearch) {
         const searchable = [
+          getOrderDisplayNumber(order),
           order.id,
           tableNumber,
           order.guest_name,
@@ -748,7 +752,7 @@ export default function OrdersPage() {
       "Status", "Payment", "Items", "Subtotal", "Discount", "Tax", "Total", "Notes",
     ];
     const rows = filteredOrders.map((order) => [
-      order.id,
+      getOrderDisplayNumber(order),
       formatOrderDate(order.created_at),
       formatOrderTime(order.created_at),
       order.table_number || order.table_id || "1",
@@ -1392,7 +1396,7 @@ export default function OrdersPage() {
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
                                 <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
-                                  Order #{order.id}
+                                  Order #{getOrderDisplayNumber(order)}
                                 </span>
                                 <span
                                   className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
@@ -1644,7 +1648,7 @@ export default function OrdersPage() {
                     >
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-1.5 font-bold text-foreground">
-                          <span>Order #{ord.id}</span>
+                          <span>Order #{getOrderDisplayNumber(ord)}</span>
                           <span className="text-[10px] font-normal text-muted-foreground">
                             ({ord.guest_name || "Guest"})
                           </span>

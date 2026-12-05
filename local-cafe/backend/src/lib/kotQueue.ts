@@ -19,7 +19,7 @@ export async function enqueueOrderKotJob(
     await client.query("BEGIN");
 
     const orderRes = await client.query(
-      "SELECT id, session_id, table_id, table_number, status, notes, created_at FROM orders WHERE id = $1 FOR UPDATE",
+      "SELECT id, daily_order_number, session_id, table_id, table_number, status, notes, created_at FROM orders WHERE id = $1 FOR UPDATE",
       [orderId],
     );
     if (orderRes.rows.length === 0) {
@@ -73,9 +73,10 @@ export async function enqueueOrderKotJob(
     const seqRes = await client.query("SELECT nextval('kot_number_seq') AS seq");
     const kotNumber = `KOT-${String(seqRes.rows[0].seq).padStart(5, "0")}`;
     const tableNum = String(order.table_number || order.table_id || "1");
+    const displayOrderNum = Number(order.daily_order_number || order.id);
     const orderNotes =
       order.notes && String(order.notes).trim()
-        ? [{ orderId: order.id, note: String(order.notes).trim() }]
+        ? [{ orderId: displayOrderNum, note: String(order.notes).trim() }]
         : [];
 
     const itemsSnapshot = unprintedRes.rows.map((r) => ({
@@ -91,7 +92,7 @@ export async function enqueueOrderKotJob(
       cafeName,
       kotNumber,
       tableNumber: tableNum,
-      orderNumbers: [order.id],
+      orderNumbers: [displayOrderNum],
       createdAt: order.created_at || new Date(),
       items: itemsSnapshot,
       orderNotes,
@@ -103,8 +104,8 @@ export async function enqueueOrderKotJob(
       type: "KITCHEN_TICKET",
       cafeName,
       kotNumber,
-      orderNumber: order.id,
-      orderNumbers: [order.id],
+      orderNumber: displayOrderNum,
+      orderNumbers: [displayOrderNum],
       tableNumber: tableNum,
       orderType: "DINE-IN",
       createdAt: (order.created_at ? new Date(order.created_at) : new Date()).toISOString(),

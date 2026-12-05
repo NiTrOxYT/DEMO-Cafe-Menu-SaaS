@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getOrder, getSettings, RestaurantSettings } from "@/lib/api";
+import { getOrder, getOrderDisplayNumber, getSettings, RestaurantSettings } from "@/lib/api";
 import jsPDF from "jspdf";
 import { Download, ArrowLeft } from "lucide-react";
 import autoTable from "jspdf-autotable";
@@ -72,7 +72,7 @@ const BillPage: React.FC = () => {
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(10);
 
-        pdf.text(`Invoice #TT-${order.id}`, 105, 48, {
+        pdf.text(`Invoice #TT-${getOrderDisplayNumber(order)}`, 105, 48, {
             align: "center",
         });
 
@@ -275,7 +275,7 @@ const BillPage: React.FC = () => {
                                     Order Reference
                                 </p>
                                 <p className="font-mono font-bold text-[#1F1B18]">
-                                    #{order.id}
+                                    #{getOrderDisplayNumber(order)}
                                 </p>
                             </div>
                             <div className="space-y-0.5 text-right">

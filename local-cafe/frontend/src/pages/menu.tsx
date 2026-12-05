@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from "
 import {
   createOrder,
   getOrder,
+  getOrderDisplayNumber,
   getTableSession,
   createTableSession,
   joinTableSession,
@@ -1276,7 +1277,7 @@ export default function MenuPage() {
       setCartOpen(false);
       setOrderNotes("");
       setPlacedOrderSummary({
-        orderId: order.id,
+        orderId: getOrderDisplayNumber(order),
         tableNumber: tableNumber || 1,
         itemCount: placedItemCount,
         total: calculatedFinalTotal,
@@ -3080,7 +3081,7 @@ export default function MenuPage() {
                           <div>
                             <div className="flex items-center gap-1.5">
                               <p className="text-[10px] uppercase font-bold text-[#766B61] tracking-wider">
-                                Order #{ord.id}
+                                Order #{getOrderDisplayNumber(ord)}
                               </p>
                               {ord.is_mine ? (
                                 <span className="text-[9px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-1.5 py-0.2 rounded-full">

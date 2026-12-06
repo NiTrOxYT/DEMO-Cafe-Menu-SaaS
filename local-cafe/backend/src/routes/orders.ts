@@ -345,6 +345,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         m.guest_name,
         s.status AS session_status,
         COALESCE(s.is_paid, false) AS session_is_paid,
+        s.payment_method AS session_payment_method,
         COALESCE(s.manual_discount, 0) AS session_manual_discount,
         EXISTS (
           SELECT 1
@@ -412,7 +413,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         LIMIT 1
       ) lbj ON TRUE
       GROUP BY
-        o.id, m.guest_name, s.status, s.is_paid, s.manual_discount,
+        o.id, m.guest_name, s.status, s.is_paid, s.payment_method, s.manual_discount,
         lkj.kot_job_id, lkj.kot_print_status, lkj.kot_print_error,
         lbj.bill_job_id, lbj.bill_print_status, lbj.bill_print_error
       ORDER BY o.created_at DESC

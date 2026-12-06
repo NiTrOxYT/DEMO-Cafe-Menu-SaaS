@@ -12,9 +12,12 @@ export interface OrderItem {
 
 export interface Order {
   id: number;
+  daily_order_number?: number | null;
   status?: string | null;
   subtotal?: number | string | null;
   discount?: number | string | null;
+  promo_code?: string | null;
+  tax?: number | string | null;
   total?: number | string | null;
   total_amount?: number | string | null;
   totalAmount?: number | string | null;
@@ -23,6 +26,8 @@ export interface Order {
   tableNumber?: string | null;
   customer_name?: string | null;
   customerName?: string | null;
+  guest_name?: string | null;
+  notes?: string | null;
   created_at?: string | null;
   createdAt?: string | null;
   is_paid?: boolean | null;
@@ -30,6 +35,8 @@ export interface Order {
   session_id?: number | null;
   session_status?: string | null;
   session_is_paid?: boolean | null;
+  session_payment_method?: string | null;
+  invoice_payment_method?: string | null;
   session_manual_discount?: number | string | null;
   order_items?: OrderItem[] | null;
   cafe_id?: number | string | null;
@@ -93,6 +100,13 @@ export interface ItemStat {
   orders: number;
 }
 
+export interface PaymentModeStat {
+  mode: string;
+  orders: number;
+  revenue: number;
+  percent: number;
+}
+
 export interface AnalyticsResult {
   scopedOrders: Order[];
   activeOrders: Order[];
@@ -119,6 +133,7 @@ export interface AnalyticsResult {
   highValueOrders: Order[];
   customers: CustomerStats;
   categories: CategoryStat[];
+  paymentModes: PaymentModeStat[];
   fetchTimeMs?: number;
   calcTimeMs?: number;
   processedCount?: number;

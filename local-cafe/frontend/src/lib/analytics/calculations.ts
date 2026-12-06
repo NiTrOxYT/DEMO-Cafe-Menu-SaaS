@@ -2,6 +2,7 @@ import { Order, Category, MenuItem, RangeKey, AnalyticsResult } from "./types";
 import { getComparisonWindows, getIndiaDateParts, getOrderDate, isSameDay, makeIndiaDate } from "./date-utils";
 import {
   buildOrderNetRevenueMap,
+  calculatePaymentModes,
   calculateRevenueStats,
   getOrderTotal,
   isCompletedOrder,
@@ -191,8 +192,9 @@ export function calculateAnalytics(
   // 7. Customer Metrics
   const customers = calculateCustomerStats(scopedOrders);
 
-  // 8. Category Metrics
+  // 8. Category & Payment Mode Metrics
   const categoryStats = calculateCategoryStats(scopedOrders, categories, menuItems, netRevenueMap);
+  const paymentModes = calculatePaymentModes(scopedOrders, netRevenueMap);
 
   const result: AnalyticsResult = {
     scopedOrders,
@@ -220,6 +222,7 @@ export function calculateAnalytics(
     highValueOrders,
     customers,
     categories: categoryStats,
+    paymentModes,
   };
 
   // Run validation checks

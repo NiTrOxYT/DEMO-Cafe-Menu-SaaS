@@ -1,4 +1,4 @@
-import { Order, RevenueStats } from "./types";
+import { Order, PaymentModeStat, RevenueStats } from "./types";
 
 export function getOrderTotal(order: Order): number {
   const totalVal = order.total ?? order.total_amount ?? order.totalAmount ?? 0;
@@ -41,6 +41,50 @@ export function isCompletedOrder(order: Order): boolean {
 export function isRevenueOrder(order: Order): boolean {
   if (isCancelledOrder(order)) return false;
   return isOrderPaid(order) || order.status === "completed";
+}
+
+export function getOrderPaymentMode(order: Order): string {
+  if (isCancelledOrder(order)) return "Cancelled";
+  if (!isRevenueOrder(order)) return "Unpaid";
+  const raw = String(order.session_payment_method || order.invoice_payment_method || "").trim();
+  if (/^upi$/i.test(raw)) return "UPI";
+  if (/^cash$/i.test(raw)) return "Cash";
+  return raw || "Unspecified";
+}
+
+export function calculatePaymentModes(
+  orders: Order[],
+  netRevenueMap: Map<number, number> = buildOrderNetRevenueMap(orders),
+): PaymentModeStat[] {
+  const buckets = new Map<string, { orders: number; revenue: number }>([
+    ["Cash", { orders: 0, revenue: 0 }],
+    ["UPI", { orders: 0, revenue: 0 }],
+  ]);
+
+  let paidTotal = 0;
+
+  for (const order of orders) {
+    if (isCancelledOrder(order) || isClosedUnpaidOrder(order)) continue;
+    const mode = getOrderPaymentMode(order);
+    const amount = netRevenueMap.get(order.id) ?? getOrderTotal(order);
+    const entry = buckets.get(mode) ?? { orders: 0, revenue: 0 };
+    entry.orders += 1;
+    entry.revenue += amount;
+    buckets.set(mode, entry);
+    if (mode !== "Unpaid") {
+      paidTotal += amount;
+    }
+  }
+
+  return Array.from(buckets.entries()).map(([mode, stat]) => ({
+    mode,
+    orders: stat.orders,
+    revenue: Math.round(stat.revenue * 100) / 100,
+    percent:
+      mode === "Unpaid" || paidTotal <= 0
+        ? 0
+        : Math.round((stat.revenue / paidTotal) * 1000) / 10,
+  }));
 }
 
 export function isActiveOrder(order: Order): boolean {

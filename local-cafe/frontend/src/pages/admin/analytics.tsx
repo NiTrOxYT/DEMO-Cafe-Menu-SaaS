@@ -19,6 +19,7 @@ import {
   BadgeIndianRupee,
   Clock3,
   Crown,
+  Download,
   Loader2,
   RefreshCw,
   ShoppingBag,
@@ -30,7 +31,9 @@ import {
   X,
 } from "lucide-react";
 import { joinAdminRoom, onOrderCreated, onOrderUpdated, onOrderStatusChanged } from "@/lib/socket";
+import { getOrderDisplayNumber } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { downloadXlsxWorkbook, ExcelCellValue } from "@/lib/excel";
 
 import {
   RangeKey,
@@ -41,7 +44,14 @@ import {
 } from "@/lib/analytics/types";
 import { AnalyticsService } from "@/lib/analytics/service";
 import { getOrderDate } from "@/lib/analytics/date-utils";
-import { getOrderTotal } from "@/lib/analytics/revenue";
+import {
+  buildOrderNetRevenueMap,
+  getOrderPaymentMode,
+  getOrderTotal,
+  isCancelledOrder,
+  isClosedUnpaidOrder,
+  isRevenueOrder,
+} from "@/lib/analytics/revenue";
 
 const STATUS_COLORS: Record<string, string> = {
   pending: "#D97706",
@@ -166,6 +176,123 @@ export default function AnalyticsPage() {
 
   const analytics = report;
   const revenueDelta = report.revenueDelta;
+  const cashStat = analytics.paymentModes.find((m) => m.mode === "Cash");
+  const upiStat = analytics.paymentModes.find((m) => m.mode === "UPI");
+
+  function handleExportExcel() {
+    const netMap = buildOrderNetRevenueMap(analytics.scopedOrders);
+    const istDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const summaryRows: ExcelCellValue[][] = [
+      ["Metric", "Value", "Notes"],
+      ["Report Range", RANGE_LABELS[range], ""],
+      [
+        "Exported At (IST)",
+        new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
+        "",
+      ],
+      ["Gross Revenue (INR)", Math.round(analytics.grossRevenue), "Excludes cancelled & closed unpaid"],
+      ["Paid Revenue (INR)", Math.round(analytics.paidRevenue), "Collected Cash + UPI + Other"],
+      ["Pending Revenue (INR)", Math.round(analytics.pendingRevenue), "Active unpaid sessions"],
+      ["Cancelled Value (INR)", Math.round(analytics.cancelledValue), "Excluded from revenue"],
+      ["Total Orders", analytics.scopedOrders.length, ""],
+      ["Completed Orders", analytics.completedOrders.length, ""],
+      ["Average Order Value (INR)", Math.round(analytics.avgOrder), ""],
+      ["Completion Rate (%)", Math.round(analytics.completionRate * 10) / 10, ""],
+    ];
+
+    const paymentModeRows: ExcelCellValue[][] = [
+      ["Payment Mode", "Orders", "Net Revenue (INR)", "Share of Paid (%)"],
+      ...analytics.paymentModes.map((m) => [
+        m.mode,
+        m.orders,
+        Math.round(m.revenue * 100) / 100,
+        m.mode === "Unpaid" ? 0 : m.percent,
+      ]),
+    ];
+
+    const orderRows: ExcelCellValue[][] = [
+      [
+        "Order #",
+        "DB ID",
+        "Date (IST)",
+        "Time (IST)",
+        "Table / Walk-in",
+        "Guest",
+        "Status",
+        "Paid",
+        "Payment Mode",
+        "Items",
+        "Subtotal (INR)",
+        "Discount (INR)",
+        "Tax (INR)",
+        "Order Total (INR)",
+        "Net Revenue (INR)",
+        "Notes",
+      ],
+      ...analytics.scopedOrders.map((order) => {
+        const dt = getOrderDate(order);
+        const isPaid = isRevenueOrder(order);
+        const netRev =
+          isCancelledOrder(order) || isClosedUnpaidOrder(order)
+            ? 0
+            : Math.round((netMap.get(order.id) ?? getOrderTotal(order)) * 100) / 100;
+        const itemsText = (order.order_items ?? [])
+          .map(
+            (it) =>
+              `${Number(it?.quantity ?? 1)} x ${it?.item_name || it?.name || it?.menu_items?.name || "Item"} @ ${Number(it?.price ?? 0)}`,
+          )
+          .join("; ");
+
+        return [
+          getOrderDisplayNumber(order),
+          order.id,
+          dt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
+          dt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }),
+          formatTableDisplay(getTableLabel(order)),
+          order.guest_name || order.customer_name || order.customerName || "Guest",
+          order.status || "unknown",
+          isPaid ? "Paid" : "Unpaid",
+          getOrderPaymentMode(order),
+          itemsText,
+          Number(order.subtotal ?? 0),
+          Number(order.discount ?? 0),
+          Number(order.tax ?? 0),
+          getOrderTotal(order),
+          netRev,
+          order.notes || "",
+        ];
+      }),
+    ];
+
+    const itemRows: ExcelCellValue[][] = [
+      ["Item Name", "Quantity Sold", "Orders", "Net Revenue (INR)"],
+      ...analytics.revenueItems.map((it) => [
+        it.name,
+        it.quantity,
+        it.orders,
+        Math.round(it.revenue * 100) / 100,
+      ]),
+    ];
+
+    const trendRows: ExcelCellValue[][] = [
+      ["Period", "Orders", "Paid Revenue (INR)"],
+      ...analytics.dayTrend.map((d) => [d.label, d.orders, Math.round(d.revenue * 100) / 100]),
+    ];
+
+    downloadXlsxWorkbook(`kusum-kunja-analytics-${range}-${istDate}.xlsx`, [
+      { name: "Summary", rows: summaryRows },
+      { name: "Payment Modes", rows: paymentModeRows },
+      { name: "Orders", rows: orderRows },
+      { name: "Top Items", rows: itemRows },
+      { name: "Daily Trend", rows: trendRows },
+    ]);
+  }
 
   return (
     <div className="space-y-6">
@@ -182,13 +309,13 @@ export default function AnalyticsPage() {
             order data.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-xl border border-border/80 bg-card p-1 shadow-2xs">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex rounded-xl border border-border/80 bg-card p-1 shadow-2xs overflow-x-auto max-w-full">
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map((key) => (
               <button
                 key={key}
                 onClick={() => setRange(key)}
-                className={`h-8 min-w-12 rounded-lg px-3 text-xs font-semibold transition-all ${
+                className={`h-8 min-w-12 shrink-0 rounded-lg px-3 text-xs font-semibold transition-all ${
                   range === key
                     ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] shadow-2xs font-bold"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -198,6 +325,16 @@ export default function AnalyticsPage() {
               </button>
             ))}
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportExcel}
+            disabled={analytics.scopedOrders.length === 0}
+            className="border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc] disabled:opacity-50"
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Export Excel
+          </Button>
           <Button variant="outline" size="sm" onClick={() => loadData(range)} className="border-border/80 hover:bg-[#FAF8F5]">
             <RefreshCw className="mr-2 h-4 w-4 text-[#8E6314]" />
             Refresh
@@ -254,7 +391,7 @@ export default function AnalyticsPage() {
               icon={<BadgeIndianRupee className="h-5 w-5" />}
               label="Paid Revenue"
               value={formatCurrency(analytics.paidRevenue)}
-              detail={`${formatCurrency(analytics.pendingRevenue)} pending`}
+              detail={`Cash ${formatCurrency(cashStat?.revenue || 0)} · UPI ${formatCurrency(upiStat?.revenue || 0)} (${formatCurrency(analytics.pendingRevenue)} pending)`}
             />
             <MetricTile
               icon={<X className="h-5 w-5" />}
@@ -496,6 +633,25 @@ export default function AnalyticsPage() {
             </Panel>
           </section>
 
+          <Panel title="Payment modes" subtitle="Cash, UPI, and unsettled collections.">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {analytics.paymentModes.map((pm, index) => (
+                <RankRow
+                  key={pm.mode}
+                  rank={index + 1}
+                  name={pm.mode}
+                  value={formatCurrency(pm.revenue)}
+                  detail={
+                    pm.mode === "Unpaid"
+                      ? `${pm.orders} pending ${pm.orders === 1 ? "order" : "orders"}`
+                      : `${pm.orders} ${pm.orders === 1 ? "order" : "orders"} (${pm.percent}% of paid)`
+                  }
+                  percent={pm.mode === "Unpaid" ? 0 : pm.percent}
+                />
+              ))}
+            </div>
+          </Panel>
+
           <section className="grid gap-4 lg:grid-cols-2">
             <Panel
               title="Menu winners by revenue"
@@ -560,13 +716,14 @@ export default function AnalyticsPage() {
                     <th className="py-3 font-semibold">Table</th>
                     <th className="py-3 font-semibold">Time</th>
                     <th className="py-3 font-semibold">Status</th>
+                    <th className="py-3 font-semibold">Payment</th>
                     <th className="py-3 text-right font-semibold">Value</th>
                   </tr>
                 </thead>
                 <tbody>
                   {analytics.highValueOrders.map((order) => (
                     <tr key={order.id} className="border-b border-border/60">
-                      <td className="py-3 font-bold">#{order.id}</td>
+                      <td className="py-3 font-bold">#{getOrderDisplayNumber(order)}</td>
                       <td className="py-3 text-muted-foreground">
                         {formatTableDisplay(getTableLabel(order))}
                       </td>
@@ -582,6 +739,9 @@ export default function AnalyticsPage() {
                         <span className="rounded-full bg-background px-2.5 py-1 text-xs font-bold capitalize">
                           {order.status || "unknown"}
                         </span>
+                      </td>
+                      <td className="py-3 text-muted-foreground font-medium">
+                        {getOrderPaymentMode(order)}
                       </td>
                       <td className="py-3 text-right font-bold">
                         {formatCurrency(getOrderTotal(order))}

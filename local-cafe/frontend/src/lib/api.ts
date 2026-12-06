@@ -105,6 +105,7 @@ export interface Order {
   session_id?: number | null;
   session_status?: string | null;
   session_is_paid?: boolean;
+  session_payment_method?: string | null;
   session_manual_discount?: number | string;
   bill_generated?: boolean;
   kot_job_id?: number | null;

@@ -31,6 +31,9 @@ import { OrderPlacedOverlay, PlacedOrderSummary } from "@/components/OrderPlaced
 import { QrOpeningLoader } from "@/components/QrOpeningLoader";
 import GooeyNav from "@/components/GooeyNav";
 import { SeasonalPendulumCard } from "@/components/ui/seasonal-pendulum-card";
+import { TextLoop } from "@/components/ui/text-loop";
+import Grainient from "@/components/ui/grainient";
+import GlareHover from "@/components/ui/glare-hover";
 
 const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
 import {
@@ -1957,60 +1960,172 @@ export default function MenuPage() {
 
           <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
             {/* ==================================================== */}
-            {/* 2. HERO BANNER SECTION (Exact Match to Reference)    */}
+            {/* 2. HERO BANNER SECTION                               */}
             {/* ==================================================== */}
-            <section className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_4px_20px_rgba(70,48,34,0.05)] min-h-[300px] sm:min-h-[340px] md:min-h-[380px] flex items-center">
-              {/* Background Banner Image from public/banner.png */}
+            <section className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_12px_32px_-12px_rgba(41,35,31,0.16)] min-h-[325px] sm:min-h-[370px] md:min-h-[415px] flex flex-col justify-between">
+              {/* Animated React Bits Grainient Background */}
               <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                <img
-                  src="/banner.png"
-                  alt="Kusum Kunja Café Banner"
-                  loading="eager"
-                  decoding="async"
-                  className="w-full h-full object-cover object-right sm:object-center"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = "/hero-cafe-banner.jpg";
-                  }}
+                <Grainient
+                  colors={["#F8F4EB", "#EFE1CA", "#E1C198", "#C8955E", "#8A5A3C"]}
+                  type="linear"
+                  angle={128}
+                  bands={1.4}
+                  speed={0.55}
+                  flow={0.85}
+                  scale={1.05}
+                  softness={0.95}
+                  silk={0.45}
+                  grainAmount={0.045}
+                  grainSize={1.25}
+                  contrast={0.95}
+                  saturation={0.95}
+                  stir={0.85}
+                  className="w-full h-full"
                 />
-                {/* Subtle soft gradient fade on left for maximum text contrast and readability */}
-                <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/95 via-[#F8F5EF]/70 to-transparent sm:via-[#F8F5EF]/50 sm:to-transparent" />
+                {/* Soft editorial gradient scrim on left for sharp typography contrast */}
+                <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/88 via-[#F8F5EF]/48 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#191410]/16 via-transparent to-transparent" />
               </div>
 
-              {/* Foreground Hero Content (Left Aligned - High Contrast) */}
-              <div className="relative z-10 px-5 sm:px-8 py-5 sm:py-7 max-w-[250px] sm:max-w-[340px] md:max-w-[440px] space-y-2.5 sm:space-y-3.5">
-                {/* Tagline */}
-                <p className="menu-hero-stagger text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#524135]">
-                  GOOD FOOD • GOOD PEOPLE
-                </p>
+              {/* Foreground Hero Stage */}
+              <div className="relative z-10 px-5 sm:px-8 pt-5 sm:pt-7 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6">
+                {/* Left Column: Sarcastic Editorial Copy */}
+                <div className="flex-1 min-w-0 max-w-[465px] space-y-2.5 sm:space-y-3.5">
+                  {/* Top Row: Eyebrow + Compact Mobile Logo Seal */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-2 sm:space-y-2.5 flex-1 min-w-0">
+                      <div className="menu-hero-stagger inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#FFFDF9]/82 border border-[#E5DDD1] shadow-2xs">
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#7B4E35]" />
+                        <p className="font-mono text-[9.5px] sm:text-[10.5px] uppercase tracking-[0.18em] font-bold text-[#6E452C] truncate">
+                          GOOD VIBES ARE OUT OF STOCK
+                        </p>
+                      </div>
 
-                {/* Main Heading */}
-                <h2 className="menu-hero-stagger font-serif text-[30px] sm:text-[40px] md:text-[48px] font-bold text-[#191410] leading-[1.02] tracking-tight">
-                  More Than <br />
-                  Just a Meal
-                </h2>
+                      {/* Main Heading */}
+                      <h2 className="menu-hero-stagger font-serif text-[31px] sm:text-[42px] md:text-[48px] font-bold text-[#191410] leading-[0.98] tracking-[-0.025em]">
+                        Drink Coffee. <br />
+                        <span className="italic font-normal text-[#7B4E35]">Tolerate Humans.</span>
+                      </h2>
+                    </div>
 
-                {/* Subtitle */}
-                <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3D322A] font-medium leading-snug sm:leading-relaxed font-sans max-w-[220px] sm:max-w-xs">
-                  {tagline}
-                </p>
+                    {/* Mobile Animated Café Seal */}
+                    <div className="menu-hero-stagger sm:hidden relative w-16 h-16 shrink-0">
+                      <div
+                        className="pointer-events-none absolute -inset-1.5 rounded-full border border-dashed border-[#8E6314]/40 motion-safe:animate-[spin_32s_linear_infinite]"
+                        aria-hidden="true"
+                      />
+                      <GlareHover
+                        width="100%"
+                        height="100%"
+                        background="#FAF4E6"
+                        borderRadius="9999px"
+                        borderColor="rgba(200, 149, 61, 0.6)"
+                        glareColor="#FFF6DF"
+                        glareOpacity={0.55}
+                        glareSize={42}
+                        variant="sheen"
+                        mode="loop"
+                        interval={3600}
+                        rimGlint
+                        className="shadow-[0_10px_22px_-8px_rgba(41,35,31,0.35)]"
+                      >
+                        <img
+                          src={cafeLogoUrl}
+                          alt={`${restaurantName} seal`}
+                          className="w-full h-full rounded-full object-cover scale-[1.03]"
+                        />
+                      </GlareHover>
+                    </div>
+                  </div>
 
-                {/* Explore Menu Button */}
-                <div className="menu-hero-stagger pt-0.5">
-                  <button
-                    onClick={() => scrollToTarget("#category-scroller", 72)}
-                    className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#54321E] text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#3D2314] shadow-sm btn-smooth-press"
-                  >
-                    <span>Explore Menu</span>
-                    <ArrowRight size={13} />
-                  </button>
+                  {/* Sarcastic Subtitle */}
+                  <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3A2F26] font-medium leading-[1.45] sm:leading-relaxed font-sans max-w-[330px] sm:max-w-[360px]">
+                    Strong espresso for questionable mornings, shameless amounts of butter, and zero pressure to be a morning person.
+                  </p>
+
+                  {/* Primary Action */}
+                  <div className="menu-hero-stagger pt-0.5">
+                    <button
+                      onClick={() => scrollToTarget("#category-scroller", 72)}
+                      className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#29231F] text-[#FFFDF9] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#492C1B] shadow-[0_6px_16px_-6px_rgba(25,20,16,0.45)] transition-colors btn-smooth-press cursor-pointer"
+                    >
+                      <span>Show Me The Carbs</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+
+                  {/* Editorial Fine-Print */}
+                  <div className="menu-hero-stagger pt-0.5 flex items-center gap-2 text-[#5D4B3E]">
+                    <span className="w-5 h-[1.5px] bg-[#A86E4D] shrink-0" />
+                    <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.03em] font-medium">
+                      Calories don&apos;t count before noon. (Or after.)
+                    </p>
+                  </div>
                 </div>
 
-                {/* Script below button */}
-                <div className="menu-hero-stagger pt-1 space-y-0.5">
-                  <div className="w-7 h-[2px] bg-[#6B4226]" />
-                  <p className="font-script text-[18px] sm:text-[22px] text-[#54321E] font-bold -rotate-2 select-none leading-snug">
-                    Food Tastes Better <br /> Together
-                  </p>
+                {/* Desktop / Tablet Animated GlareHover Café Seal */}
+                <div className="menu-hero-stagger hidden sm:flex flex-col items-center gap-2.5 shrink-0 pr-2 md:pr-4">
+                  <div className="relative w-32 h-32 md:w-40 md:h-40">
+                    <div
+                      className="pointer-events-none absolute -inset-2.5 rounded-full border border-dashed border-[#8E6314]/45 motion-safe:animate-[spin_32s_linear_infinite]"
+                      aria-hidden="true"
+                    />
+                    <div
+                      className="pointer-events-none absolute -inset-1 rounded-full border border-[#C8953D]/35"
+                      aria-hidden="true"
+                    />
+                    <GlareHover
+                      width="100%"
+                      height="100%"
+                      background="#FAF4E6"
+                      borderRadius="9999px"
+                      borderColor="rgba(200, 149, 61, 0.72)"
+                      glareColor="#FFF6DF"
+                      glareOpacity={0.58}
+                      glareSize={40}
+                      variant="sheen"
+                      mode="loop"
+                      interval={3600}
+                      rimGlint
+                      className="shadow-[0_18px_38px_-12px_rgba(41,35,31,0.42)]"
+                    >
+                      <img
+                        src={cafeLogoUrl}
+                        alt={`${restaurantName} seal`}
+                        className="w-full h-full rounded-full object-cover scale-[1.03]"
+                      />
+                    </GlareHover>
+                  </div>
+                  <span className="font-mono text-[9.5px] uppercase tracking-[0.2em] font-bold text-[#29231F]/80 bg-[#FFFDF9]/80 border border-[#E5DDD1] px-2.5 py-0.5 rounded-full shadow-2xs">
+                    EST. WHENEVER • 100% BEANS
+                  </span>
+                </div>
+              </div>
+
+              {/* Sarcastic TextLoop Wave Ticker */}
+              <div className="relative z-10 w-full h-[46px] sm:h-[62px] md:h-[78px] overflow-hidden -mt-1 sm:-mt-2">
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[138%] sm:w-full">
+                  <TextLoop
+                    text="CAFFEINE BEFORE PERSONALITY ✦ YOUR DIET STARTS TOMORROW ✦ PRETENDING TO ANSWER EMAILS"
+                    shape="wave"
+                    speed={78}
+                    direction="forward"
+                    separator="✦"
+                    curviness={15}
+                    tilt={0}
+                    fontSize={32}
+                    fontWeight={700}
+                    letterSpacing={2.5}
+                    uppercase
+                    ribbon
+                    ribbonColor="#29231F"
+                    ribbonWidth={72}
+                    color="#F4E2BE"
+                    edgeFade={0}
+                    draggable
+                    pauseOnHover
+                    className="font-sans"
+                  />
                 </div>
               </div>
             </section>

@@ -36,6 +36,8 @@ export interface Order {
   session_status?: string | null;
   session_is_paid?: boolean | null;
   session_payment_method?: string | null;
+  session_upi_amount?: number | string | null;
+  session_cash_amount?: number | string | null;
   invoice_payment_method?: string | null;
   session_manual_discount?: number | string | null;
   order_items?: OrderItem[] | null;

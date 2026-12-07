@@ -85,6 +85,8 @@ import {
   Pizza,
   Salad,
   EggFried,
+  Popcorn,
+  Cigarette,
   Receipt,
   Printer,
   Download,
@@ -187,22 +189,112 @@ function BotanicalLeaf({ className = "w-6 h-6", color = "#29231F" }: { className
   );
 }
 
-// --- Category Icon Helper (Exact Match to Reference Mockup) ---
+// --- Category Icons (distinct Lucide-weight 24x24 strokes) ---
+function StrokeIcon({ size, children }: { size: number; children: React.ReactNode }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function RiceBowlIcon({ size }: { size: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M3 13h18a9 9 0 0 1-18 0Z" />
+      <path d="M5 13c.8-3.8 3.6-6 7-6s6.2 2.2 7 6" />
+      <path d="M9.5 10h.01" />
+      <path d="M14.5 10h.01" />
+      <path d="M12 8.5h.01" />
+    </StrokeIcon>
+  );
+}
+
+function WokIcon({ size }: { size: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M3 13h12a6 6 0 0 1-12 0Z" />
+      <path d="M15 13l6-2" />
+      <path d="M6.5 9c0-1 .8-1.5.8-2.5" />
+      <path d="M10.5 9c0-1 .8-1.5.8-2.5" />
+    </StrokeIcon>
+  );
+}
+
+function CategoryMaskIcon({ src, size }: { src: string; size: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block shrink-0"
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: "currentColor",
+        WebkitMaskImage: `url(${src})`,
+        maskImage: `url(${src})`,
+        WebkitMaskSize: "contain",
+        maskSize: "contain",
+        WebkitMaskRepeat: "no-repeat",
+        maskRepeat: "no-repeat",
+        WebkitMaskPosition: "center",
+        maskPosition: "center",
+      }}
+    />
+  );
+}
+
 function getCategoryIcon(name: string, size = 18) {
   const n = name.toLowerCase().trim();
   if (n === "all") return <UtensilsCrossed size={size} />;
+  if (n.includes("cigarette") || n.includes("smoke") || n.includes("cigar") || n.includes("tobacco")) return <Cigarette size={size} />;
   if (n.includes("tea") || n.includes("chai") || n.includes("coffee") || n.includes("brew") || n.includes("espresso")) return <Coffee size={size} />;
-  if (n.includes("beverage") || n.includes("drink") || n.includes("cooler") || n.includes("shake") || n.includes("juice")) return <CupSoda size={size} />;
-  if (n.includes("roll") || n.includes("wrap") || n.includes("sandwich") || n.includes("burger")) return <Sandwich size={size} />;
-  if (n.includes("nood") || n.includes("maggi") || n.includes("pasta") || n.includes("soup") || n.includes("main") || n.includes("meal") || n.includes("dish") || n.includes("rice") || n.includes("biryani")) return <Soup size={size} />;
-  if (n.includes("momo") || n.includes("dumpling") || n.includes("special") || n.includes("chef")) return <ChefHat size={size} />;
-  if (n.includes("snack") || n.includes("fries") || n.includes("starter") || n.includes("crisp") || n.includes("cookie")) return <Cookie size={size} />;
+  if (n.includes("beverage") || n.includes("drink") || n.includes("cooler") || n.includes("shake") || n.includes("juice") || n.includes("mocktail") || n.includes("soda")) return <CupSoda size={size} />;
+  if (n.includes("momo") || n.includes("dumpling") || n.includes("dimsum")) return <CategoryMaskIcon src="/category-icons/momo.png" size={size} />;
+  if (n.includes("nood") || n.includes("maggi") || n.includes("chowmein") || n.includes("hakka") || n.includes("pasta") || n.includes("ramen")) return <CategoryMaskIcon src="/category-icons/noodles.png" size={size} />;
+  if (n.includes("soup")) return <Soup size={size} />;
+  if (n.includes("rice") || n.includes("biryani") || n.includes("pulao") || n.includes("khichdi")) return <RiceBowlIcon size={size} />;
+  if (n.includes("chinese") || n.includes("manchurian") || n.includes("chilli") || n.includes("schezwan")) return <WokIcon size={size} />;
+  if (n.includes("roti") || n.includes("paratha") || n.includes("naan") || n.includes("kulcha") || n.includes("chapati") || n.includes("laccha")) return <CategoryMaskIcon src="/category-icons/roti.png" size={size} />;
+  if (n.includes("roll") || n.includes("wrap") || n.includes("kathi") || n.includes("frankie")) return <CategoryMaskIcon src="/category-icons/roll.png" size={size} />;
+  if (n.includes("sandwich") || n.includes("burger")) return <Sandwich size={size} />;
+  if (n.includes("snack") || n.includes("fries") || n.includes("starter") || n.includes("crisp") || n.includes("munch")) return <Popcorn size={size} />;
+  if (n.includes("cookie") || n.includes("biscuit")) return <Cookie size={size} />;
   if (n.includes("breakfast") || n.includes("bakery") || n.includes("croissant") || n.includes("toast") || n.includes("patty")) return <Croissant size={size} />;
   if (n.includes("pizza")) return <Pizza size={size} />;
   if (n.includes("salad") || n.includes("healthy")) return <Salad size={size} />;
   if (n.includes("dessert") || n.includes("cake") || n.includes("sweet") || n.includes("pastry")) return <Cake size={size} />;
   if (n.includes("egg") || n.includes("omelet")) return <EggFried size={size} />;
+  if (n.includes("special") || n.includes("chef")) return <ChefHat size={size} />;
   return <Utensils size={size} />;
+}
+
+function isDietaryCategory(categoryName?: string | null): boolean {
+  const n = (categoryName || "").toLowerCase().trim();
+  if (!n) return true;
+  return !(
+    n.includes("tea") ||
+    n.includes("chai") ||
+    n.includes("coffee") ||
+    n.includes("beverage") ||
+    n.includes("breverage") ||
+    n.includes("drink") ||
+    n.includes("cooler") ||
+    n.includes("shake") ||
+    n.includes("juice") ||
+    n.includes("mocktail") ||
+    n.includes("cigarette") ||
+    n.includes("smoke")
+  );
 }
 
 type CartItem = {
@@ -223,6 +315,8 @@ type MenuItem = {
   categoryId: number;
   categoryName?: string | null;
   available: boolean;
+  walkinOnly?: boolean;
+  categoryWalkinOnly?: boolean;
   sortOrder: number;
   isVeg: boolean;
   isBestseller: boolean;
@@ -357,47 +451,50 @@ const FoodCard = memo(function FoodCard({
       <div className="flex-1 min-w-0 flex flex-col justify-between">
         <div>
           {/* Dietary FSSAI indicator + Bestseller/Chef/Spicy tags */}
-          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-            {item.isVeg ? (
-              <span
-                title="Vegetarian"
-                aria-label="Vegetarian"
-                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#24963F] bg-white"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[#24963F]" />
-              </span>
-            ) : (
-              <span
-                title="Non-Vegetarian"
-                aria-label="Non-Vegetarian"
-                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#E23744] bg-white"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[#E23744]" />
-              </span>
-            )}
+          {(isDietaryCategory(item.categoryName) || badgeLabel || item.isSpicy) && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+              {isDietaryCategory(item.categoryName) &&
+                (item.isVeg ? (
+                  <span
+                    title="Vegetarian"
+                    aria-label="Vegetarian"
+                    className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#24963F] bg-white"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#24963F]" />
+                  </span>
+                ) : (
+                  <span
+                    title="Non-Vegetarian"
+                    aria-label="Non-Vegetarian"
+                    className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border border-[#E23744] bg-white"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#E23744]" />
+                  </span>
+                ))}
 
-            {badgeLabel === "BESTSELLER" && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
-                ★ Bestseller
-              </span>
-            )}
-            {badgeLabel === "CHEF'S PICK" && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
-                ♛ Chef&apos;s Pick
-              </span>
-            )}
-            {badgeLabel === "NEW" && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
-                New
-              </span>
-            )}
-            {item.isSpicy && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-semibold text-orange-800">
-                <Flame size={10} aria-hidden="true" />
-                Spicy
-              </span>
-            )}
-          </div>
+              {badgeLabel === "BESTSELLER" && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                  ★ Bestseller
+                </span>
+              )}
+              {badgeLabel === "CHEF'S PICK" && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                  ♛ Chef&apos;s Pick
+                </span>
+              )}
+              {badgeLabel === "NEW" && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                  New
+                </span>
+              )}
+              {item.isSpicy && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-semibold text-orange-800">
+                  <Flame size={10} aria-hidden="true" />
+                  Spicy
+                </span>
+              )}
+            </div>
+          )}
 
           <h3 className="font-serif font-bold text-[15px] sm:text-[16px] text-[#29231F] leading-snug line-clamp-2">
             {item.name}
@@ -645,7 +742,7 @@ export default function MenuPage() {
     if (settings?.restaurantName) {
       try {
         localStorage.setItem("local_cafe_restaurant_name", settings.restaurantName);
-      } catch {}
+      } catch { }
     }
   }, [settings?.restaurantName]);
 
@@ -664,7 +761,7 @@ export default function MenuPage() {
       } else if (settings) {
         localStorage.removeItem("local_cafe_logo_url");
       }
-    } catch {}
+    } catch { }
   }, [settings]);
 
   const cafeLogoUrl =
@@ -1227,7 +1324,7 @@ export default function MenuPage() {
         if (typeof window !== "undefined") {
           try {
             sessionStorage.setItem(`pending_checkout_${tableNumber}`, JSON.stringify(newPending));
-          } catch (e) {}
+          } catch (e) { }
         }
       }
 
@@ -1256,7 +1353,7 @@ export default function MenuPage() {
       if (typeof window !== "undefined") {
         try {
           sessionStorage.removeItem(`pending_checkout_${tableNumber}`);
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (order?.id) {
@@ -1345,11 +1442,11 @@ export default function MenuPage() {
         prev.map((o) =>
           o.id === payload.id
             ? {
-                ...o,
-                status: payload.status as any,
-                is_active: payload.is_active,
-                is_paid: payload.is_paid,
-              }
+              ...o,
+              status: payload.status as any,
+              is_active: payload.is_active,
+              is_paid: payload.is_paid,
+            }
             : o
         )
       );
@@ -1394,13 +1491,27 @@ export default function MenuPage() {
     return new Set(rawCategories.map((c) => c.id));
   }, [rawCategories]);
 
+  const categoryNameById = useMemo(() => {
+    return new Map(rawCategories.map((c) => [c.id, c.name]));
+  }, [rawCategories]);
+
   const rawItems = useMemo(() => {
     if (!Array.isArray(menuItems)) return [];
     // Only items mapped to an active/valid non-walkin category and visible on QR menu
-    return (menuItems as MenuItem[]).filter(
-      (item) => validCategoryIds.has(item.categoryId) && !item.walkinOnly && !item.categoryWalkinOnly,
-    );
-  }, [menuItems, validCategoryIds]);
+    return (menuItems as MenuItem[])
+      .filter((item) => validCategoryIds.has(item.categoryId) && !item.walkinOnly && !item.categoryWalkinOnly)
+      .map((item) => ({
+        ...item,
+        categoryName: item.categoryName ?? categoryNameById.get(item.categoryId) ?? null,
+      }));
+  }, [menuItems, validCategoryIds, categoryNameById]);
+
+  const selectedCategoryObj = useMemo(() => {
+    if (selectedCategory === null) return null;
+    return rawCategories.find((c) => c.id === selectedCategory) || null;
+  }, [selectedCategory, rawCategories]);
+
+  const showDietaryFilter = !selectedCategoryObj || isDietaryCategory(selectedCategoryObj.name);
 
   // Filtered menu items
   const filtered = useMemo(() => {
@@ -1409,8 +1520,10 @@ export default function MenuPage() {
       if (!item.available) return false;
       if (selectedCategory !== null && item.categoryId !== selectedCategory)
         return false;
-      if (vegFilter === "veg" && !item.isVeg) return false;
-      if (vegFilter === "nonveg" && item.isVeg) return false;
+      if (showDietaryFilter) {
+        if (vegFilter === "veg" && isDietaryCategory(item.categoryName) && !item.isVeg) return false;
+        if (vegFilter === "nonveg" && (!isDietaryCategory(item.categoryName) || item.isVeg)) return false;
+      }
       if (q) {
         return (
           item.name.toLowerCase().includes(q) ||
@@ -1419,7 +1532,7 @@ export default function MenuPage() {
       }
       return true;
     });
-  }, [rawItems, selectedCategory, vegFilter, searchQuery]);
+  }, [rawItems, selectedCategory, vegFilter, searchQuery, showDietaryFilter]);
 
   const sortedFiltered = useMemo(() => {
     const items = [...filtered];
@@ -1586,14 +1699,14 @@ export default function MenuPage() {
   // Freeze background page scroll on mobile/desktop whenever any modal or drawer is open
   const hasAnyOverlayOpen = Boolean(
     selectedItem ||
-      cartOpen ||
-      placedOrderSummary ||
-      showOffers ||
-      showLocations ||
-      showActiveOrderModal ||
-      showBillModal ||
-      showNoTableModal ||
-      (hasTable && ["needs_party_size", "needs_join_code", "full", "finished"].includes(sessionStatus)),
+    cartOpen ||
+    placedOrderSummary ||
+    showOffers ||
+    showLocations ||
+    showActiveOrderModal ||
+    showBillModal ||
+    showNoTableModal ||
+    (hasTable && ["needs_party_size", "needs_join_code", "full", "finished"].includes(sessionStatus)),
   );
 
   useEffect(() => {
@@ -1646,2106 +1759,2104 @@ export default function MenuPage() {
       {gateStatus === "granted" && (
         <div
           ref={menuScopeRef}
-      className={`min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] ${
-        showFloatingCartBar
-          ? "pb-[max(11rem,calc(10rem+env(safe-area-inset-bottom)))]"
-          : "pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]"
-      }`}
-    >
-      {/* ==================================================== */}
-      {/* 1. TOP HEADER (Exact Match to Reference Mockup)       */}
-      {/* ==================================================== */}
-      <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 border-b border-[#E5DDD1]">
-        {/* Left Café Logo */}
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <img
-            src={cafeLogoUrl}
-            alt={`${restaurantName} logo`}
-            className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9] shrink-0"
-          />
-          <div className="min-w-0">
-            <h1 className="font-serif text-[15px] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight truncate">
-              {restaurantName}
-            </h1>
-            <div className="flex items-center gap-1.5 mt-0.5 flex-nowrap">
-              <span
-                className={`text-[8px] uppercase tracking-[0.22em] text-[#766B61] font-semibold whitespace-nowrap ${
-                  hasTable && tableNumber ? "hidden sm:inline" : ""
-                }`}
-              >
-                CAFÉ & KITCHEN
-              </span>
-              {hasTable && tableNumber ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setManualTableInput(tableNumber);
-                    setShowNoTableModal(true);
-                  }}
-                  title="Change table number"
-                  className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Users size={10} className="shrink-0" />
-                  <span>T{tableNumber}</span>
-                  {sessionData && (
-                    <span>
-                      · {sessionMembersCount}/{sessionData.partySize}
-                      <span className="hidden sm:inline"> Guests</span>
-                    </span>
-                  )}
-                  {sessionData?.joinCode && (
-                    <span className="font-mono text-[#1E4B2C] font-bold">
-                      · PIN {sessionData.joinCode}
-                    </span>
-                  )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowNoTableModal(true)}
-                  className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>Select Table</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Header Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {/* Search Toggle */}
-          <button
-            onClick={() => setSearchOpen(!searchOpen)}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
-            aria-label="Search food and drinks"
-          >
-            <Search size={15} />
-          </button>
-
-          {/* Cart Button with Count Badge */}
-          <button
-            data-cafe-cart-fallback-target="true"
-            onClick={() => setCartOpen(true)}
-            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
-            aria-label="Shopping Cart"
-          >
-            <ShoppingBag size={16} />
-            {cart.count > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 w-4.5 h-4.5 rounded-full bg-[#7B4E35] text-white text-[10px] font-bold flex items-center justify-center">
-                {cart.count}
-              </span>
-            )}
-          </button>
-
-          {/* Current Order Button */}
-          <button
-            onClick={() => {
-              if (activeOrderId || (cart.items.length === 0 && !activeOrderId)) {
-                setShowActiveOrderModal(true);
-              } else {
-                setCartOpen(true);
-              }
-            }}
-            className="relative px-2.5 sm:px-3 h-9 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press whitespace-nowrap"
-            aria-label="Current Order"
-          >
-            <Clock size={14} className="text-[#7B4E35] shrink-0" />
-            <span className="text-[11px] font-semibold text-[#29231F]">Order</span>
-            {activeOrderId && (
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* Expandable Search Input Bar */}
-      {searchOpen && (
-        <div
-          ref={searchBarRef}
-          className="px-4 py-2.5 bg-[#FFFDF9] border-b border-[#E5DDD1]"
+          className={`min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] font-sans antialiased selection:bg-[#EFE7DA] selection:text-[#7B4E35] ${showFloatingCartBar
+              ? "pb-[max(11rem,calc(10rem+env(safe-area-inset-bottom)))]"
+              : "pb-[max(6.5rem,calc(5.5rem+env(safe-area-inset-bottom)))]"
+            }`}
         >
-          <div className="relative max-w-md mx-auto">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#766B61]" />
-            <input
-              type="text"
-              autoFocus
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search food, coffee, desserts..."
-              className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-xs outline-none focus:border-[#7B4E35]"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
-        {/* ==================================================== */}
-        {/* 2. HERO BANNER SECTION (Exact Match to Reference)    */}
-        {/* ==================================================== */}
-        <section className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_4px_20px_rgba(70,48,34,0.05)] min-h-[300px] sm:min-h-[340px] md:min-h-[380px] flex items-center">
-          {/* Background Banner Image from public/banner.png */}
-          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            <img
-              src="/banner.png"
-              alt="Kusum Kunja Café Banner"
-              loading="eager"
-              decoding="async"
-              className="w-full h-full object-cover object-right sm:object-center"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/hero-cafe-banner.jpg";
-              }}
-            />
-            {/* Subtle soft gradient fade on left for maximum text contrast and readability */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/95 via-[#F8F5EF]/70 to-transparent sm:via-[#F8F5EF]/50 sm:to-transparent" />
-          </div>
-
-          {/* Foreground Hero Content (Left Aligned - High Contrast) */}
-          <div className="relative z-10 px-5 sm:px-8 py-5 sm:py-7 max-w-[250px] sm:max-w-[340px] md:max-w-[440px] space-y-2.5 sm:space-y-3.5">
-            {/* Tagline */}
-            <p className="menu-hero-stagger text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#524135]">
-              GOOD FOOD • GOOD PEOPLE
-            </p>
-
-            {/* Main Heading */}
-            <h2 className="menu-hero-stagger font-serif text-[30px] sm:text-[40px] md:text-[48px] font-bold text-[#191410] leading-[1.02] tracking-tight">
-              More Than <br />
-              Just a Meal
-            </h2>
-
-            {/* Subtitle */}
-            <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3D322A] font-medium leading-snug sm:leading-relaxed font-sans max-w-[220px] sm:max-w-xs">
-              {tagline}
-            </p>
-
-            {/* Explore Menu Button */}
-            <div className="menu-hero-stagger pt-0.5">
-              <button
-                onClick={() => scrollToTarget("#category-scroller", 72)}
-                className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#54321E] text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#3D2314] shadow-sm btn-smooth-press"
-              >
-                <span>Explore Menu</span>
-                <ArrowRight size={13} />
-              </button>
-            </div>
-
-            {/* Script below button */}
-            <div className="menu-hero-stagger pt-1 space-y-0.5">
-              <div className="w-7 h-[2px] bg-[#6B4226]" />
-              <p className="font-script text-[18px] sm:text-[22px] text-[#54321E] font-bold -rotate-2 select-none leading-snug">
-                Food Tastes Better <br /> Together
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Search Input Bar */}
-        <div className="relative w-full pt-1">
-          <Search
-            size={15}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-[#766B61]"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search food, coffee, desserts..."
-            className="w-full pl-10 pr-9 py-2.5 sm:py-3 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] text-xs sm:text-sm text-[#29231F] placeholder:text-[#766B61]/70 focus:outline-none focus:border-[#7B4E35] shadow-2xs"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-
-        {/* ==================================================== */}
-        {/* 3. CATEGORY SCROLLER (Exact Match to Reference)      */}
-        {/* ==================================================== */}
-        {categoriesWithItems.length > 0 && (
-          <section id="category-scroller" className="space-y-2">
-            <div
-              ref={categoryBarRef}
-              className="flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none"
-            >
-              {displayCategories.map((cat, idx) => {
-                const isSelected = selectedCategory === cat.id;
-                return (
-                  <button
-                    key={cat.name + idx}
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`menu-cat-pill flex flex-col items-center justify-center min-w-[72px] sm:min-w-[80px] h-[74px] sm:h-[80px] rounded-2xl p-2 flex-shrink-0 btn-smooth-press ${isSelected
-                        ? "bg-[#7B4E35] text-white shadow-xs"
-                        : "bg-[#FFFDF9] text-[#29231F] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
+          {/* ==================================================== */}
+          {/* 1. TOP HEADER (Exact Match to Reference Mockup)       */}
+          {/* ==================================================== */}
+          <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 border-b border-[#E5DDD1]">
+            {/* Left Café Logo */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <img
+                src={cafeLogoUrl}
+                alt={`${restaurantName} logo`}
+                className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9] shrink-0"
+              />
+              <div className="min-w-0">
+                <h1 className="font-serif text-[15px] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight truncate">
+                  {restaurantName}
+                </h1>
+                <div className="flex items-center gap-1.5 mt-0.5 flex-nowrap">
+                  <span
+                    className={`text-[8px] uppercase tracking-[0.22em] text-[#766B61] font-semibold whitespace-nowrap ${hasTable && tableNumber ? "hidden sm:inline" : ""
                       }`}
                   >
-                    <div className="mb-1.5 opacity-90">
-                      {getCategoryIcon(cat.name, 19)}
-                    </div>
-                    <span className="text-[11px] sm:text-[12px] font-semibold tracking-tight">
-                      {cat.name}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Dietary Filter Buttons (Veg / Non-Veg) */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                {[
-                  { id: "all", label: "All" },
-                  { id: "veg", label: "Veg", icon: Leaf },
-                  { id: "nonveg", label: "Non-Veg", icon: Flame },
-                ].map((f) => {
-                  const isSelected = vegFilter === f.id;
-                  const Icon = f.icon;
-                  return (
+                    CAFÉ & KITCHEN
+                  </span>
+                  {hasTable && tableNumber ? (
                     <button
-                      key={f.id}
-                      onClick={() => setVegFilter(f.id as "all" | "veg" | "nonveg")}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 btn-smooth-press ${isSelected
-                          ? "bg-[#7B4E35] text-white shadow-2xs"
-                          : "bg-[#FFFDF9] text-[#766B61] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
-                        }`}
+                      type="button"
+                      onClick={() => {
+                        setManualTableInput(tableNumber);
+                        setShowNoTableModal(true);
+                      }}
+                      title="Change table number"
+                      className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      {Icon && <Icon size={12} className={f.id === "veg" ? "text-emerald-600" : f.id === "nonveg" ? "text-rose-500" : ""} />}
-                      <span>{f.label}</span>
+                      <Users size={10} className="shrink-0" />
+                      <span>T{tableNumber}</span>
+                      {sessionData && (
+                        <span>
+                          · {sessionMembersCount}/{sessionData.partySize}
+                          <span className="hidden sm:inline"> Guests</span>
+                        </span>
+                      )}
+                      {sessionData?.joinCode && (
+                        <span className="font-mono text-[#1E4B2C] font-bold">
+                          · PIN {sessionData.joinCode}
+                        </span>
+                      )}
                     </button>
-                  );
-                })}
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowNoTableModal(true)}
+                      className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>Select Table</span>
+                    </button>
+                  )}
+                </div>
               </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-[#766B61]">
-                <span>Sort</span>
-                <select
-                  value={menuSort}
-                  onChange={(event) => setMenuSort(event.target.value as MenuSort)}
-                  className="rounded-full border border-[#E5DDD1] bg-[#FFFDF9] px-3 py-1.5 text-xs font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
-                  aria-label="Sort menu items"
-                >
-                  <option value="recommended">Recommended</option>
-                  <option value="most-loved">Everyone’s favorite</option>
-                  <option value="top-rated">Top rated</option>
-                  <option value="price-low">Price: low to high</option>
-                  <option value="price-high">Price: high to low</option>
-                </select>
-              </label>
             </div>
-          </section>
-        )}
 
-        {/* ==================================================== */}
-        {/* 4. CHEF'S PICKS & FULL MENU CATEGORY SECTIONS        */}
-        {/* ==================================================== */}
+            {/* Right Header Controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              {/* Search Toggle */}
+              <button
+                onClick={() => setSearchOpen(!searchOpen)}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+                aria-label="Search food and drinks"
+              >
+                <Search size={15} />
+              </button>
 
-        {/* API ERROR STATE */}
-        {(isMenuError || isCategoriesError) && (
-          <div className="py-12 px-6 text-center bg-[#FFFDF9] rounded-2xl border border-rose-200 shadow-sm max-w-md mx-auto my-6 space-y-3">
-            <div className="w-12 h-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500">
-              <AlertCircle size={22} />
+              {/* Cart Button with Count Badge */}
+              <button
+                data-cafe-cart-fallback-target="true"
+                onClick={() => setCartOpen(true)}
+                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+                aria-label="Shopping Cart"
+              >
+                <ShoppingBag size={16} />
+                {cart.count > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 w-4.5 h-4.5 rounded-full bg-[#7B4E35] text-white text-[10px] font-bold flex items-center justify-center">
+                    {cart.count}
+                  </span>
+                )}
+              </button>
+
+              {/* Current Order Button */}
+              <button
+                onClick={() => {
+                  if (activeOrderId || (cart.items.length === 0 && !activeOrderId)) {
+                    setShowActiveOrderModal(true);
+                  } else {
+                    setCartOpen(true);
+                  }
+                }}
+                className="relative px-2.5 sm:px-3 h-9 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press whitespace-nowrap"
+                aria-label="Current Order"
+              >
+                <Clock size={14} className="text-[#7B4E35] shrink-0" />
+                <span className="text-[11px] font-semibold text-[#29231F]">Order</span>
+                {activeOrderId && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                )}
+              </button>
             </div>
-            <h3 className="font-serif text-lg font-bold text-[#29231F]">Unable to Load Menu</h3>
-            <p className="text-xs text-[#766B61] leading-relaxed">
-              We couldn't connect to the café server. Please verify your connection and tap retry.
-            </p>
-            <button
-              onClick={() => {
-                refetchMenuItems();
-                refetchCategories();
-              }}
-              className="px-5 py-2.5 rounded-full bg-[#7B4E35] text-white text-xs font-semibold hover:bg-[#633E2B] transition-colors shadow-sm inline-flex items-center gap-1.5 btn-smooth-press"
+          </header>
+
+          {/* Expandable Search Input Bar */}
+          {searchOpen && (
+            <div
+              ref={searchBarRef}
+              className="px-4 py-2.5 bg-[#FFFDF9] border-b border-[#E5DDD1]"
             >
-              <RefreshCw size={14} />
-              <span>Retry</span>
-            </button>
-          </div>
-        )}
-
-        {/* LOADING STATE */}
-        {(isMenuLoading || isCategoriesLoading) && !(isMenuError || isCategoriesError) && (
-          <div className="py-16 text-center text-[#766B61] space-y-3">
-            <div className="w-10 h-10 rounded-full border-2 border-[#7B4E35] border-t-transparent animate-spin mx-auto" />
-            <p className="text-xs font-medium uppercase tracking-wider text-[#766B61]">Loading Menu...</p>
-          </div>
-        )}
-
-        {/* EMPTY MENU STATE */}
-        {!isMenuLoading && !isCategoriesLoading && !isMenuError && !isCategoriesError && rawItems.length === 0 && (
-          <div className="py-16 px-6 text-center bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] shadow-2xs max-w-md mx-auto my-6 space-y-3">
-            <div className="w-12 h-12 rounded-full bg-[#FAF4E8] border border-[#E8E2D8] flex items-center justify-center mx-auto text-[#B58428]">
-              <Coffee size={24} />
-            </div>
-            <h3 className="font-serif text-lg font-bold text-[#29231F]">No Menu Items Available Yet</h3>
-            <p className="text-xs text-[#766B61] leading-relaxed">
-              Our kitchen has not published any menu items yet. Please check back shortly or speak with our staff!
-            </p>
-          </div>
-        )}
-
-        {!isMenuLoading && !isCategoriesLoading && !isMenuError && !isCategoriesError && rawItems.length > 0 && (
-          <>
-        {/* SEARCH RESULTS VIEW (When search is active) */}
-        {searchQuery.trim() !== "" && (
-          <section className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-[22px] font-bold text-[#29231F]">
-                Search Results ({filtered.length})
-              </h2>
-            </div>
-            {filtered.length === 0 ? (
-              <div className="py-12 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
-                <p className="text-sm font-medium">No menu items found matching "{searchQuery}"</p>
-                <p className="text-xs mt-1 text-[#766B61]/80">Try searching for cappuccino, toast, salad, or dessert</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                {sortedFiltered.map((item) => (
-                  <FoodCard
-                    key={item.id}
-                    item={item}
-                    cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                    onRemove={() => cart.remove(item.id)}
-                    onClick={() => setSelectedItem(item)}
-                    isFavorite={favoritesSet.has(item.id)}
-                    onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* SINGLE CATEGORY VIEW (When a specific category pill is clicked) */}
-        {selectedCategory !== null && !searchQuery.trim() && (
-          <section className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
-                {sortedCategories.find((c) => c.id === selectedCategory)?.name ??
-                  displayCategories.find((c) => c.id === selectedCategory)?.name ??
-                  "Menu Items"}
-              </h2>
-              <span className="text-xs text-[#766B61] font-medium">
-                {filtered.length} {filtered.length === 1 ? "item" : "items"}
-              </span>
-            </div>
-            {filtered.length === 0 ? (
-              <div className="py-10 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
-                <p className="text-sm font-medium">No items available under this category with current filters</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                {sortedFiltered.map((item) => (
-                  <FoodCard
-                    key={item.id}
-                    item={item}
-                    cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                    onRemove={() => cart.remove(item.id)}
-                    onClick={() => setSelectedItem(item)}
-                    isFavorite={favoritesSet.has(item.id)}
-                    onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ALL MENU VIEW (Default view showing Chef's Picks + Seasonal Banner + ALL Categories) */}
-        {selectedCategory === null && !searchQuery.trim() && (
-          <>
-            {/* 1. Chef's Picks Section */}
-            {chefPicks.length > 0 && (
-            <section className="space-y-3 pt-1">
-              <div className="flex items-center justify-between">
-                <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
-                  Chef's Picks
-                </h2>
-                {chefPicks.length > 6 && (
+              <div className="relative max-w-md mx-auto">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#766B61]" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search food, coffee, desserts..."
+                  className="w-full pl-9 pr-9 py-2 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-xs outline-none focus:border-[#7B4E35]"
+                />
+                {searchQuery && (
                   <button
-                    onClick={() => setShowAllChefPicks((showAll) => !showAll)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
                   >
-                    <span>{showAllChefPicks ? "Show Less" : "View All"}</span>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
+            {/* ==================================================== */}
+            {/* 2. HERO BANNER SECTION (Exact Match to Reference)    */}
+            {/* ==================================================== */}
+            <section className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_4px_20px_rgba(70,48,34,0.05)] min-h-[300px] sm:min-h-[340px] md:min-h-[380px] flex items-center">
+              {/* Background Banner Image from public/banner.png */}
+              <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+                <img
+                  src="/banner.png"
+                  alt="Kusum Kunja Café Banner"
+                  loading="eager"
+                  decoding="async"
+                  className="w-full h-full object-cover object-right sm:object-center"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = "/hero-cafe-banner.jpg";
+                  }}
+                />
+                {/* Subtle soft gradient fade on left for maximum text contrast and readability */}
+                <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/95 via-[#F8F5EF]/70 to-transparent sm:via-[#F8F5EF]/50 sm:to-transparent" />
+              </div>
+
+              {/* Foreground Hero Content (Left Aligned - High Contrast) */}
+              <div className="relative z-10 px-5 sm:px-8 py-5 sm:py-7 max-w-[250px] sm:max-w-[340px] md:max-w-[440px] space-y-2.5 sm:space-y-3.5">
+                {/* Tagline */}
+                <p className="menu-hero-stagger text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#524135]">
+                  GOOD FOOD • GOOD PEOPLE
+                </p>
+
+                {/* Main Heading */}
+                <h2 className="menu-hero-stagger font-serif text-[30px] sm:text-[40px] md:text-[48px] font-bold text-[#191410] leading-[1.02] tracking-tight">
+                  More Than <br />
+                  Just a Meal
+                </h2>
+
+                {/* Subtitle */}
+                <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3D322A] font-medium leading-snug sm:leading-relaxed font-sans max-w-[220px] sm:max-w-xs">
+                  {tagline}
+                </p>
+
+                {/* Explore Menu Button */}
+                <div className="menu-hero-stagger pt-0.5">
+                  <button
+                    onClick={() => scrollToTarget("#category-scroller", 72)}
+                    className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#54321E] text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#3D2314] shadow-sm btn-smooth-press"
+                  >
+                    <span>Explore Menu</span>
                     <ArrowRight size={13} />
                   </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                {(showAllChefPicks ? chefPicks : chefPicks.slice(0, 6)).map((item) => (
-                  <FoodCard
-                    key={item.id}
-                    item={item}
-                    cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                    onRemove={() => cart.remove(item.id)}
-                    onClick={() => setSelectedItem(item)}
-                    isFavorite={favoritesSet.has(item.id)}
-                    onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                  />
-                ))}
-              </div>
-            </section>
-            )}
-
-            {/* 2. Seasonal Specials Banner */}
-            <section className="relative overflow-hidden rounded-2xl bg-[#2A3828] text-white p-5 sm:p-6 shadow-md my-2">
-              <div className="relative z-10 grid grid-cols-12 gap-3 items-center">
-                <div className="col-span-7 space-y-1.5">
-                  <h3 className="font-serif text-[20px] sm:text-[24px] font-bold text-white leading-tight">
-                    Seasonal Specials
-                  </h3>
-                  <p className="text-[9px] uppercase tracking-[0.2em] text-[#D0DEC8] font-bold">
-                    HANDPICKED FLAVOURS FOR A LIMITED TIME
-                  </p>
-                  <div className="pt-2">
-                    <button
-                      onClick={() => {
-                        const targetCategory =
-                          (settings?.discoverCategoryId
-                            ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
-                            : undefined) ??
-                          sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
-                          sortedCategories[0];
-                        if (targetCategory) {
-                          setSelectedCategory(targetCategory.id);
-                          window.scrollTo({ top: 0, behavior: "smooth" });
-                        }
-                      }}
-                      className="px-4 py-2 rounded-full bg-[#F8F5EF] text-[#29231F] font-semibold text-[11px] hover:bg-[#EFE7DA] transition-colors inline-flex items-center gap-1.5 shadow-2xs btn-smooth-press"
-                    >
-                      <span>{settings?.discoverButtonLabel?.trim() || "Discover Now"}</span>
-                      <ArrowRight size={12} />
-                    </button>
-                  </div>
                 </div>
 
-                <div className="col-span-5 relative flex items-center justify-end">
-                  <div className="absolute -top-3.5 right-0 font-script text-[17px] sm:text-[20px] text-[#E5F0DF] -rotate-3 select-none">
-                    Fresh Seasonal Local
-                  </div>
-                  <img
-                    src={DEFAULT_SEASONAL_DISH}
-                    alt="Seasonal Bowl Special"
-                    loading="lazy"
-                    decoding="async"
-                    className="w-24 sm:w-32 h-24 sm:h-32 object-cover rounded-full border border-white/30 shadow-md"
-                  />
+                {/* Script below button */}
+                <div className="menu-hero-stagger pt-1 space-y-0.5">
+                  <div className="w-7 h-[2px] bg-[#6B4226]" />
+                  <p className="font-script text-[18px] sm:text-[22px] text-[#54321E] font-bold -rotate-2 select-none leading-snug">
+                    Food Tastes Better <br /> Together
+                  </p>
                 </div>
               </div>
             </section>
 
-            {/* 3. Render Each Category Section With All Its Items */}
-            {sortedCategories.length > 0 ? (
-              sortedCategories.map((cat) => {
-                const catItems = categoryItemsMap.get(cat.id) || [];
-                if (catItems.length === 0) return null;
-                return (
-                  <section key={cat.id} className="space-y-3 pt-2 content-auto">
-                    <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="text-[#7B4E35]">
-                          {getCategoryIcon(cat.name, 18)}
-                        </div>
-                        <h2 className="font-serif text-[20px] sm:text-[24px] font-bold text-[#29231F]">
-                          {cat.name}
-                        </h2>
-                      </div>
-                      <button
-                        onClick={() => setSelectedCategory(cat.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
-                      >
-                        <span>View ({catItems.length})</span>
-                        <ArrowRight size={12} />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                      {catItems.map((item) => (
-                        <FoodCard
-                          key={item.id}
-                          item={item}
-                          cartQty={cartQtyMap.get(item.id) ?? 0}
-                          onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                          onRemove={() => cart.remove(item.id)}
-                          onClick={() => setSelectedItem(item)}
-                          isFavorite={favoritesSet.has(item.id)}
-                          onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                );
-              })
-            ) : (
-              /* If no categories grouped yet, show full list of all items */
-              <section className="space-y-3 pt-2 content-auto">
-                <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2">
-                  <h2 className="font-serif text-[20px] sm:text-[24px] font-bold text-[#29231F]">
-                    All Menu Items ({filtered.length})
-                  </h2>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                  {sortedFiltered.map((item) => (
-                    <FoodCard
-                      key={item.id}
-                      item={item}
-                      cartQty={cartQtyMap.get(item.id) ?? 0}
-                      onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                      onRemove={() => cart.remove(item.id)}
-                      onClick={() => setSelectedItem(item)}
-                      isFavorite={favoritesSet.has(item.id)}
-                      onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-          </>
-        )}
-        </>
-        )}
-      </div>
-
-      {/* ==================================================== */}
-      {/* 6. FIXED BOTTOM NAVIGATION BAR                       */}
-      {/* ==================================================== */}
-      <nav
-        aria-label="Customer Navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/98 border-t border-[#E5DDD1] pb-[max(0.625rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="max-w-md mx-auto grid grid-cols-3 items-center px-2 py-1 sm:py-1.5">
-          {[
-            {
-              id: "home",
-              label: "Home",
-              icon: HomeIcon,
-              action: () => scrollToTarget(0, 0),
-            },
-            {
-              id: "menu",
-              label: "Menu",
-              icon: Utensils,
-              action: () => scrollToTarget("#category-scroller", 72),
-            },
-            {
-              id: "offers",
-              label: "Offers",
-              icon: Percent,
-              action: () => setShowOffers(true),
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeNav === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveNav(tab.id as any);
-                  tab.action();
-                }}
-                className="flex flex-col items-center justify-center min-h-[44px] py-1 px-2 relative transition-colors cursor-pointer select-none group"
-              >
-                <Icon
-                  size={20}
-                  className={`transition-colors ${
-                    isActive ? "text-[#7B4E35]" : "text-[#766B61] group-hover:text-[#29231F]"
-                  }`}
-                  strokeWidth={isActive ? 2.2 : 1.8}
-                />
-                <span
-                  className={`text-[11px] leading-tight mt-0.5 transition-colors ${
-                    isActive
-                      ? "font-bold text-[#7B4E35]"
-                      : "font-medium text-[#766B61] group-hover:text-[#29231F]"
-                  }`}
+            {/* Search Input Bar */}
+            <div className="relative w-full pt-1">
+              <Search
+                size={15}
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-[#766B61]"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search food, coffee, desserts..."
+                className="w-full pl-10 pr-9 py-2.5 sm:py-3 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] text-xs sm:text-sm text-[#29231F] placeholder:text-[#766B61]/70 focus:outline-none focus:border-[#7B4E35] shadow-2xs"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#766B61] btn-smooth-press-sm"
                 >
-                  {tab.label}
-                </span>
-                {isActive ? (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#7B4E35] mt-0.5" />
-                ) : (
-                  <span className="w-1.5 h-1.5 mt-0.5" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* Floating Active Order Quick Bar */}
-      {cart.count > 0 && !cartOpen && (
-        <div
-          ref={floatingCartBarRef}
-          data-cafe-cart-dock="true"
-          className="fixed bottom-[max(4.5rem,calc(3.75rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
-        >
-          <div data-cafe-cart-bar="true" className="w-full">
-            <button
-              type="button"
-              onClick={() => setCartOpen(true)}
-              className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#29231F] text-white shadow-xl cursor-pointer hover:bg-[#1E150F] btn-smooth-press text-left"
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  key={cart.count}
-                  data-cafe-cart-drop-target="true"
-                  className="cafe-qty-pop w-7 h-7 rounded-full bg-[#7B4E35] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 tabular-nums"
-                >
-                  {cart.count}
-                </div>
-                <div>
-                  <p className="text-xs font-bold leading-tight">View Current Order</p>
-                  <p className="text-[10px] text-stone-300">Tap to review & checkout</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-serif font-bold text-sm">{formatINR(cart.total)}</span>
-                <ArrowRight size={14} className="text-[#D4A84D]" />
-              </div>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Cart Drawer */}
-      {cartOpen && (
-        <div
-          className="fixed inset-0 z-[120] flex justify-end bg-black/50 overscroll-contain"
-          onClick={() => setCartOpen(false)}
-        >
-          <div
-            ref={cartDrawerRef}
-            className="w-full max-w-md bg-[#FFFDF9] h-[100dvh] max-h-[100dvh] flex flex-col shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[#E5DDD1] bg-[#FFFDF9] flex-shrink-0">
-              <div>
-                <h2 className="font-serif text-2xl font-bold text-[#29231F]">Your Order</h2>
-                {hasTable && tableNumber ? (
-                  <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
-                    <span>Table {tableNumber}</span>
-                    {sessionData && (
-                      <span>• Party of {sessionData.partySize} ({sessionMembersCount} Joined)</span>
-                    )}
-                    {sessionData?.joinCode && (
-                      <span className="font-semibold text-[#1E4B2C] bg-[#EFF5EE] px-2 py-0.5 rounded-full">
-                        Code: {sessionData.joinCode}
-                      </span>
-                    )}
-                  </p>
-                ) : (
-                  <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
-                    <span>Digital Menu • Scan QR to order at table</span>
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setCartOpen(false)}
-                className="w-9 h-9 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
-                aria-label="Close Cart"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Scrollable Item List & Notes */}
-            <div className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
-              {cart.items.length === 0 ? (
-                <div className="text-center py-20 text-[#766B61]">
-                  <ShoppingBag size={36} className="mx-auto mb-2 opacity-30" />
-                  <p className="text-sm font-medium">Your order is empty</p>
-                  <p className="text-xs text-[#766B61]/80 mt-1">Add items from the menu to get started</p>
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-2.5">
-                    {cart.items.map((i) => (
-                      <div key={`${i.id}-${i.sizeLabel || "base"}`} className="flex justify-between items-center p-3 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1]">
-                        <div className="flex-1 pr-3">
-                          <p className="font-serif font-bold text-sm text-[#29231F] leading-snug">
-                            {i.name}
-                            {i.sizeLabel && (
-                              <span className="ml-1.5 text-[11px] font-sans font-semibold px-2 py-0.5 rounded-full bg-[#EADFD3] text-[#5C3D28]">
-                                {i.sizeLabel}
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-xs font-semibold text-[#7B4E35] mt-0.5">{formatINR(i.price)}</p>
-                        </div>
-                        <div className="flex items-center gap-2 bg-white rounded-full px-2.5 py-1 border border-[#E5DDD1] shadow-2xs">
-                          <button
-                            type="button"
-                            onClick={() => cart.remove(i.id, i.sizeLabel)}
-                            className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
-                            aria-label="Decrease quantity"
-                          >
-                            <Minus size={12} />
-                          </button>
-                          <span className="text-xs font-bold w-4 text-center">{i.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              cart.add(
-                                { id: i.id, name: i.name, price: i.price, imageUrl: i.imageUrl } as any,
-                                i.sizeLabel ? { label: i.sizeLabel, price: i.price } : undefined,
-                              )
-                            }
-                            className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
-                            aria-label="Increase quantity"
-                          >
-                            <Plus size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Kitchen Special Instructions / Notes */}
-                  <div className="pt-2 space-y-1.5">
-                    <label className="text-[11px] font-bold text-[#766B61] uppercase tracking-wider block">
-                      Kitchen Notes / Special Requests
-                    </label>
-                    <input
-                      type="text"
-                      value={orderNotes}
-                      onChange={(e) => setOrderNotes(e.target.value)}
-                      placeholder="e.g. Less spicy, extra hot coffee, oat milk..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] text-xs text-[#29231F] outline-none focus:border-[#7B4E35] transition-colors"
-                    />
-                  </div>
-
-                  {/* Offers & Discounts */}
-                  <div className="pt-2 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-bold text-[#766B61] uppercase tracking-wider block">
-                        Offers & Discounts
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowOffers(true);
-                          setCartOpen(false);
-                        }}
-                        className="text-[11px] text-[#7B4E35] font-semibold hover:underline flex items-center gap-1"
-                      >
-                        <Percent size={12} />
-                        View Available Offers
-                      </button>
-                    </div>
-
-                    {appliedOffer ? (
-                      <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF3E6] border border-[#ECD7A9]">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-7 h-7 rounded-lg bg-[#ECD7A9] text-[#8E6314] flex items-center justify-center">
-                            <Percent size={13} />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-xs text-[#8E6314]">
-                                {appliedOffer.title}
-                              </span>
-                              <span className="text-[9px] font-bold uppercase tracking-wider bg-[#8E6314] text-white px-1.5 py-0.5 rounded">
-                                Auto-Applied
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-[#766B61] mt-0.5">
-                              Discount: -{formatINR(appliedOffer.discountAmount)}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="font-serif font-bold text-xs text-[#8E6314]">
-                          -{formatINR(appliedOffer.discountAmount)}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="p-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-lg bg-[#EFE7DA] text-[#766B61] flex items-center justify-center">
-                            <Percent size={13} />
-                          </div>
-                          <span className="text-xs text-[#766B61]">
-                            Best eligible offer applies automatically
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowOffers(true)}
-                          className="text-xs font-semibold text-[#7B4E35] hover:underline"
-                        >
-                          Browse
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </>
+                  <X size={14} />
+                </button>
               )}
             </div>
 
-            {/* Sticky Drawer Footer with Place Order Button */}
-            {cart.items.length > 0 && (
-              <div className="flex-shrink-0 bg-[#FFFDF9] border-t border-[#E5DDD1] px-5 sm:px-6 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
-                <div className="space-y-1 text-xs">
-                  <div className="flex justify-between items-center text-[#766B61]">
-                    <span>Subtotal</span>
-                    <span className="font-semibold text-[#29231F]">{formatINR(cart.total)}</span>
-                  </div>
-                  {appliedOffer && (
-                    <div className="flex justify-between items-center text-emerald-700 font-semibold">
-                      <span>Discount ({appliedOffer.title})</span>
-                      <span>-{formatINR(appliedOffer.discountAmount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between items-center font-bold text-lg text-[#29231F] pt-1.5 border-t border-[#E5DDD1]">
-                    <span>Total</span>
-                    <span className="font-serif text-xl text-[#7B4E35]">
-                      {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isPlacingOrder || cart.items.length === 0}
-                  onClick={handlePlaceOrder}
-                  className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+            {/* ==================================================== */}
+            {/* 3. CATEGORY SCROLLER (Exact Match to Reference)      */}
+            {/* ==================================================== */}
+            {categoriesWithItems.length > 0 && (
+              <section id="category-scroller" className="space-y-2">
+                <div
+                  ref={categoryBarRef}
+                  className="flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none"
                 >
-                  {isPlacingOrder ? (
-                    <span>Sending to Kitchen...</span>
-                  ) : !hasTable ? (
-                    <span>
-                      Scan Table QR to Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
-                    </span>
-                  ) : (
-                    <span>
-                      Place Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
-                    </span>
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Item Detail Modal */}
-      {selectedItem && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overscroll-contain touch-none"
-          onClick={() => setSelectedItem(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFE7DA]">
-              <img src={getImageSrc(selectedItem.imageUrl, selectedItem.name)} alt={selectedItem.name} className="w-full h-full object-cover" />
-              <button
-                onClick={() => setSelectedItem(null)}
-                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/30 text-white flex items-center justify-center"
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <div>
-              <h3 className="font-serif text-2xl font-bold text-[#29231F]">{selectedItem.name}</h3>
-              <p className="text-xs text-[#766B61] mt-1">{selectedItem.description}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Food attributes">
-                {selectedItem.isVeg ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800">
-                    <Leaf size={12} aria-hidden="true" />
-                    Vegetarian
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-800">
-                    <span className="h-2.5 w-2.5 rounded-full border border-rose-700 p-[1px]" aria-hidden="true">
-                      <span className="block h-full w-full rounded-full bg-rose-700" />
-                    </span>
-                    Non-vegetarian
-                  </span>
-                )}
-                {selectedItem.isSpicy && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2 py-1 text-[10px] font-semibold text-orange-800">
-                    <Flame size={12} aria-hidden="true" />
-                    Spicy
-                  </span>
-                )}
-              </div>
-              <div className="mt-2 flex items-center gap-1.5 text-sm text-[#8A5A3B]">
-                <Star size={15} fill="currentColor" />
-                <span className="font-bold">{(selectedItem.reviewCount ?? 0) > 0 ? Number(selectedItem.averageRating ?? 0).toFixed(1) : "New"}</span>
-                <span className="text-xs text-[#766B61]">
-                  {(selectedItem.reviewCount ?? 0) > 0
-                    ? `· ${selectedItem.reviewCount} ${selectedItem.reviewCount === 1 ? "review" : "reviews"}`
-                    : "· Be the first to review"}
-                </span>
-              </div>
-            </div>
-
-            {selectedItem.sizes && selectedItem.sizes.length > 0 && (
-              <div className="space-y-2 border-t border-[#E5DDD1] pt-3">
-                <span className="text-xs font-semibold uppercase tracking-wide text-[#766B61]">
-                  Select Size
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {selectedItem.sizes.map((sz) => {
-                    const active = selectedSize?.label === sz.label;
+                  {displayCategories.map((cat, idx) => {
+                    const isSelected = selectedCategory === cat.id;
                     return (
                       <button
-                        key={sz.label}
-                        type="button"
-                        onClick={() => setSelectedSize(sz)}
-                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#7B4E35] text-white border-[#7B4E35]"
-                            : "bg-[#F8F5EF] text-[#29231F] border-[#E5DDD1] hover:border-[#7B4E35]/50"
-                        }`}
+                        key={cat.name + idx}
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`menu-cat-pill flex flex-col items-center justify-center min-w-[72px] sm:min-w-[80px] h-[74px] sm:h-[80px] rounded-2xl p-2 flex-shrink-0 btn-smooth-press ${isSelected
+                          ? "bg-[#7B4E35] text-white shadow-xs"
+                          : "bg-[#FFFDF9] text-[#29231F] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
+                          }`}
                       >
-                        {sz.label} · {formatINR(sz.price)}
+                        <div className="mb-1.5 opacity-90">
+                          {getCategoryIcon(cat.name, 19)}
+                        </div>
+                        <span className="text-[11px] sm:text-[12px] font-semibold tracking-tight">
+                          {cat.name}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
+
+                {/* Dietary Filter Buttons (Veg / Non-Veg) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {showDietaryFilter ? (
+                    <div className="flex items-center gap-2">
+                      {[
+                        { id: "all", label: "All" },
+                        { id: "veg", label: "Veg", icon: Leaf },
+                        { id: "nonveg", label: "Non-Veg", icon: Flame },
+                      ].map((f) => {
+                        const isSelected = vegFilter === f.id;
+                        const Icon = f.icon;
+                        return (
+                          <button
+                            key={f.id}
+                            onClick={() => setVegFilter(f.id as "all" | "veg" | "nonveg")}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 btn-smooth-press ${isSelected
+                              ? "bg-[#7B4E35] text-white shadow-2xs"
+                              : "bg-[#FFFDF9] text-[#766B61] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
+                              }`}
+                          >
+                            {Icon && <Icon size={12} className={f.id === "veg" ? "text-emerald-600" : f.id === "nonveg" ? "text-rose-500" : ""} />}
+                            <span>{f.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+                  <label className="flex items-center gap-2 text-xs font-medium text-[#766B61]">
+                    <span>Sort</span>
+                    <select
+                      value={menuSort}
+                      onChange={(event) => setMenuSort(event.target.value as MenuSort)}
+                      className="rounded-full border border-[#E5DDD1] bg-[#FFFDF9] px-3 py-1.5 text-xs font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
+                      aria-label="Sort menu items"
+                    >
+                      <option value="recommended">Recommended</option>
+                      <option value="most-loved">Everyone’s favorite</option>
+                      <option value="top-rated">Top rated</option>
+                      <option value="price-low">Price: low to high</option>
+                      <option value="price-high">Price: high to low</option>
+                    </select>
+                  </label>
+                </div>
+              </section>
+            )}
+
+            {/* ==================================================== */}
+            {/* 4. CHEF'S PICKS & FULL MENU CATEGORY SECTIONS        */}
+            {/* ==================================================== */}
+
+            {/* API ERROR STATE */}
+            {(isMenuError || isCategoriesError) && (
+              <div className="py-12 px-6 text-center bg-[#FFFDF9] rounded-2xl border border-rose-200 shadow-sm max-w-md mx-auto my-6 space-y-3">
+                <div className="w-12 h-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500">
+                  <AlertCircle size={22} />
+                </div>
+                <h3 className="font-serif text-lg font-bold text-[#29231F]">Unable to Load Menu</h3>
+                <p className="text-xs text-[#766B61] leading-relaxed">
+                  We couldn't connect to the café server. Please verify your connection and tap retry.
+                </p>
+                <button
+                  onClick={() => {
+                    refetchMenuItems();
+                    refetchCategories();
+                  }}
+                  className="px-5 py-2.5 rounded-full bg-[#7B4E35] text-white text-xs font-semibold hover:bg-[#633E2B] transition-colors shadow-sm inline-flex items-center gap-1.5 btn-smooth-press"
+                >
+                  <RefreshCw size={14} />
+                  <span>Retry</span>
+                </button>
               </div>
             )}
 
-            <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1]">
-              <span className="font-extrabold text-xl">
-                {formatINR(selectedSize ? selectedSize.price : selectedItem.price)}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  handleQuickAdd(selectedItem, e.currentTarget, selectedSize || undefined);
-                  setSelectedItem(null);
-                }}
-                className="px-5 py-2.5 rounded-full bg-[#7B4E35] hover:bg-[#633D28] text-white text-xs font-semibold btn-smooth-press cursor-pointer"
-              >
-                Add to Order
-              </button>
-            </div>
+            {/* LOADING STATE */}
+            {(isMenuLoading || isCategoriesLoading) && !(isMenuError || isCategoriesError) && (
+              <div className="py-16 text-center text-[#766B61] space-y-3">
+                <div className="w-10 h-10 rounded-full border-2 border-[#7B4E35] border-t-transparent animate-spin mx-auto" />
+                <p className="text-xs font-medium uppercase tracking-wider text-[#766B61]">Loading Menu...</p>
+              </div>
+            )}
 
-            <form onSubmit={handleSubmitItemReview} className="space-y-2.5 border-t border-[#E5DDD1] pt-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-semibold text-[#29231F]">Your review</p>
-                {myItemReview && <span className="text-[10px] text-[#766B61]">You can update your review</span>}
+            {/* EMPTY MENU STATE */}
+            {!isMenuLoading && !isCategoriesLoading && !isMenuError && !isCategoriesError && rawItems.length === 0 && (
+              <div className="py-16 px-6 text-center bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] shadow-2xs max-w-md mx-auto my-6 space-y-3">
+                <div className="w-12 h-12 rounded-full bg-[#FAF4E8] border border-[#E8E2D8] flex items-center justify-center mx-auto text-[#B58428]">
+                  <Coffee size={24} />
+                </div>
+                <h3 className="font-serif text-lg font-bold text-[#29231F]">No Menu Items Available Yet</h3>
+                <p className="text-xs text-[#766B61] leading-relaxed">
+                  Our kitchen has not published any menu items yet. Please check back shortly or speak with our staff!
+                </p>
               </div>
-              <div className="flex items-center gap-1" role="group" aria-label="Choose a star rating">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <button
-                    key={star}
-                    type="button"
-                    onClick={() => setReviewRating(star)}
-                    aria-label={`${star} ${star === 1 ? "star" : "stars"}`}
-                    aria-pressed={reviewRating === star}
-                    className="rounded p-1 text-[#D3C7B5] hover:text-[#D4A84D] focus:outline-none focus:ring-2 focus:ring-[#D4A84D]"
-                  >
-                    <Star size={21} fill={star <= reviewRating ? "currentColor" : "none"} className={star <= reviewRating ? "text-[#D4A84D]" : ""} />
-                  </button>
-                ))}
-                <span className="ml-1 text-xs text-[#766B61]">{reviewRating}/5</span>
-              </div>
-              <textarea
-                value={reviewText}
-                onChange={(event) => setReviewText(event.target.value)}
-                maxLength={500}
-                rows={2}
-                placeholder="Share what you thought (optional)"
-                className="w-full resize-y rounded-xl border border-[#E5DDD1] bg-white px-3 py-2 text-sm text-[#29231F] placeholder:text-[#9A8E81] focus:outline-none focus:border-[#7B4E35]"
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-[#766B61]">{reviewText.length}/500 characters</span>
-                <button
-                  type="submit"
-                  disabled={isSavingReview}
-                  className="rounded-full bg-[#7B4E35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#633D28] disabled:opacity-60"
-                >
-                  {isSavingReview ? "Saving…" : myItemReview ? "Update review" : "Submit review"}
-                </button>
-              </div>
-              {reviewMessage && <p className="text-xs text-emerald-700" role="status">{reviewMessage}</p>}
-              {reviewError && <p className="text-xs text-rose-700" role="alert">{reviewError}</p>}
-            </form>
+            )}
 
-            <section className="space-y-2 border-t border-[#E5DDD1] pt-3">
-              <h4 className="text-sm font-semibold text-[#29231F]">Customer reviews</h4>
-              {isLoadingReviews ? (
-                <p className="text-xs text-[#766B61]">Loading reviews…</p>
-              ) : itemReviews.length === 0 ? (
-                <p className="text-xs text-[#766B61]">No reviews yet. Be the first to share your experience.</p>
-              ) : (
-                <div className="max-h-36 space-y-2 overflow-y-auto pr-1">
-                  {itemReviews.map((review, index) => (
-                    <article key={`${review.createdAt}-${index}`} className="rounded-xl bg-[#F8F5EF] p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-[#766B61]">Café guest</span>
-                        <time className="text-[10px] text-[#8C8075]">
-                          {new Date(review.createdAt).toLocaleDateString("en-IN", {
-                            day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
-                          })}
-                        </time>
+            {!isMenuLoading && !isCategoriesLoading && !isMenuError && !isCategoriesError && rawItems.length > 0 && (
+              <>
+                {/* SEARCH RESULTS VIEW (When search is active) */}
+                {searchQuery.trim() !== "" && (
+                  <section className="space-y-3 pt-2">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-serif text-[22px] font-bold text-[#29231F]">
+                        Search Results ({filtered.length})
+                      </h2>
+                    </div>
+                    {filtered.length === 0 ? (
+                      <div className="py-12 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
+                        <p className="text-sm font-medium">No menu items found matching "{searchQuery}"</p>
+                        <p className="text-xs mt-1 text-[#766B61]/80">Try searching for cappuccino, toast, salad, or dessert</p>
                       </div>
-                      <div className="mt-1 flex items-center gap-0.5 text-[#D4A84D]" aria-label={`${review.rating} out of 5 stars`}>
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <Star key={star} size={12} fill={star <= review.rating ? "currentColor" : "none"} />
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                        {sortedFiltered.map((item) => (
+                          <FoodCard
+                            key={item.id}
+                            item={item}
+                            cartQty={cartQtyMap.get(item.id) ?? 0}
+                            onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                            onRemove={() => cart.remove(item.id)}
+                            onClick={() => setSelectedItem(item)}
+                            isFavorite={favoritesSet.has(item.id)}
+                            onToggleFavorite={(e) => toggleFavorite(item.id, e)}
+                          />
                         ))}
                       </div>
-                      {review.reviewText && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[#51483F]">{review.reviewText}</p>}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
+                    )}
+                  </section>
+                )}
 
-      {/* ==================================================== */}
-      {/* OFFERS & DEALS MODAL                                 */}
-      {/* ==================================================== */}
-      {showOffers && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-          onClick={() => setShowOffers(false)}
-        >
-          <div
-            className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
-                  <Percent size={18} />
-                </div>
-                <div>
-                  <h3 className="font-serif text-xl font-bold text-[#29231F]">Offers & Combos</h3>
-                  <p className="text-[11px] text-[#766B61]">Exclusive discounts at {restaurantName}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowOffers(false)}
-                className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            {/* Offer Cards List */}
-            <div className="space-y-3.5 pt-1">
-              {offersLoading ? (
-                <div className="py-12 text-center text-[#766B61] space-y-2">
-                  <Sparkles size={24} className="mx-auto text-[#D4A84D] animate-spin" />
-                  <p className="text-xs">Loading active offers & combos...</p>
-                </div>
-              ) : offersList.length === 0 ? (
-                <div className="text-center py-12 px-4 space-y-3 bg-[#F8F5EF] rounded-2xl border border-[#E5DDD1]">
-                  <div className="w-12 h-12 rounded-full bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314]">
-                    <Percent size={22} />
-                  </div>
-                  <h4 className="font-serif font-bold text-base text-[#29231F]">No Active Offers Right Now</h4>
-                  <p className="text-xs text-[#766B61] max-w-xs mx-auto">
-                    Check back soon! Our team regularly adds breakfast combos, seasonal brew discounts, and festive specials.
-                  </p>
-                </div>
-              ) : (
-                offersList.map((offer) => {
-                  const hasImage = Boolean(offer.imageUrl);
-                  const isCombo = offer.offerType === "combo";
-
-                  return (
-                    <div
-                      key={offer.id}
-                      className="rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1] overflow-hidden space-y-3 shadow-2xs"
-                    >
-                      {/* Optional Image */}
-                      {hasImage && (
-                        <div className="relative h-32 w-full overflow-hidden bg-[#EFE7DA]">
-                          <img
-                            src={offer.imageUrl!}
-                            alt={offer.title}
-                            className="w-full h-full object-cover"
+                {/* SINGLE CATEGORY VIEW (When a specific category pill is clicked) */}
+                {selectedCategory !== null && !searchQuery.trim() && (
+                  <section className="space-y-3 pt-2">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
+                        {sortedCategories.find((c) => c.id === selectedCategory)?.name ??
+                          displayCategories.find((c) => c.id === selectedCategory)?.name ??
+                          "Menu Items"}
+                      </h2>
+                      <span className="text-xs text-[#766B61] font-medium">
+                        {filtered.length} {filtered.length === 1 ? "item" : "items"}
+                      </span>
+                    </div>
+                    {filtered.length === 0 ? (
+                      <div className="py-10 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
+                        <p className="text-sm font-medium">No items available under this category with current filters</p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                        {sortedFiltered.map((item) => (
+                          <FoodCard
+                            key={item.id}
+                            item={item}
+                            cartQty={cartQtyMap.get(item.id) ?? 0}
+                            onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                            onRemove={() => cart.remove(item.id)}
+                            onClick={() => setSelectedItem(item)}
+                            isFavorite={favoritesSet.has(item.id)}
+                            onToggleFavorite={(e) => toggleFavorite(item.id, e)}
                           />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
-                          {offer.badge && (
-                            <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#E8BA60] text-[#29231F] shadow-xs">
-                              {offer.badge}
-                            </span>
-                          )}
-                          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-white text-xs">
-                            <span className="font-serif font-bold text-sm">
-                              {isCombo
-                                ? `Combo • ₹${offer.comboPrice}`
-                                : offer.discountType === "percentage"
-                                ? `${offer.discountValue}% OFF`
-                                : `Flat ₹${offer.discountValue} OFF`}
-                            </span>
-                            {offer.minOrderAmount > 0 && (
-                              <span className="text-[10px] bg-black/50 px-2 py-0.5 rounded backdrop-blur-xs">
-                                Min: ₹{offer.minOrderAmount}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
 
-                      <div className="p-4 pt-3 space-y-2.5">
-                        {!hasImage && (
-                          <div className="flex items-start justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="w-7 h-7 rounded-lg bg-[#EFE7DA] text-[#7B4E35] flex items-center justify-center">
-                                {isCombo ? <Coffee size={14} /> : <Percent size={14} />}
-                              </span>
-                              {offer.badge && (
-                                <span className="inline-block px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#E8BA60] text-[#29231F]">
-                                  {offer.badge}
-                                </span>
-                              )}
-                            </div>
-                            <span className="font-serif font-bold text-xs text-[#7B4E35]">
-                              {isCombo
-                                ? `₹${offer.comboPrice}`
-                                : offer.discountType === "percentage"
-                                ? `${offer.discountValue}% OFF`
-                                : `₹${offer.discountValue} OFF`}
-                            </span>
-                          </div>
-                        )}
-
-                        <div>
-                          <h4 className="font-serif font-bold text-[15px] text-[#29231F]">
-                            {offer.title}
-                          </h4>
-                          {offer.description && (
-                            <p className="text-xs text-[#766B61] leading-relaxed font-sans mt-0.5">
-                              {offer.description}
-                            </p>
+                {/* ALL MENU VIEW (Default view showing Chef's Picks + Seasonal Banner + ALL Categories) */}
+                {selectedCategory === null && !searchQuery.trim() && (
+                  <>
+                    {/* 1. Chef's Picks Section */}
+                    {chefPicks.length > 0 && (
+                      <section className="space-y-3 pt-1">
+                        <div className="flex items-center justify-between">
+                          <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
+                            Chef's Picks
+                          </h2>
+                          {chefPicks.length > 6 && (
+                            <button
+                              onClick={() => setShowAllChefPicks((showAll) => !showAll)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
+                            >
+                              <span>{showAllChefPicks ? "Show Less" : "View All"}</span>
+                              <ArrowRight size={13} />
+                            </button>
                           )}
                         </div>
 
-                        {/* Combo Included Items */}
-                        {isCombo && Array.isArray(offer.comboItems) && offer.comboItems.length > 0 && (
-                          <div className="p-2.5 rounded-xl bg-white/80 border border-[#E5DDD1] space-y-1">
-                            <span className="text-[10px] font-bold text-[#29231F] uppercase tracking-wider block">
-                              Included in Combo:
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {offer.comboItems.map((ci, idx) => (
-                                <span
-                                  key={idx}
-                                  className="bg-[#FAF3E6] text-[#8E6314] px-2 py-0.5 rounded-md text-[11px] font-medium border border-[#ECD7A9]/60"
-                                >
-                                  {ci.name} ×{ci.quantity}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                          {(showAllChefPicks ? chefPicks : chefPicks.slice(0, 6)).map((item) => (
+                            <FoodCard
+                              key={item.id}
+                              item={item}
+                              cartQty={cartQtyMap.get(item.id) ?? 0}
+                              onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                              onRemove={() => cart.remove(item.id)}
+                              onClick={() => setSelectedItem(item)}
+                              isFavorite={favoritesSet.has(item.id)}
+                              onToggleFavorite={(e) => toggleFavorite(item.id, e)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
 
-                        {/* Rules / Min Order */}
-                        {!hasImage && offer.minOrderAmount > 0 && (
-                          <div className="text-[11px] text-[#766B61] flex items-center gap-1">
-                            <ShoppingBag size={12} />
-                            <span>Valid on orders above ₹{offer.minOrderAmount}</span>
+                    {/* 2. Seasonal Specials Banner */}
+                    <section className="relative overflow-hidden rounded-2xl bg-[#2A3828] text-white p-5 sm:p-6 shadow-md my-2">
+                      <div className="relative z-10 grid grid-cols-12 gap-3 items-center">
+                        <div className="col-span-7 space-y-1.5">
+                          <h3 className="font-serif text-[20px] sm:text-[24px] font-bold text-white leading-tight">
+                            Seasonal Specials
+                          </h3>
+                          <p className="text-[9px] uppercase tracking-[0.2em] text-[#D0DEC8] font-bold">
+                            HANDPICKED FLAVOURS FOR A LIMITED TIME
+                          </p>
+                          <div className="pt-2">
+                            <button
+                              onClick={() => {
+                                const targetCategory =
+                                  (settings?.discoverCategoryId
+                                    ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
+                                    : undefined) ??
+                                  sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
+                                  sortedCategories[0];
+                                if (targetCategory) {
+                                  setSelectedCategory(targetCategory.id);
+                                  window.scrollTo({ top: 0, behavior: "smooth" });
+                                }
+                              }}
+                              className="px-4 py-2 rounded-full bg-[#F8F5EF] text-[#29231F] font-semibold text-[11px] hover:bg-[#EFE7DA] transition-colors inline-flex items-center gap-1.5 shadow-2xs btn-smooth-press"
+                            >
+                              <span>{settings?.discoverButtonLabel?.trim() || "Discover Now"}</span>
+                              <ArrowRight size={12} />
+                            </button>
                           </div>
-                        )}
+                        </div>
 
-                        {/* Bottom Action Footer */}
-                        <div className="flex items-center justify-between pt-2 border-t border-[#E5DDD1]/70 gap-2">
-                          <div className="flex items-center gap-1.5">
-                            {appliedOffer?.id === offer.id ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full">
-                                <Check size={12} />
-                                Applied (-₹{appliedOffer.discountAmount})
-                              </span>
-                            ) : offer.minOrderAmount > 0 && cart.total < offer.minOrderAmount ? (
-                              <span className="text-[11px] text-[#766B61]">
-                                Min. order ₹{offer.minOrderAmount}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] font-semibold text-[#8E6314] bg-[#FAF3E6] px-2 py-1 rounded-lg">
-                                Auto-applied
-                              </span>
-                            )}
+                        <div className="col-span-5 relative flex items-center justify-end">
+                          <div className="absolute -top-3.5 right-0 font-script text-[17px] sm:text-[20px] text-[#E5F0DF] -rotate-3 select-none">
+                            Fresh Seasonal Local
                           </div>
-
-                          <div className="flex items-center gap-1.5">
-                            {isCombo && (
-                              <button
-                                type="button"
-                                onClick={() => handleAddComboToCart(offer)}
-                                className="px-3.5 py-1.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors btn-smooth-press"
-                              >
-                                {appliedOffer?.id === offer.id ? "Add Combo Again" : "Add Combo"}
-                              </button>
-                            )}
-                          </div>
+                          <img
+                            src={DEFAULT_SEASONAL_DISH}
+                            alt="Seasonal Bowl Special"
+                            loading="lazy"
+                            decoding="async"
+                            className="w-24 sm:w-32 h-24 sm:h-32 object-cover rounded-full border border-white/30 shadow-md"
+                          />
                         </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    </section>
 
-            <div className="pt-2 text-center">
-              <button
-                onClick={() => setShowOffers(false)}
-                className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
-              >
-                Close Offers
-              </button>
-            </div>
+                    {/* 3. Render Each Category Section With All Its Items */}
+                    {sortedCategories.length > 0 ? (
+                      sortedCategories.map((cat) => {
+                        const catItems = categoryItemsMap.get(cat.id) || [];
+                        if (catItems.length === 0) return null;
+                        return (
+                          <section key={cat.id} className="space-y-3 pt-2 content-auto">
+                            <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2">
+                              <div className="flex items-center gap-2">
+                                <div className="text-[#7B4E35]">
+                                  {getCategoryIcon(cat.name, 18)}
+                                </div>
+                                <h2 className="font-serif text-[20px] sm:text-[24px] font-bold text-[#29231F]">
+                                  {cat.name}
+                                </h2>
+                              </div>
+                              <button
+                                onClick={() => setSelectedCategory(cat.id)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
+                              >
+                                <span>View ({catItems.length})</span>
+                                <ArrowRight size={12} />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                              {catItems.map((item) => (
+                                <FoodCard
+                                  key={item.id}
+                                  item={item}
+                                  cartQty={cartQtyMap.get(item.id) ?? 0}
+                                  onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                                  onRemove={() => cart.remove(item.id)}
+                                  onClick={() => setSelectedItem(item)}
+                                  isFavorite={favoritesSet.has(item.id)}
+                                  onToggleFavorite={(e) => toggleFavorite(item.id, e)}
+                                />
+                              ))}
+                            </div>
+                          </section>
+                        );
+                      })
+                    ) : (
+                      /* If no categories grouped yet, show full list of all items */
+                      <section className="space-y-3 pt-2 content-auto">
+                        <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2">
+                          <h2 className="font-serif text-[20px] sm:text-[24px] font-bold text-[#29231F]">
+                            All Menu Items ({filtered.length})
+                          </h2>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                          {sortedFiltered.map((item) => (
+                            <FoodCard
+                              key={item.id}
+                              item={item}
+                              cartQty={cartQtyMap.get(item.id) ?? 0}
+                              onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                              onRemove={() => cart.remove(item.id)}
+                              onClick={() => setSelectedItem(item)}
+                              isFavorite={favoritesSet.has(item.id)}
+                              onToggleFavorite={(e) => toggleFavorite(item.id, e)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </>
+                )}
+              </>
+            )}
           </div>
-        </div>
-      )}
 
-      {/* ==================================================== */}
-      {/* CAFE LOCATIONS & HOURS MODAL                         */}
-      {/* ==================================================== */}
-      {showLocations && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-          onClick={() => setShowLocations(false)}
-        >
-          <div
-            className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
-            onClick={(e) => e.stopPropagation()}
+          {/* ==================================================== */}
+          {/* 6. FIXED BOTTOM NAVIGATION BAR                       */}
+          {/* ==================================================== */}
+          <nav
+            aria-label="Customer Navigation"
+            className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/98 border-t border-[#E5DDD1] pb-[max(0.625rem,env(safe-area-inset-bottom))]"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
-                  <MapPin size={18} />
-                </div>
-                <div>
-                  <h3 className="font-serif text-xl font-bold text-[#29231F]">Our Locations</h3>
-                  <p className="text-[11px] text-[#766B61]">Find a {restaurantName} near you</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowLocations(false)}
-                className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            {/* Locations List */}
-            <div className="space-y-3 pt-1">
+            <div className="max-w-md mx-auto grid grid-cols-3 items-center px-2 py-1 sm:py-1.5">
               {[
                 {
-                  title: "Flagship Roastery & Café",
-                  area: "Downtown / Park Avenue",
-                  address: "142 Park Avenue, Central District, City",
-                  hours: "Mon – Sun • 7:30 AM – 11:00 PM",
-                  phone: "+91 98765 43210",
-                  amenities: "Free High-Speed Wi-Fi • Outdoor Patio • Pet Friendly",
+                  id: "home",
+                  label: "Home",
+                  icon: HomeIcon,
+                  action: () => scrollToTarget(0, 0),
                 },
                 {
-                  title: "Artisan Kitchen & Bakery",
-                  area: "West End Boulevard",
-                  address: "88 West End Boulevard, Near Metro Station",
-                  hours: "Mon – Sun • 8:00 AM – 10:30 PM",
-                  phone: "+91 98765 43211",
-                  amenities: "Quiet Work Zone • Bakery Counter • Valet Parking",
+                  id: "menu",
+                  label: "Menu",
+                  icon: Utensils,
+                  action: () => scrollToTarget("#category-scroller", 72),
                 },
-              ].map((loc, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1] space-y-2.5"
-                >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h4 className="font-serif font-bold text-[15px] text-[#29231F]">{loc.title}</h4>
-                      <p className="text-[11px] font-semibold text-[#7B4E35]">{loc.area}</p>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-[#A7B89B] text-[#1E2819]">
-                      Open Now
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-[#766B61] leading-relaxed font-sans">{loc.address}</p>
-
-                  <div className="flex items-center gap-2 text-xs text-[#29231F] font-medium pt-0.5">
-                    <Clock size={13} className="text-[#7B4E35]" />
-                    <span>{loc.hours}</span>
-                  </div>
-
-                  <div className="text-[10px] text-[#766B61] bg-white px-2.5 py-1.5 rounded-lg border border-[#E5DDD1]">
-                    {loc.amenities}
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <a
-                      href={`tel:${loc.phone.replace(/\s+/g, "")}`}
-                      className="flex-1 py-2 rounded-xl bg-white border border-[#E5DDD1] text-center text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
-                    >
-                      Call Café
-                    </a>
-                    <button
-                      onClick={() => alert(`Opening navigation for ${loc.title}`)}
-                      className="flex-1 py-2 rounded-xl bg-[#7B4E35] text-white text-center text-xs font-semibold hover:bg-[#633D28] transition-colors btn-smooth-press"
-                    >
-                      Get Directions
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 text-center">
-              <button
-                onClick={() => setShowLocations(false)}
-                className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* CURRENT ACTIVE ORDER MODAL                           */}
-      {/* ==================================================== */}
-      {showActiveOrderModal && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-          onClick={() => setShowActiveOrderModal(false)}
-        >
-          <div
-            className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
-                  <Clock size={18} />
-                </div>
-                <div>
-                  <h3 className="font-serif text-xl font-bold text-[#29231F]">Table Orders</h3>
-                  <p className="text-[11px] text-[#766B61]">
-                    Table {tableNumber || 1} • {sessionData ? `Party of ${sessionData.partySize} (${sessionMembersCount} Joined)` : restaurantName}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowActiveOrderModal(false)}
-                className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            {/* If there are orders in this table session */}
-            {sessionOrders.length > 0 || activeOrderId ? (
-              <div className="space-y-4 pt-1">
-                <div className="space-y-3">
-                  {(sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean)).map((ord: any) => {
-                    const isPending = ord.status === "pending";
-                    const isCancelled = ord.status === "cancelled";
-                    const isCompleted = ord.status === "completed";
-
-                    return (
-                      <div
-                        key={ord.id}
-                        className={`p-4 rounded-2xl border space-y-3 ${
-                          isCancelled
-                            ? "bg-rose-50/50 border-rose-200 opacity-60"
-                            : isCompleted
-                              ? "bg-stone-50 border-stone-200"
-                              : "bg-[#F8F5EF] border-[#E5DDD1]"
+                {
+                  id: "offers",
+                  label: "Offers",
+                  icon: Percent,
+                  action: () => setShowOffers(true),
+                },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeNav === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveNav(tab.id as any);
+                      tab.action();
+                    }}
+                    className="flex flex-col items-center justify-center min-h-[44px] py-1 px-2 relative transition-colors cursor-pointer select-none group"
+                  >
+                    <Icon
+                      size={20}
+                      className={`transition-colors ${isActive ? "text-[#7B4E35]" : "text-[#766B61] group-hover:text-[#29231F]"
                         }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <p className="text-[10px] uppercase font-bold text-[#766B61] tracking-wider">
-                                Order #{getOrderDisplayNumber(ord)}
-                              </p>
-                              {ord.is_mine ? (
-                                <span className="text-[9px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-1.5 py-0.2 rounded-full">
-                                  Your Order
-                                </span>
-                              ) : (
-                                <span className="text-[9px] font-bold text-stone-600 bg-stone-100 border border-stone-200 px-1.5 py-0.2 rounded-full">
-                                  Guest at Table
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="font-serif text-base font-bold text-[#29231F]">
-                              {ord.status === "accepted"
-                                ? "👍 Accepted by Staff"
-                                : ord.status === "preparing"
-                                ? "👨‍🍳 Kitchen is Preparing"
-                                : ord.status === "ready"
-                                  ? "✨ Ready to Serve!"
-                                  : ord.status === "served"
-                                    ? "🍽️ Order Served"
-                                    : ord.status === "completed"
-                                      ? "✓ Completed"
-                                      : ord.status === "cancelled"
-                                        ? "✕ Cancelled"
-                                        : "⏳ Order Received"}
-                            </h4>
-                          </div>
+                      strokeWidth={isActive ? 2.2 : 1.8}
+                    />
+                    <span
+                      className={`text-[11px] leading-tight mt-0.5 transition-colors ${isActive
+                          ? "font-bold text-[#7B4E35]"
+                          : "font-medium text-[#766B61] group-hover:text-[#29231F]"
+                        }`}
+                    >
+                      {tab.label}
+                    </span>
+                    {isActive ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#7B4E35] mt-0.5" />
+                    ) : (
+                      <span className="w-1.5 h-1.5 mt-0.5" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
 
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
-                              ord.status === "accepted"
-                                ? "bg-indigo-50 text-indigo-800 border-indigo-200"
-                                : ord.status === "preparing"
-                                ? "bg-blue-50 text-blue-800 border-blue-200"
-                                : ord.status === "ready"
-                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                  : ord.status === "served"
-                                    ? "bg-teal-50 text-teal-800 border-teal-200"
-                                    : ord.status === "completed"
-                                      ? "bg-stone-100 text-stone-700 border-stone-200"
-                                      : ord.status === "cancelled"
-                                        ? "bg-rose-50 text-rose-700 border-rose-200"
-                                        : "bg-amber-100 text-amber-900 border-amber-200"
-                            }`}
-                          >
-                            {!["served", "completed", "cancelled"].includes(ord.status) && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping" />
-                            )}
-                            {ord.status || "In Kitchen"}
+          {/* Floating Active Order Quick Bar */}
+          {cart.count > 0 && !cartOpen && (
+            <div
+              ref={floatingCartBarRef}
+              data-cafe-cart-dock="true"
+              className="fixed bottom-[max(4.5rem,calc(3.75rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
+            >
+              <div data-cafe-cart-bar="true" className="w-full">
+                <button
+                  type="button"
+                  onClick={() => setCartOpen(true)}
+                  className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#29231F] text-white shadow-xl cursor-pointer hover:bg-[#1E150F] btn-smooth-press text-left"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      key={cart.count}
+                      data-cafe-cart-drop-target="true"
+                      className="cafe-qty-pop w-7 h-7 rounded-full bg-[#7B4E35] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 tabular-nums"
+                    >
+                      {cart.count}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold leading-tight">View Current Order</p>
+                      <p className="text-[10px] text-stone-300">Tap to review & checkout</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-serif font-bold text-sm">{formatINR(cart.total)}</span>
+                    <ArrowRight size={14} className="text-[#D4A84D]" />
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Cart Drawer */}
+          {cartOpen && (
+            <div
+              className="fixed inset-0 z-[120] flex justify-end bg-black/50 overscroll-contain"
+              onClick={() => setCartOpen(false)}
+            >
+              <div
+                ref={cartDrawerRef}
+                className="w-full max-w-md bg-[#FFFDF9] h-[100dvh] max-h-[100dvh] flex flex-col shadow-2xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[#E5DDD1] bg-[#FFFDF9] flex-shrink-0">
+                  <div>
+                    <h2 className="font-serif text-2xl font-bold text-[#29231F]">Your Order</h2>
+                    {hasTable && tableNumber ? (
+                      <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
+                        <span>Table {tableNumber}</span>
+                        {sessionData && (
+                          <span>• Party of {sessionData.partySize} ({sessionMembersCount} Joined)</span>
+                        )}
+                        {sessionData?.joinCode && (
+                          <span className="font-semibold text-[#1E4B2C] bg-[#EFF5EE] px-2 py-0.5 rounded-full">
+                            Code: {sessionData.joinCode}
                           </span>
-                        </div>
+                        )}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
+                        <span>Digital Menu • Scan QR to order at table</span>
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCartOpen(false)}
+                    className="w-9 h-9 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
+                    aria-label="Close Cart"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
 
-                        {/* Order Items */}
-                        <div className="space-y-1.5 pt-1">
-                          {ord.order_items && ord.order_items.length > 0 ? (
-                            ord.order_items.map((it: any, idx: number) => (
-                              <div
-                                key={idx}
-                                className="flex justify-between items-center p-2 rounded-xl bg-white/80 border border-[#E5DDD1]/60 text-xs"
-                              >
-                                <span className="font-medium text-[#29231F]">
-                                  {it.quantity}x {it.item_name}
-                                </span>
-                                <span className="font-bold text-[#7B4E35]">
-                                  {formatINR(it.price * it.quantity)}
-                                </span>
-                              </div>
-                            ))
-                          ) : (
-                            <div className="p-2 rounded-xl bg-white/60 text-xs text-[#766B61]">
-                              Items in kitchen
+                {/* Scrollable Item List & Notes */}
+                <div className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-4">
+                  {cart.items.length === 0 ? (
+                    <div className="text-center py-20 text-[#766B61]">
+                      <ShoppingBag size={36} className="mx-auto mb-2 opacity-30" />
+                      <p className="text-sm font-medium">Your order is empty</p>
+                      <p className="text-xs text-[#766B61]/80 mt-1">Add items from the menu to get started</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2.5">
+                        {cart.items.map((i) => (
+                          <div key={`${i.id}-${i.sizeLabel || "base"}`} className="flex justify-between items-center p-3 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1]">
+                            <div className="flex-1 pr-3">
+                              <p className="font-serif font-bold text-sm text-[#29231F] leading-snug">
+                                {i.name}
+                                {i.sizeLabel && (
+                                  <span className="ml-1.5 text-[11px] font-sans font-semibold px-2 py-0.5 rounded-full bg-[#EADFD3] text-[#5C3D28]">
+                                    {i.sizeLabel}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-xs font-semibold text-[#7B4E35] mt-0.5">{formatINR(i.price)}</p>
                             </div>
-                          )}
+                            <div className="flex items-center gap-2 bg-white rounded-full px-2.5 py-1 border border-[#E5DDD1] shadow-2xs">
+                              <button
+                                type="button"
+                                onClick={() => cart.remove(i.id, i.sizeLabel)}
+                                className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
+                                aria-label="Decrease quantity"
+                              >
+                                <Minus size={12} />
+                              </button>
+                              <span className="text-xs font-bold w-4 text-center">{i.quantity}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  cart.add(
+                                    { id: i.id, name: i.name, price: i.price, imageUrl: i.imageUrl } as any,
+                                    i.sizeLabel ? { label: i.sizeLabel, price: i.price } : undefined,
+                                  )
+                                }
+                                className="text-[#7B4E35] w-5 h-5 flex items-center justify-center cursor-pointer"
+                                aria-label="Increase quantity"
+                              >
+                                <Plus size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Kitchen Special Instructions / Notes */}
+                      <div className="pt-2 space-y-1.5">
+                        <label className="text-[11px] font-bold text-[#766B61] uppercase tracking-wider block">
+                          Kitchen Notes / Special Requests
+                        </label>
+                        <input
+                          type="text"
+                          value={orderNotes}
+                          onChange={(e) => setOrderNotes(e.target.value)}
+                          placeholder="e.g. Less spicy, extra hot coffee, oat milk..."
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] text-xs text-[#29231F] outline-none focus:border-[#7B4E35] transition-colors"
+                        />
+                      </div>
+
+                      {/* Offers & Discounts */}
+                      <div className="pt-2 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-bold text-[#766B61] uppercase tracking-wider block">
+                            Offers & Discounts
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowOffers(true);
+                              setCartOpen(false);
+                            }}
+                            className="text-[11px] text-[#7B4E35] font-semibold hover:underline flex items-center gap-1"
+                          >
+                            <Percent size={12} />
+                            View Available Offers
+                          </button>
                         </div>
 
-                        {/* Order Subtotal & Cancel Action */}
-                        <div className="flex justify-between items-center pt-2 border-t border-[#E5DDD1]/60 text-xs">
-                          <span className="text-[#766B61]">Order Subtotal:</span>
-                          <span className="font-bold text-[#29231F]">{formatINR(ord.total || 0)}</span>
-                        </div>
-
-                        {/* Guest cancel button: permitted only for their own order while pending */}
-                        {ord.is_mine && isPending && (
-                          <div className="pt-1 flex justify-end">
+                        {appliedOffer ? (
+                          <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF3E6] border border-[#ECD7A9]">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-7 h-7 rounded-lg bg-[#ECD7A9] text-[#8E6314] flex items-center justify-center">
+                                <Percent size={13} />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-xs text-[#8E6314]">
+                                    {appliedOffer.title}
+                                  </span>
+                                  <span className="text-[9px] font-bold uppercase tracking-wider bg-[#8E6314] text-white px-1.5 py-0.5 rounded">
+                                    Auto-Applied
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-[#766B61] mt-0.5">
+                                  Discount: -{formatINR(appliedOffer.discountAmount)}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="font-serif font-bold text-xs text-[#8E6314]">
+                              -{formatINR(appliedOffer.discountAmount)}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="p-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <div className="w-7 h-7 rounded-lg bg-[#EFE7DA] text-[#766B61] flex items-center justify-center">
+                                <Percent size={13} />
+                              </div>
+                              <span className="text-xs text-[#766B61]">
+                                Best eligible offer applies automatically
+                              </span>
+                            </div>
                             <button
-                              onClick={() => handleCancelOrder(ord.id)}
-                              disabled={cancellingOrderId === ord.id}
-                              className="px-3 py-1 rounded-full bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 text-[11px] font-semibold transition-colors flex items-center gap-1 active:scale-95"
+                              type="button"
+                              onClick={() => setShowOffers(true)}
+                              className="text-xs font-semibold text-[#7B4E35] hover:underline"
                             >
-                              <X size={12} />
-                              <span>{cancellingOrderId === ord.id ? "Cancelling..." : "Cancel My Order"}</span>
+                              Browse
                             </button>
                           </div>
                         )}
                       </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Sticky Drawer Footer with Place Order Button */}
+                {cart.items.length > 0 && (
+                  <div className="flex-shrink-0 bg-[#FFFDF9] border-t border-[#E5DDD1] px-5 sm:px-6 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
+                    <div className="space-y-1 text-xs">
+                      <div className="flex justify-between items-center text-[#766B61]">
+                        <span>Subtotal</span>
+                        <span className="font-semibold text-[#29231F]">{formatINR(cart.total)}</span>
+                      </div>
+                      {appliedOffer && (
+                        <div className="flex justify-between items-center text-emerald-700 font-semibold">
+                          <span>Discount ({appliedOffer.title})</span>
+                          <span>-{formatINR(appliedOffer.discountAmount)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-center font-bold text-lg text-[#29231F] pt-1.5 border-t border-[#E5DDD1]">
+                        <span>Total</span>
+                        <span className="font-serif text-xl text-[#7B4E35]">
+                          {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isPlacingOrder || cart.items.length === 0}
+                      onClick={handlePlaceOrder}
+                      className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      {isPlacingOrder ? (
+                        <span>Sending to Kitchen...</span>
+                      ) : !hasTable ? (
+                        <span>
+                          Scan Table QR to Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
+                        </span>
+                      ) : (
+                        <span>
+                          Place Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Item Detail Modal */}
+          {selectedItem && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overscroll-contain touch-none"
+              onClick={() => setSelectedItem(null)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFE7DA]">
+                  <img src={getImageSrc(selectedItem.imageUrl, selectedItem.name)} alt={selectedItem.name} className="w-full h-full object-cover" />
+                  <button
+                    onClick={() => setSelectedItem(null)}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/30 text-white flex items-center justify-center"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <div>
+                  <h3 className="font-serif text-2xl font-bold text-[#29231F]">{selectedItem.name}</h3>
+                  <p className="text-xs text-[#766B61] mt-1">{selectedItem.description}</p>
+                  {(isDietaryCategory(selectedItem.categoryName) || selectedItem.isSpicy) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Food attributes">
+                      {isDietaryCategory(selectedItem.categoryName) &&
+                        (selectedItem.isVeg ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800">
+                            <Leaf size={12} aria-hidden="true" />
+                            Vegetarian
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-800">
+                            <span className="h-2.5 w-2.5 rounded-full border border-rose-700 p-[1px]" aria-hidden="true">
+                              <span className="block h-full w-full rounded-full bg-rose-700" />
+                            </span>
+                            Non-vegetarian
+                          </span>
+                        ))}
+                      {selectedItem.isSpicy && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2 py-1 text-[10px] font-semibold text-orange-800">
+                          <Flame size={12} aria-hidden="true" />
+                          Spicy
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center gap-1.5 text-sm text-[#8A5A3B]">
+                    <Star size={15} fill="currentColor" />
+                    <span className="font-bold">{(selectedItem.reviewCount ?? 0) > 0 ? Number(selectedItem.averageRating ?? 0).toFixed(1) : "New"}</span>
+                    <span className="text-xs text-[#766B61]">
+                      {(selectedItem.reviewCount ?? 0) > 0
+                        ? `· ${selectedItem.reviewCount} ${selectedItem.reviewCount === 1 ? "review" : "reviews"}`
+                        : "· Be the first to review"}
+                    </span>
+                  </div>
+                </div>
+
+                {selectedItem.sizes && selectedItem.sizes.length > 0 && (
+                  <div className="space-y-2 border-t border-[#E5DDD1] pt-3">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-[#766B61]">
+                      Select Size
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedItem.sizes.map((sz) => {
+                        const active = selectedSize?.label === sz.label;
+                        return (
+                          <button
+                            key={sz.label}
+                            type="button"
+                            onClick={() => setSelectedSize(sz)}
+                            className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${active
+                                ? "bg-[#7B4E35] text-white border-[#7B4E35]"
+                                : "bg-[#F8F5EF] text-[#29231F] border-[#E5DDD1] hover:border-[#7B4E35]/50"
+                              }`}
+                          >
+                            {sz.label} · {formatINR(sz.price)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1]">
+                  <span className="font-extrabold text-xl">
+                    {formatINR(selectedSize ? selectedSize.price : selectedItem.price)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      handleQuickAdd(selectedItem, e.currentTarget, selectedSize || undefined);
+                      setSelectedItem(null);
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-[#7B4E35] hover:bg-[#633D28] text-white text-xs font-semibold btn-smooth-press cursor-pointer"
+                  >
+                    Add to Order
+                  </button>
+                </div>
+
+                <form onSubmit={handleSubmitItemReview} className="space-y-2.5 border-t border-[#E5DDD1] pt-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-semibold text-[#29231F]">Your review</p>
+                    {myItemReview && <span className="text-[10px] text-[#766B61]">You can update your review</span>}
+                  </div>
+                  <div className="flex items-center gap-1" role="group" aria-label="Choose a star rating">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`${star} ${star === 1 ? "star" : "stars"}`}
+                        aria-pressed={reviewRating === star}
+                        className="rounded p-1 text-[#D3C7B5] hover:text-[#D4A84D] focus:outline-none focus:ring-2 focus:ring-[#D4A84D]"
+                      >
+                        <Star size={21} fill={star <= reviewRating ? "currentColor" : "none"} className={star <= reviewRating ? "text-[#D4A84D]" : ""} />
+                      </button>
+                    ))}
+                    <span className="ml-1 text-xs text-[#766B61]">{reviewRating}/5</span>
+                  </div>
+                  <textarea
+                    value={reviewText}
+                    onChange={(event) => setReviewText(event.target.value)}
+                    maxLength={500}
+                    rows={2}
+                    placeholder="Share what you thought (optional)"
+                    className="w-full resize-y rounded-xl border border-[#E5DDD1] bg-white px-3 py-2 text-sm text-[#29231F] placeholder:text-[#9A8E81] focus:outline-none focus:border-[#7B4E35]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-[#766B61]">{reviewText.length}/500 characters</span>
+                    <button
+                      type="submit"
+                      disabled={isSavingReview}
+                      className="rounded-full bg-[#7B4E35] px-4 py-2 text-xs font-semibold text-white hover:bg-[#633D28] disabled:opacity-60"
+                    >
+                      {isSavingReview ? "Saving…" : myItemReview ? "Update review" : "Submit review"}
+                    </button>
+                  </div>
+                  {reviewMessage && <p className="text-xs text-emerald-700" role="status">{reviewMessage}</p>}
+                  {reviewError && <p className="text-xs text-rose-700" role="alert">{reviewError}</p>}
+                </form>
+
+                <section className="space-y-2 border-t border-[#E5DDD1] pt-3">
+                  <h4 className="text-sm font-semibold text-[#29231F]">Customer reviews</h4>
+                  {isLoadingReviews ? (
+                    <p className="text-xs text-[#766B61]">Loading reviews…</p>
+                  ) : itemReviews.length === 0 ? (
+                    <p className="text-xs text-[#766B61]">No reviews yet. Be the first to share your experience.</p>
+                  ) : (
+                    <div className="max-h-36 space-y-2 overflow-y-auto pr-1">
+                      {itemReviews.map((review, index) => (
+                        <article key={`${review.createdAt}-${index}`} className="rounded-xl bg-[#F8F5EF] p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-[#766B61]">Café guest</span>
+                            <time className="text-[10px] text-[#8C8075]">
+                              {new Date(review.createdAt).toLocaleDateString("en-IN", {
+                                day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
+                              })}
+                            </time>
+                          </div>
+                          <div className="mt-1 flex items-center gap-0.5 text-[#D4A84D]" aria-label={`${review.rating} out of 5 stars`}>
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <Star key={star} size={12} fill={star <= review.rating ? "currentColor" : "none"} />
+                            ))}
+                          </div>
+                          {review.reviewText && <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[#51483F]">{review.reviewText}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* OFFERS & DEALS MODAL                                 */}
+          {/* ==================================================== */}
+          {showOffers && (
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              onClick={() => setShowOffers(false)}
+            >
+              <div
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
+                      <Percent size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-serif text-xl font-bold text-[#29231F]">Offers & Combos</h3>
+                      <p className="text-[11px] text-[#766B61]">Exclusive discounts at {restaurantName}</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowOffers(false)}
+                    className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                {/* Offer Cards List */}
+                <div className="space-y-3.5 pt-1">
+                  {offersLoading ? (
+                    <div className="py-12 text-center text-[#766B61] space-y-2">
+                      <Sparkles size={24} className="mx-auto text-[#D4A84D] animate-spin" />
+                      <p className="text-xs">Loading active offers & combos...</p>
+                    </div>
+                  ) : offersList.length === 0 ? (
+                    <div className="text-center py-12 px-4 space-y-3 bg-[#F8F5EF] rounded-2xl border border-[#E5DDD1]">
+                      <div className="w-12 h-12 rounded-full bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314]">
+                        <Percent size={22} />
+                      </div>
+                      <h4 className="font-serif font-bold text-base text-[#29231F]">No Active Offers Right Now</h4>
+                      <p className="text-xs text-[#766B61] max-w-xs mx-auto">
+                        Check back soon! Our team regularly adds breakfast combos, seasonal brew discounts, and festive specials.
+                      </p>
+                    </div>
+                  ) : (
+                    offersList.map((offer) => {
+                      const hasImage = Boolean(offer.imageUrl);
+                      const isCombo = offer.offerType === "combo";
+
+                      return (
+                        <div
+                          key={offer.id}
+                          className="rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1] overflow-hidden space-y-3 shadow-2xs"
+                        >
+                          {/* Optional Image */}
+                          {hasImage && (
+                            <div className="relative h-32 w-full overflow-hidden bg-[#EFE7DA]">
+                              <img
+                                src={offer.imageUrl!}
+                                alt={offer.title}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
+                              {offer.badge && (
+                                <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#E8BA60] text-[#29231F] shadow-xs">
+                                  {offer.badge}
+                                </span>
+                              )}
+                              <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-white text-xs">
+                                <span className="font-serif font-bold text-sm">
+                                  {isCombo
+                                    ? `Combo • ₹${offer.comboPrice}`
+                                    : offer.discountType === "percentage"
+                                      ? `${offer.discountValue}% OFF`
+                                      : `Flat ₹${offer.discountValue} OFF`}
+                                </span>
+                                {offer.minOrderAmount > 0 && (
+                                  <span className="text-[10px] bg-black/50 px-2 py-0.5 rounded backdrop-blur-xs">
+                                    Min: ₹{offer.minOrderAmount}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="p-4 pt-3 space-y-2.5">
+                            {!hasImage && (
+                              <div className="flex items-start justify-between">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-7 h-7 rounded-lg bg-[#EFE7DA] text-[#7B4E35] flex items-center justify-center">
+                                    {isCombo ? <Coffee size={14} /> : <Percent size={14} />}
+                                  </span>
+                                  {offer.badge && (
+                                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#E8BA60] text-[#29231F]">
+                                      {offer.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-serif font-bold text-xs text-[#7B4E35]">
+                                  {isCombo
+                                    ? `₹${offer.comboPrice}`
+                                    : offer.discountType === "percentage"
+                                      ? `${offer.discountValue}% OFF`
+                                      : `₹${offer.discountValue} OFF`}
+                                </span>
+                              </div>
+                            )}
+
+                            <div>
+                              <h4 className="font-serif font-bold text-[15px] text-[#29231F]">
+                                {offer.title}
+                              </h4>
+                              {offer.description && (
+                                <p className="text-xs text-[#766B61] leading-relaxed font-sans mt-0.5">
+                                  {offer.description}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Combo Included Items */}
+                            {isCombo && Array.isArray(offer.comboItems) && offer.comboItems.length > 0 && (
+                              <div className="p-2.5 rounded-xl bg-white/80 border border-[#E5DDD1] space-y-1">
+                                <span className="text-[10px] font-bold text-[#29231F] uppercase tracking-wider block">
+                                  Included in Combo:
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {offer.comboItems.map((ci, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="bg-[#FAF3E6] text-[#8E6314] px-2 py-0.5 rounded-md text-[11px] font-medium border border-[#ECD7A9]/60"
+                                    >
+                                      {ci.name} ×{ci.quantity}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Rules / Min Order */}
+                            {!hasImage && offer.minOrderAmount > 0 && (
+                              <div className="text-[11px] text-[#766B61] flex items-center gap-1">
+                                <ShoppingBag size={12} />
+                                <span>Valid on orders above ₹{offer.minOrderAmount}</span>
+                              </div>
+                            )}
+
+                            {/* Bottom Action Footer */}
+                            <div className="flex items-center justify-between pt-2 border-t border-[#E5DDD1]/70 gap-2">
+                              <div className="flex items-center gap-1.5">
+                                {appliedOffer?.id === offer.id ? (
+                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full">
+                                    <Check size={12} />
+                                    Applied (-₹{appliedOffer.discountAmount})
+                                  </span>
+                                ) : offer.minOrderAmount > 0 && cart.total < offer.minOrderAmount ? (
+                                  <span className="text-[11px] text-[#766B61]">
+                                    Min. order ₹{offer.minOrderAmount}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-[#8E6314] bg-[#FAF3E6] px-2 py-1 rounded-lg">
+                                    Auto-applied
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {isCombo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddComboToCart(offer)}
+                                    className="px-3.5 py-1.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors btn-smooth-press"
+                                  >
+                                    {appliedOffer?.id === offer.id ? "Add Combo Again" : "Add Combo"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="pt-2 text-center">
+                  <button
+                    onClick={() => setShowOffers(false)}
+                    className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
+                  >
+                    Close Offers
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* CAFE LOCATIONS & HOURS MODAL                         */}
+          {/* ==================================================== */}
+          {showLocations && (
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              onClick={() => setShowLocations(false)}
+            >
+              <div
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
+                      <MapPin size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-serif text-xl font-bold text-[#29231F]">Our Locations</h3>
+                      <p className="text-[11px] text-[#766B61]">Find a {restaurantName} near you</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowLocations(false)}
+                    className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                {/* Locations List */}
+                <div className="space-y-3 pt-1">
+                  {[
+                    {
+                      title: "Flagship Roastery & Café",
+                      area: "Downtown / Park Avenue",
+                      address: "142 Park Avenue, Central District, City",
+                      hours: "Mon – Sun • 7:30 AM – 11:00 PM",
+                      phone: "+91 98765 43210",
+                      amenities: "Free High-Speed Wi-Fi • Outdoor Patio • Pet Friendly",
+                    },
+                    {
+                      title: "Artisan Kitchen & Bakery",
+                      area: "West End Boulevard",
+                      address: "88 West End Boulevard, Near Metro Station",
+                      hours: "Mon – Sun • 8:00 AM – 10:30 PM",
+                      phone: "+91 98765 43211",
+                      amenities: "Quiet Work Zone • Bakery Counter • Valet Parking",
+                    },
+                  ].map((loc, idx) => (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1] space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <h4 className="font-serif font-bold text-[15px] text-[#29231F]">{loc.title}</h4>
+                          <p className="text-[11px] font-semibold text-[#7B4E35]">{loc.area}</p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-[#A7B89B] text-[#1E2819]">
+                          Open Now
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#766B61] leading-relaxed font-sans">{loc.address}</p>
+
+                      <div className="flex items-center gap-2 text-xs text-[#29231F] font-medium pt-0.5">
+                        <Clock size={13} className="text-[#7B4E35]" />
+                        <span>{loc.hours}</span>
+                      </div>
+
+                      <div className="text-[10px] text-[#766B61] bg-white px-2.5 py-1.5 rounded-lg border border-[#E5DDD1]">
+                        {loc.amenities}
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <a
+                          href={`tel:${loc.phone.replace(/\s+/g, "")}`}
+                          className="flex-1 py-2 rounded-xl bg-white border border-[#E5DDD1] text-center text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
+                        >
+                          Call Café
+                        </a>
+                        <button
+                          onClick={() => alert(`Opening navigation for ${loc.title}`)}
+                          className="flex-1 py-2 rounded-xl bg-[#7B4E35] text-white text-center text-xs font-semibold hover:bg-[#633D28] transition-colors btn-smooth-press"
+                        >
+                          Get Directions
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-2 text-center">
+                  <button
+                    onClick={() => setShowLocations(false)}
+                    className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* CURRENT ACTIVE ORDER MODAL                           */}
+          {/* ==================================================== */}
+          {showActiveOrderModal && (
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              onClick={() => setShowActiveOrderModal(false)}
+            >
+              <div
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-[#EFE7DA] flex items-center justify-center text-[#7B4E35]">
+                      <Clock size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-serif text-xl font-bold text-[#29231F]">Table Orders</h3>
+                      <p className="text-[11px] text-[#766B61]">
+                        Table {tableNumber || 1} • {sessionData ? `Party of ${sessionData.partySize} (${sessionMembersCount} Joined)` : restaurantName}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowActiveOrderModal(false)}
+                    className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                {/* If there are orders in this table session */}
+                {sessionOrders.length > 0 || activeOrderId ? (
+                  <div className="space-y-4 pt-1">
+                    <div className="space-y-3">
+                      {(sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean)).map((ord: any) => {
+                        const isPending = ord.status === "pending";
+                        const isCancelled = ord.status === "cancelled";
+                        const isCompleted = ord.status === "completed";
+
+                        return (
+                          <div
+                            key={ord.id}
+                            className={`p-4 rounded-2xl border space-y-3 ${isCancelled
+                                ? "bg-rose-50/50 border-rose-200 opacity-60"
+                                : isCompleted
+                                  ? "bg-stone-50 border-stone-200"
+                                  : "bg-[#F8F5EF] border-[#E5DDD1]"
+                              }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-[10px] uppercase font-bold text-[#766B61] tracking-wider">
+                                    Order #{getOrderDisplayNumber(ord)}
+                                  </p>
+                                  {ord.is_mine ? (
+                                    <span className="text-[9px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-1.5 py-0.2 rounded-full">
+                                      Your Order
+                                    </span>
+                                  ) : (
+                                    <span className="text-[9px] font-bold text-stone-600 bg-stone-100 border border-stone-200 px-1.5 py-0.2 rounded-full">
+                                      Guest at Table
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="font-serif text-base font-bold text-[#29231F]">
+                                  {ord.status === "accepted"
+                                    ? "👍 Accepted by Staff"
+                                    : ord.status === "preparing"
+                                      ? "👨‍🍳 Kitchen is Preparing"
+                                      : ord.status === "ready"
+                                        ? "✨ Ready to Serve!"
+                                        : ord.status === "served"
+                                          ? "🍽️ Order Served"
+                                          : ord.status === "completed"
+                                            ? "✓ Completed"
+                                            : ord.status === "cancelled"
+                                              ? "✕ Cancelled"
+                                              : "⏳ Order Received"}
+                                </h4>
+                              </div>
+
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${ord.status === "accepted"
+                                    ? "bg-indigo-50 text-indigo-800 border-indigo-200"
+                                    : ord.status === "preparing"
+                                      ? "bg-blue-50 text-blue-800 border-blue-200"
+                                      : ord.status === "ready"
+                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                        : ord.status === "served"
+                                          ? "bg-teal-50 text-teal-800 border-teal-200"
+                                          : ord.status === "completed"
+                                            ? "bg-stone-100 text-stone-700 border-stone-200"
+                                            : ord.status === "cancelled"
+                                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                                              : "bg-amber-100 text-amber-900 border-amber-200"
+                                  }`}
+                              >
+                                {!["served", "completed", "cancelled"].includes(ord.status) && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping" />
+                                )}
+                                {ord.status || "In Kitchen"}
+                              </span>
+                            </div>
+
+                            {/* Order Items */}
+                            <div className="space-y-1.5 pt-1">
+                              {ord.order_items && ord.order_items.length > 0 ? (
+                                ord.order_items.map((it: any, idx: number) => (
+                                  <div
+                                    key={idx}
+                                    className="flex justify-between items-center p-2 rounded-xl bg-white/80 border border-[#E5DDD1]/60 text-xs"
+                                  >
+                                    <span className="font-medium text-[#29231F]">
+                                      {it.quantity}x {it.item_name}
+                                    </span>
+                                    <span className="font-bold text-[#7B4E35]">
+                                      {formatINR(it.price * it.quantity)}
+                                    </span>
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="p-2 rounded-xl bg-white/60 text-xs text-[#766B61]">
+                                  Items in kitchen
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Order Subtotal & Cancel Action */}
+                            <div className="flex justify-between items-center pt-2 border-t border-[#E5DDD1]/60 text-xs">
+                              <span className="text-[#766B61]">Order Subtotal:</span>
+                              <span className="font-bold text-[#29231F]">{formatINR(ord.total || 0)}</span>
+                            </div>
+
+                            {/* Guest cancel button: permitted only for their own order while pending */}
+                            {ord.is_mine && isPending && (
+                              <div className="pt-1 flex justify-end">
+                                <button
+                                  onClick={() => handleCancelOrder(ord.id)}
+                                  disabled={cancellingOrderId === ord.id}
+                                  className="px-3 py-1 rounded-full bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 text-[11px] font-semibold transition-colors flex items-center gap-1 active:scale-95"
+                                >
+                                  <X size={12} />
+                                  <span>{cancellingOrderId === ord.id ? "Cancelling..." : "Cancel My Order"}</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Combined Table Total (Accepted & Served only) */}
+                    <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1] font-bold text-base text-[#29231F]">
+                      <span>Total Table Amount</span>
+                      <span>
+                        {formatINR(
+                          getBillableOrdersTotal(
+                            sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean),
+                          ),
+                        )}
+                      </span>
+                    </div>
+
+                    {/* Actions */}
+                    <div className="space-y-2 pt-2">
+                      <button
+                        onClick={() => {
+                          setShowActiveOrderModal(false);
+                          scrollToTarget("#category-scroller", 72);
+                        }}
+                        className="w-full py-3 rounded-full bg-[#7B4E35] text-white font-medium text-xs hover:bg-[#633D28] transition-colors shadow-xs btn-smooth-press"
+                      >
+                        + Place Another Order for Table
+                      </button>
+
+                      <div className="grid grid-cols-1 gap-2">
+                        <button
+                          onClick={() => setShowBillModal(true)}
+                          className="w-full py-2.5 rounded-full bg-white border border-[#E5DDD1] text-[#29231F] font-bold text-xs hover:bg-[#EFE7DA] transition-colors flex items-center justify-center gap-1.5 shadow-2xs btn-smooth-press"
+                        >
+                          <Receipt size={14} className="text-[#7B4E35]" />
+                          <span>View Bill</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* No active order currently placed */
+                  <div className="py-8 text-center space-y-3">
+                    <div className="w-14 h-14 rounded-full bg-[#EFE7DA] flex items-center justify-center mx-auto text-[#7B4E35]">
+                      <ShoppingBag size={24} />
+                    </div>
+                    <div>
+                      <h4 className="font-serif text-lg font-bold text-[#29231F]">No Table Orders Yet</h4>
+                      <p className="text-xs text-[#766B61] mt-1 max-w-xs mx-auto">
+                        No orders have been placed for Table {tableNumber || 1} in this session yet.
+                      </p>
+                    </div>
+                    <div className="pt-2">
+                      {cart.count > 0 ? (
+                        <button
+                          onClick={() => {
+                            setShowActiveOrderModal(false);
+                            setCartOpen(true);
+                          }}
+                          className="px-6 py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] btn-smooth-press"
+                        >
+                          View Cart ({cart.count} items)
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setShowActiveOrderModal(false);
+                            scrollToTarget("#category-scroller", 72);
+                          }}
+                          className="px-6 py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] btn-smooth-press"
+                        >
+                          Explore Menu & Order
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* TABLE NUMBER SELECTION MODAL (SINGLE QR FLOW)        */}
+          {/* ==================================================== */}
+          {showNoTableModal && (
+            <div
+              className="fixed inset-0 z-[170] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
+              onClick={() => setShowNoTableModal(false)}
+            >
+              <div
+                ref={tableModalRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="table-modal-title"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src="/kusum-kunja-cafe-logo.png"
+                      alt={restaurantName}
+                      className="w-10 h-10 rounded-full object-cover shrink-0 bg-[#EFE7DA]"
+                    />
+                    <div className="min-w-0">
+                      <h2 id="table-modal-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight text-balance">
+                        Select Your Table
+                      </h2>
+                      <p className="text-xs text-[#554A40] mt-0.5 leading-snug">
+                        Choose your table number to begin ordering.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNoTableModal(false)}
+                    aria-label="Browse menu without selecting a table"
+                    className="w-8 h-8 -mt-1 -mr-1 rounded-full text-[#5C5147] hover:text-[#29231F] hover:bg-[#EFE7DA] flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSelectTableNumber(manualTableInput);
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Choose your table">
+                    {["1", "2", "3", "4"].map((t) => {
+                      const isSelected = manualTableInput.trim() === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          onClick={() => setManualTableInput(t)}
+                          className={`h-14 rounded-xl border font-semibold transition-colors flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer ${isSelected
+                              ? "bg-[#7B4E35] text-white border-[#7B4E35]"
+                              : "bg-[#F8F5EF] text-[#29231F] border-[#D8CBB8] hover:border-[#7B4E35] hover:bg-[#EFE7DA]"
+                            }`}
+                        >
+                          <span className="font-serif text-lg font-bold leading-none">{t}</span>
+                          <span className={`text-[11px] mt-1 ${isSelected ? "text-[#F8EFE4]" : "text-[#5C5147]"}`}>
+                            Table {t}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!manualTableInput.trim() || isSelectingTable}
+                    className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] focus-visible:ring-offset-2 cursor-pointer"
+                  >
+                    {isSelectingTable ? "Starting session…" : "Start Dining Session"}
+                  </button>
+                </form>
+
+                <div className="text-center pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowNoTableModal(false)}
+                    className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] rounded cursor-pointer"
+                  >
+                    Browse menu first
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* 1. PARTY SIZE SELECTION (FIRST GUEST SCAN FLOW)      */}
+          {/* ==================================================== */}
+          {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_party_size" && (
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+              <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
+                <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-2xl shadow-xs">
+                  ☕
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
+                    Table {tableNumber}
+                  </span>
+                  <h2 className="font-serif text-2xl font-bold text-[#29231F] pt-1">
+                    How many people are in your party?
+                  </h2>
+                  <p className="text-xs text-[#766B61] leading-relaxed">
+                    Select your party size and tap Confirm to begin your table session. Guests scanning after you will join this session.
+                  </p>
+                </div>
+
+                {/* Exactly 4 Choices: 1, 2, 3, 4 */}
+                <div className="grid grid-cols-4 gap-2.5 pt-1">
+                  {[1, 2, 3, 4].map((size) => {
+                    const isSelected = selectedPartySize === size;
+                    return (
+                      <button
+                        key={size}
+                        type="button"
+                        onClick={() => setSelectedPartySize(size)}
+                        className={`group relative flex flex-col items-center justify-center py-3.5 rounded-2xl border-2 transition-all shadow-xs cursor-pointer active:scale-95 ${isSelected
+                            ? "border-[#7B4E35] bg-[#FAF3E6] ring-2 ring-[#7B4E35]/25"
+                            : "border-[#E5DDD1] bg-[#F8F5EF] hover:border-[#7B4E35]/60 hover:bg-[#FAF3E6]/60"
+                          }`}
+                      >
+                        <span className={`font-serif text-2xl font-bold ${isSelected ? "text-[#7B4E35]" : "text-[#29231F]"}`}>
+                          {size}
+                        </span>
+                        <span className={`text-[9px] font-bold uppercase tracking-wider mt-0.5 ${isSelected ? "text-[#7B4E35]" : "text-[#766B61]"}`}>
+                          {size === 1 ? "Solo" : size === 2 ? "Duo" : size === 3 ? "Trio" : "Party"}
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
 
-                {/* Combined Table Total (Accepted & Served only) */}
-                <div className="flex justify-between items-center pt-3 border-t border-[#E5DDD1] font-bold text-base text-[#29231F]">
-                  <span>Total Table Amount</span>
-                  <span>
-                    {formatINR(
-                      getBillableOrdersTotal(
-                        sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean),
-                      ),
+                {/* Prominent Confirm Button */}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={!selectedPartySize || isJoiningSession}
+                    onClick={() => handleConfirmPartySize(selectedPartySize)}
+                    className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633E2B] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {isJoiningSession ? (
+                      <span>Joining Table...</span>
+                    ) : (
+                      <span>Confirm • Party of {selectedPartySize}</span>
                     )}
-                  </span>
+                  </button>
                 </div>
 
-                {/* Actions */}
-                <div className="space-y-2 pt-2">
-                  <button
-                    onClick={() => {
-                      setShowActiveOrderModal(false);
-                      scrollToTarget("#category-scroller", 72);
-                    }}
-                    className="w-full py-3 rounded-full bg-[#7B4E35] text-white font-medium text-xs hover:bg-[#633D28] transition-colors shadow-xs btn-smooth-press"
-                  >
-                    + Place Another Order for Table
-                  </button>
+                <div className="pt-1 text-[11px] text-[#766B61]/80">
+                  {restaurantName} • Contactless Dining
+                </div>
+              </div>
+            </div>
+          )}
 
-                  <div className="grid grid-cols-1 gap-2">
-                    <button
-                      onClick={() => setShowBillModal(true)}
-                      className="w-full py-2.5 rounded-full bg-white border border-[#E5DDD1] text-[#29231F] font-bold text-xs hover:bg-[#EFE7DA] transition-colors flex items-center justify-center gap-1.5 shadow-2xs btn-smooth-press"
-                    >
-                      <Receipt size={14} className="text-[#7B4E35]" />
-                      <span>View Bill</span>
-                    </button>
+          {/* ==================================================== */}
+          {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
+          {/* ==================================================== */}
+          {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_join_code" && (
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="join-code-title"
+                className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 id="join-code-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight">
+                      Table {tableNumber} Is Active
+                    </h2>
+                    <p className="text-xs text-[#554A40] mt-1 leading-snug">
+                      Enter the 4-digit Table Code shown on your companion&apos;s phone to join ({sessionMembersCount}/{sessionData?.partySize || 2} seated).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualTableInput("");
+                      setShowNoTableModal(true);
+                    }}
+                    className="text-xs font-medium text-[#7B4E35] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Switch Table
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleJoinWithCode();
+                  }}
+                  className="space-y-3"
+                >
+                  <div className="space-y-1.5 text-left">
+                    <label htmlFor="join-table-code" className="block text-xs font-medium text-[#554A40]">
+                      4-digit Table Code
+                    </label>
+                    <input
+                      id="join-table-code"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      autoFocus
+                      placeholder="Enter 4-digit code"
+                      value={joinCodeInput}
+                      onChange={(e) => {
+                        setJoinCodeInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                        if (joinCodeError) setJoinCodeError(null);
+                      }}
+                      className="w-full h-12 px-4 rounded-xl border border-[#CFC3B2] bg-white text-center text-xl font-bold tracking-[0.35em] text-[#29231F] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[#7A6E62] focus:border-[#7B4E35] focus:outline-none focus:ring-2 focus:ring-[#7B4E35]/20"
+                    />
+                  </div>
+
+                  {joinCodeError && (
+                    <p className="text-xs text-rose-700 font-medium" role="alert">
+                      {joinCodeError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={joinCodeInput.trim().length !== 4 || isJoiningSession}
+                    className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {isJoiningSession ? "Joining…" : `Join Table ${tableNumber}`}
+                  </button>
+                </form>
+
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualTableInput("");
+                      setShowNoTableModal(true);
+                    }}
+                    className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 cursor-pointer"
+                  >
+                    Wrong table? Pick another table
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* 2. TABLE SESSION FULL REJECTION OVERLAY              */}
+          {/* ==================================================== */}
+          {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "full" && (
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+              <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-rose-200 shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
+                <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500 shadow-xs">
+                  <Users size={28} />
+                </div>
+
+                <div className="space-y-2">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-rose-600 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200 inline-block">
+                    Table {tableNumber}
+                  </span>
+                  <h2 className="font-serif text-2xl font-bold text-[#29231F]">
+                    This table session is full
+                  </h2>
+                  <p className="text-xs text-[#766B61] leading-relaxed">
+                    This table has reached its maximum party size ({sessionData?.partySize || 4} guests). Additional guests cannot join this table session.
+                  </p>
+                </div>
+
+                <div className="p-3.5 bg-[#F8F5EF] rounded-xl border border-[#E5DDD1] text-xs text-[#766B61] text-left space-y-1">
+                  <p className="font-semibold text-[#29231F]">Need a larger table or assistance?</p>
+                  <p className="text-[11px]">Please ask our café staff to seat your party at an available table or adjust your table seating.</p>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => initSession()}
+                    className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
+                  >
+                    Check Table Status Again
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualTableInput("");
+                      setShowNoTableModal(true);
+                    }}
+                    className="w-full py-2.5 rounded-full border border-[#E5DDD1] bg-[#F8F5EF] text-[#29231F] text-xs font-semibold hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+                  >
+                    Switch Table
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* 3. TABLE SESSION FINISHED OVERLAY                    */}
+          {/* ==================================================== */}
+          {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "finished" && (
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+              <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
+                <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314] shadow-xs">
+                  <CheckCircle size={28} />
+                </div>
+
+                <div className="space-y-2">
+                  <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
+                    Table {tableNumber}
+                  </span>
+                  <h2 className="font-serif text-2xl font-bold text-[#29231F]">
+                    Table Session Finished
+                  </h2>
+                  <p className="text-xs text-[#766B61] leading-relaxed">
+                    This table session has been closed by staff. Thank you for visiting {restaurantName}!
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    localStorage.removeItem(`table_guest_token_${tableNumber}`);
+                    localStorage.removeItem(`activeOrderId_${tableNumber}`);
+                    await verifyLocationAndAccess(false);
+                    initSession();
+                  }}
+                  className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
+                >
+                  Start New Session
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* DETAILED BILL & TAX INVOICE MODAL                    */}
+          {/* ==================================================== */}
+          {showBillModal && (
+            <div
+              id="receipt-print-overlay"
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              onClick={() => setShowBillModal(false)}
+            >
+              <div
+                id="receipt-print-root"
+                className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 space-y-4 font-mono text-xs transform transition-all duration-200"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Receipt Top Header */}
+                <div className="text-center space-y-1 pb-3 border-b-2 border-dashed border-[#DED4C7]">
+                  <div className="flex items-center justify-center gap-2 mb-1">
+                    <BotanicalLeaf className="w-5 h-5 text-[#29231F]" />
+                    <h3 className="font-serif text-lg font-bold text-[#29231F] font-sans tracking-tight">
+                      {restaurantName}
+                    </h3>
+                  </div>
+                  <p className="text-[10px] text-[#766B61] uppercase tracking-widest font-sans">
+                    CAFÉ & ARTISAN KITCHEN
+                  </p>
+                  {settings?.address && <p className="text-[10px] text-[#766B61]">{settings.address}</p>}
+                </div>
+
+                {/* Bill Info Meta */}
+                <div className="grid grid-cols-2 gap-1 py-2 text-[11px] text-[#29231F] border-b border-dashed border-[#DED4C7]">
+                  <div>
+                    <span className="text-[#766B61]">Table: </span>
+                    <span className="font-bold">Table {tableNumber || 1}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[#766B61]">Order: </span>
+                    <span className="font-bold">#{activeOrderId || "102"}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#766B61]">Date: </span>
+                    <span>{new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[#766B61]">Time: </span>
+                    <span>{new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
                   </div>
                 </div>
-              </div>
-            ) : (
-              /* No active order currently placed */
-              <div className="py-8 text-center space-y-3">
-                <div className="w-14 h-14 rounded-full bg-[#EFE7DA] flex items-center justify-center mx-auto text-[#7B4E35]">
-                  <ShoppingBag size={24} />
-                </div>
-                <div>
-                  <h4 className="font-serif text-lg font-bold text-[#29231F]">No Table Orders Yet</h4>
-                  <p className="text-xs text-[#766B61] mt-1 max-w-xs mx-auto">
-                    No orders have been placed for Table {tableNumber || 1} in this session yet.
-                  </p>
-                </div>
-                <div className="pt-2">
-                  {cart.count > 0 ? (
-                    <button
-                      onClick={() => {
-                        setShowActiveOrderModal(false);
-                        setCartOpen(true);
-                      }}
-                      className="px-6 py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] btn-smooth-press"
-                    >
-                      View Cart ({cart.count} items)
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setShowActiveOrderModal(false);
-                        scrollToTarget("#category-scroller", 72);
-                      }}
-                      className="px-6 py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] btn-smooth-press"
-                    >
-                      Explore Menu & Order
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* ==================================================== */}
-      {/* TABLE NUMBER SELECTION MODAL (SINGLE QR FLOW)        */}
-      {/* ==================================================== */}
-      {showNoTableModal && (
-        <div
-          className="fixed inset-0 z-[170] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
-          onClick={() => setShowNoTableModal(false)}
-        >
-          <div
-            ref={tableModalRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="table-modal-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src="/kusum-kunja-cafe-logo.png"
-                  alt={restaurantName}
-                  className="w-10 h-10 rounded-full object-cover shrink-0 bg-[#EFE7DA]"
-                />
-                <div className="min-w-0">
-                  <h2 id="table-modal-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight text-balance">
-                    Select Your Table
-                  </h2>
-                  <p className="text-xs text-[#554A40] mt-0.5 leading-snug">
-                    Choose your table number to begin ordering.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNoTableModal(false)}
-                aria-label="Browse menu without selecting a table"
-                className="w-8 h-8 -mt-1 -mr-1 rounded-full text-[#5C5147] hover:text-[#29231F] hover:bg-[#EFE7DA] flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
+                {/* Itemized Table (Accepted & Served only) */}
+                {(() => {
+                  const tableOrdersList = sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean);
+                  const effectiveOrders = tableOrdersList.filter((o: any) => isBillableOrderStatus(o?.status));
+                  const allItems: any[] = [];
+                  effectiveOrders.forEach((ord: any) => {
+                    if (ord.order_items && Array.isArray(ord.order_items)) {
+                      ord.order_items.forEach((it: any) => allItems.push(it));
+                    }
+                  });
+                  const billTotal = getBillableOrdersTotal(effectiveOrders);
+                  const isPaid = effectiveOrders.length > 0 && effectiveOrders.every((ord: any) => ord.is_paid);
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSelectTableNumber(manualTableInput);
-              }}
-              className="space-y-4"
-            >
-              <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Choose your table">
-                {["1", "2", "3", "4"].map((t) => {
-                  const isSelected = manualTableInput.trim() === t;
                   return (
-                    <button
-                      key={t}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      onClick={() => setManualTableInput(t)}
-                      className={`h-14 rounded-xl border font-semibold transition-colors flex flex-col items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] cursor-pointer ${
-                        isSelected
-                          ? "bg-[#7B4E35] text-white border-[#7B4E35]"
-                          : "bg-[#F8F5EF] text-[#29231F] border-[#D8CBB8] hover:border-[#7B4E35] hover:bg-[#EFE7DA]"
-                      }`}
-                    >
-                      <span className="font-serif text-lg font-bold leading-none">{t}</span>
-                      <span className={`text-[11px] mt-1 ${isSelected ? "text-[#F8EFE4]" : "text-[#5C5147]"}`}>
-                        Table {t}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="submit"
-                disabled={!manualTableInput.trim() || isSelectingTable}
-                className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] focus-visible:ring-offset-2 cursor-pointer"
-              >
-                {isSelectingTable ? "Starting session…" : "Start Dining Session"}
-              </button>
-            </form>
-
-            <div className="text-center pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowNoTableModal(false)}
-                className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7B4E35] rounded cursor-pointer"
-              >
-                Browse menu first
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* 1. PARTY SIZE SELECTION (FIRST GUEST SCAN FLOW)      */}
-      {/* ==================================================== */}
-      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_party_size" && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
-          <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-2xl shadow-xs">
-              ☕
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
-                Table {tableNumber}
-              </span>
-              <h2 className="font-serif text-2xl font-bold text-[#29231F] pt-1">
-                How many people are in your party?
-              </h2>
-              <p className="text-xs text-[#766B61] leading-relaxed">
-                Select your party size and tap Confirm to begin your table session. Guests scanning after you will join this session.
-              </p>
-            </div>
-
-            {/* Exactly 4 Choices: 1, 2, 3, 4 */}
-            <div className="grid grid-cols-4 gap-2.5 pt-1">
-              {[1, 2, 3, 4].map((size) => {
-                const isSelected = selectedPartySize === size;
-                return (
-                  <button
-                    key={size}
-                    type="button"
-                    onClick={() => setSelectedPartySize(size)}
-                    className={`group relative flex flex-col items-center justify-center py-3.5 rounded-2xl border-2 transition-all shadow-xs cursor-pointer active:scale-95 ${
-                      isSelected
-                        ? "border-[#7B4E35] bg-[#FAF3E6] ring-2 ring-[#7B4E35]/25"
-                        : "border-[#E5DDD1] bg-[#F8F5EF] hover:border-[#7B4E35]/60 hover:bg-[#FAF3E6]/60"
-                    }`}
-                  >
-                    <span className={`font-serif text-2xl font-bold ${isSelected ? "text-[#7B4E35]" : "text-[#29231F]"}`}>
-                      {size}
-                    </span>
-                    <span className={`text-[9px] font-bold uppercase tracking-wider mt-0.5 ${isSelected ? "text-[#7B4E35]" : "text-[#766B61]"}`}>
-                      {size === 1 ? "Solo" : size === 2 ? "Duo" : size === 3 ? "Trio" : "Party"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Prominent Confirm Button */}
-            <div className="pt-2">
-              <button
-                type="button"
-                disabled={!selectedPartySize || isJoiningSession}
-                onClick={() => handleConfirmPartySize(selectedPartySize)}
-                className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633E2B] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {isJoiningSession ? (
-                  <span>Joining Table...</span>
-                ) : (
-                  <span>Confirm • Party of {selectedPartySize}</span>
-                )}
-              </button>
-            </div>
-
-            <div className="pt-1 text-[11px] text-[#766B61]/80">
-              {restaurantName} • Contactless Dining
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
-      {/* ==================================================== */}
-      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_join_code" && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="join-code-title"
-            className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 id="join-code-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight">
-                  Table {tableNumber} Is Active
-                </h2>
-                <p className="text-xs text-[#554A40] mt-1 leading-snug">
-                  Enter the 4-digit Table Code shown on your companion&apos;s phone to join ({sessionMembersCount}/{sessionData?.partySize || 2} seated).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setManualTableInput("");
-                  setShowNoTableModal(true);
-                }}
-                className="text-xs font-medium text-[#7B4E35] hover:underline shrink-0 cursor-pointer"
-              >
-                Switch Table
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleJoinWithCode();
-              }}
-              className="space-y-3"
-            >
-              <div className="space-y-1.5 text-left">
-                <label htmlFor="join-table-code" className="block text-xs font-medium text-[#554A40]">
-                  4-digit Table Code
-                </label>
-                <input
-                  id="join-table-code"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  autoFocus
-                  placeholder="Enter 4-digit code"
-                  value={joinCodeInput}
-                  onChange={(e) => {
-                    setJoinCodeInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                    if (joinCodeError) setJoinCodeError(null);
-                  }}
-                  className="w-full h-12 px-4 rounded-xl border border-[#CFC3B2] bg-white text-center text-xl font-bold tracking-[0.35em] text-[#29231F] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[#7A6E62] focus:border-[#7B4E35] focus:outline-none focus:ring-2 focus:ring-[#7B4E35]/20"
-                />
-              </div>
-
-              {joinCodeError && (
-                <p className="text-xs text-rose-700 font-medium" role="alert">
-                  {joinCodeError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={joinCodeInput.trim().length !== 4 || isJoiningSession}
-                className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed cursor-pointer"
-              >
-                {isJoiningSession ? "Joining…" : `Join Table ${tableNumber}`}
-              </button>
-            </form>
-
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setManualTableInput("");
-                  setShowNoTableModal(true);
-                }}
-                className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 cursor-pointer"
-              >
-                Wrong table? Pick another table
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* 2. TABLE SESSION FULL REJECTION OVERLAY              */}
-      {/* ==================================================== */}
-      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "full" && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
-          <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-rose-200 shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
-            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500 shadow-xs">
-              <Users size={28} />
-            </div>
-
-            <div className="space-y-2">
-              <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-rose-600 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200 inline-block">
-                Table {tableNumber}
-              </span>
-              <h2 className="font-serif text-2xl font-bold text-[#29231F]">
-                This table session is full
-              </h2>
-              <p className="text-xs text-[#766B61] leading-relaxed">
-                This table has reached its maximum party size ({sessionData?.partySize || 4} guests). Additional guests cannot join this table session.
-              </p>
-            </div>
-
-            <div className="p-3.5 bg-[#F8F5EF] rounded-xl border border-[#E5DDD1] text-xs text-[#766B61] text-left space-y-1">
-              <p className="font-semibold text-[#29231F]">Need a larger table or assistance?</p>
-              <p className="text-[11px]">Please ask our café staff to seat your party at an available table or adjust your table seating.</p>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => initSession()}
-                className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
-              >
-                Check Table Status Again
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setManualTableInput("");
-                  setShowNoTableModal(true);
-                }}
-                className="w-full py-2.5 rounded-full border border-[#E5DDD1] bg-[#F8F5EF] text-[#29231F] text-xs font-semibold hover:bg-[#EFE7DA] transition-colors cursor-pointer"
-              >
-                Switch Table
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* 3. TABLE SESSION FINISHED OVERLAY                    */}
-      {/* ==================================================== */}
-      {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "finished" && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
-          <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
-            <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314] shadow-xs">
-              <CheckCircle size={28} />
-            </div>
-
-            <div className="space-y-2">
-              <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
-                Table {tableNumber}
-              </span>
-              <h2 className="font-serif text-2xl font-bold text-[#29231F]">
-                Table Session Finished
-              </h2>
-              <p className="text-xs text-[#766B61] leading-relaxed">
-                This table session has been closed by staff. Thank you for visiting {restaurantName}!
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={async () => {
-                localStorage.removeItem(`table_guest_token_${tableNumber}`);
-                localStorage.removeItem(`activeOrderId_${tableNumber}`);
-                await verifyLocationAndAccess(false);
-                initSession();
-              }}
-              className="w-full min-h-[48px] py-3 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633E2B] transition-colors shadow-xs cursor-pointer"
-            >
-              Start New Session
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================== */}
-      {/* DETAILED BILL & TAX INVOICE MODAL                    */}
-      {/* ==================================================== */}
-      {showBillModal && (
-        <div
-          id="receipt-print-overlay"
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-          onClick={() => setShowBillModal(false)}
-        >
-          <div
-            id="receipt-print-root"
-            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 space-y-4 font-mono text-xs transform transition-all duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Receipt Top Header */}
-            <div className="text-center space-y-1 pb-3 border-b-2 border-dashed border-[#DED4C7]">
-              <div className="flex items-center justify-center gap-2 mb-1">
-                <BotanicalLeaf className="w-5 h-5 text-[#29231F]" />
-                <h3 className="font-serif text-lg font-bold text-[#29231F] font-sans tracking-tight">
-                  {restaurantName}
-                </h3>
-              </div>
-              <p className="text-[10px] text-[#766B61] uppercase tracking-widest font-sans">
-                CAFÉ & ARTISAN KITCHEN
-              </p>
-              {settings?.address && <p className="text-[10px] text-[#766B61]">{settings.address}</p>}
-            </div>
-
-            {/* Bill Info Meta */}
-            <div className="grid grid-cols-2 gap-1 py-2 text-[11px] text-[#29231F] border-b border-dashed border-[#DED4C7]">
-              <div>
-                <span className="text-[#766B61]">Table: </span>
-                <span className="font-bold">Table {tableNumber || 1}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-[#766B61]">Order: </span>
-                <span className="font-bold">#{activeOrderId || "102"}</span>
-              </div>
-              <div>
-                <span className="text-[#766B61]">Date: </span>
-                <span>{new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</span>
-              </div>
-              <div className="text-right">
-                <span className="text-[#766B61]">Time: </span>
-                <span>{new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
-              </div>
-            </div>
-
-            {/* Itemized Table (Accepted & Served only) */}
-            {(() => {
-              const tableOrdersList = sessionOrders.length > 0 ? sessionOrders : [activeOrderData].filter(Boolean);
-              const effectiveOrders = tableOrdersList.filter((o: any) => isBillableOrderStatus(o?.status));
-              const allItems: any[] = [];
-              effectiveOrders.forEach((ord: any) => {
-                if (ord.order_items && Array.isArray(ord.order_items)) {
-                  ord.order_items.forEach((it: any) => allItems.push(it));
-                }
-              });
-              const billTotal = getBillableOrdersTotal(effectiveOrders);
-              const isPaid = effectiveOrders.length > 0 && effectiveOrders.every((ord: any) => ord.is_paid);
-
-              return (
-                <>
-                  <div className="space-y-2 py-2">
-                    <div className="flex justify-between font-bold text-[11px] text-[#766B61] border-b border-[#E5DDD1] pb-1 uppercase">
-                      <span>Item</span>
-                      <div className="flex gap-4">
-                        <span className="w-8 text-center">Qty</span>
-                        <span className="w-14 text-right">Amount</span>
-                      </div>
-                    </div>
-
-                    {allItems.length > 0 ? (
-                      allItems.map((it: any, idx: number) => (
-                        <div key={idx} className="flex justify-between items-center text-[12px] text-[#29231F]">
-                          <span className="font-medium truncate max-w-[180px]">{it.item_name}</span>
-                          <div className="flex gap-4 items-center">
-                            <span className="w-8 text-center text-[#766B61]">x{it.quantity}</span>
-                            <span className="w-14 text-right font-bold">{formatINR(it.price * it.quantity)}</span>
+                    <>
+                      <div className="space-y-2 py-2">
+                        <div className="flex justify-between font-bold text-[11px] text-[#766B61] border-b border-[#E5DDD1] pb-1 uppercase">
+                          <span>Item</span>
+                          <div className="flex gap-4">
+                            <span className="w-8 text-center">Qty</span>
+                            <span className="w-14 text-right">Amount</span>
                           </div>
                         </div>
-                      ))
-                    ) : billTotal > 0 ? (
-                      <div className="flex justify-between items-center text-[12px] text-[#29231F]">
-                        <span className="font-medium">Specialty Food &amp; Drinks</span>
-                        <div className="flex gap-4 items-center">
-                          <span className="w-8 text-center text-[#766B61]">x1</span>
-                          <span className="w-14 text-right font-bold">{formatINR(billTotal)}</span>
+
+                        {allItems.length > 0 ? (
+                          allItems.map((it: any, idx: number) => (
+                            <div key={idx} className="flex justify-between items-center text-[12px] text-[#29231F]">
+                              <span className="font-medium truncate max-w-[180px]">{it.item_name}</span>
+                              <div className="flex gap-4 items-center">
+                                <span className="w-8 text-center text-[#766B61]">x{it.quantity}</span>
+                                <span className="w-14 text-right font-bold">{formatINR(it.price * it.quantity)}</span>
+                              </div>
+                            </div>
+                          ))
+                        ) : billTotal > 0 ? (
+                          <div className="flex justify-between items-center text-[12px] text-[#29231F]">
+                            <span className="font-medium">Specialty Food &amp; Drinks</span>
+                            <div className="flex gap-4 items-center">
+                              <span className="w-8 text-center text-[#766B61]">x1</span>
+                              <span className="w-14 text-right font-bold">{formatINR(billTotal)}</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-center py-3 text-xs text-[#766B61]">
+                            No accepted or served orders to bill yet.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Financial Summary */}
+                      <div className="pt-2 border-t-2 border-dashed border-[#DED4C7] text-[11px]">
+                        <div className="flex justify-between items-center font-bold text-sm text-[#29231F]">
+                          <span className="font-serif font-bold text-base">Grand Total</span>
+                          <span className="text-base text-[#7B4E35]">{formatINR(billTotal)}</span>
                         </div>
                       </div>
-                    ) : (
-                      <p className="text-center py-3 text-xs text-[#766B61]">
-                        No accepted or served orders to bill yet.
-                      </p>
-                    )}
-                  </div>
 
-                  {/* Financial Summary */}
-                  <div className="pt-2 border-t-2 border-dashed border-[#DED4C7] text-[11px]">
-                    <div className="flex justify-between items-center font-bold text-sm text-[#29231F]">
-                      <span className="font-serif font-bold text-base">Grand Total</span>
-                      <span className="text-base text-[#7B4E35]">{formatINR(billTotal)}</span>
-                    </div>
-                  </div>
+                      {/* Payment Tag */}
+                      <div className="p-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] text-center space-y-0.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#7B4E35]">
+                          {isPaid ? "✓ PAID VIA DIGITAL ORDER" : "PAY AT COUNTER / UPI / CASH"}
+                        </p>
+                        <p className="text-[10px] text-[#766B61]">Thank you for dining at {restaurantName}!</p>
+                      </div>
+                    </>
+                  );
+                })()}
 
-                  {/* Payment Tag */}
-                  <div className="p-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] text-center space-y-0.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#7B4E35]">
-                      {isPaid ? "✓ PAID VIA DIGITAL ORDER" : "PAY AT COUNTER / UPI / CASH"}
-                    </p>
-                    <p className="text-[10px] text-[#766B61]">Thank you for dining at {restaurantName}!</p>
-                  </div>
-                </>
-              );
-            })()}
-
-            {/* Receipt Modal Actions */}
-            <div className="receipt-print-actions pt-2 space-y-2 font-sans">
-              <button
-                onClick={printReceipt}
-                className="w-full py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors flex items-center justify-center gap-2 btn-smooth-press"
-              >
-                <Printer size={14} />
-                <span>Print / Save Receipt</span>
-              </button>
-              <button
-                onClick={() => setShowBillModal(false)}
-                className="w-full py-2.5 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-[#29231F] font-semibold text-xs hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
-              >
-                Back to Current Order
-              </button>
+                {/* Receipt Modal Actions */}
+                <div className="receipt-print-actions pt-2 space-y-2 font-sans">
+                  <button
+                    onClick={printReceipt}
+                    className="w-full py-2.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors flex items-center justify-center gap-2 btn-smooth-press"
+                  >
+                    <Printer size={14} />
+                    <span>Print / Save Receipt</span>
+                  </button>
+                  <button
+                    onClick={() => setShowBillModal(false)}
+                    className="w-full py-2.5 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-[#29231F] font-semibold text-xs hover:bg-[#EFE7DA] transition-colors btn-smooth-press"
+                  >
+                    Back to Current Order
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
-      <OrderPlacedOverlay
-        summary={placedOrderSummary}
-        cafeName={restaurantName}
-        onTrackOrder={() => {
-          setPlacedOrderSummary(null);
-          setShowActiveOrderModal(true);
-        }}
-        onClose={closeOrderPlaced}
-      />
+          )}
+          <OrderPlacedOverlay
+            summary={placedOrderSummary}
+            cafeName={restaurantName}
+            onTrackOrder={() => {
+              setPlacedOrderSummary(null);
+              setShowActiveOrderModal(true);
+            }}
+            onClose={closeOrderPlaced}
+          />
         </div>
       )}
     </>

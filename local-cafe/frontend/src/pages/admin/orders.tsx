@@ -11,6 +11,7 @@ import {
   payTableSession,
   closeTableSession,
   finishTableSession,
+  updateSessionName,
   generateSessionBill,
   retryPrintJob,
   getPrinterStatus,
@@ -54,10 +55,13 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Plus,
+  Pencil,
+  Split,
 } from "lucide-react";
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
 import { ManualOrderDialog, ManualOrderTargetSession } from "@/components/ManualOrderDialog";
+import { PartialPaymentModal } from "@/components/PartialPaymentModal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -190,7 +194,10 @@ export default function OrdersPage() {
     tableNumber: string;
     totalAmount: number;
     existingDiscount: number;
-    paymentMethod: "Cash" | "UPI" | null;
+    paymentMethod: "Cash" | "UPI" | "Partial" | null;
+    upiAmount: number;
+    cashAmount: number;
+    partialOpen: boolean;
     discountInput: string;
   } | null>(null);
   const [closingSessionId, setClosingSessionId] = useState<number | null>(null);
@@ -218,6 +225,9 @@ export default function OrdersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
+  const [editingSessionName, setEditingSessionName] = useState("");
+  const [savingSessionName, setSavingSessionName] = useState(false);
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
   const prevExpandedGroupKeyRef = useRef<string | null>(null);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
@@ -440,6 +450,9 @@ export default function OrdersPage() {
       totalAmount,
       existingDiscount,
       paymentMethod: null,
+      upiAmount: 0,
+      cashAmount: 0,
+      partialOpen: false,
       discountInput: "",
     });
   }
@@ -456,20 +469,39 @@ export default function OrdersPage() {
       return;
     }
 
-    const { sessionId, tableNumber, paymentMethod } = payModal;
+    const { sessionId, tableNumber, paymentMethod, upiAmount, cashAmount } = payModal;
     const finalCollected = Math.max(0, payModal.totalAmount - extraDiscount);
+
+    if (paymentMethod === "Partial" && Math.abs((upiAmount + cashAmount) - finalCollected) > 0.05) {
+      setPayModal((prev) => (prev ? { ...prev, partialOpen: true } : null));
+      toast({
+        variant: "destructive",
+        title: "Adjust split amounts",
+        description: `Set UPI + Cash amounts totaling ${formatINR(finalCollected)}.`,
+      });
+      return;
+    }
+
+    const methodSummary =
+      paymentMethod === "Partial"
+        ? `Partial: UPI ${formatINR(upiAmount)} + Cash ${formatINR(cashAmount)}`
+        : paymentMethod;
 
     try {
       setPayingSessionId(sessionId);
       setPayAction(shouldPrintBill ? "print" : "close");
-      await payTableSession(sessionId, { paymentMethod, discount: extraDiscount });
+      await payTableSession(sessionId, {
+        paymentMethod,
+        discount: extraDiscount,
+        ...(paymentMethod === "Partial" ? { upiAmount, cashAmount } : {}),
+      });
 
       if (!shouldPrintBill) {
         setPayModal(null);
         fetchSessions();
         fetchOrders();
         toast({
-          title: `Table ${tableNumber} Paid & Closed (${paymentMethod})`,
+          title: `Table ${tableNumber} Paid & Closed (${methodSummary})`,
           description: `Collected ${formatINR(finalCollected)} • No bill printed.`,
         });
         return;
@@ -695,6 +727,39 @@ export default function OrdersPage() {
         title: "Delete failed",
         description: err.message,
       });
+    }
+  }
+
+  function startEditingSessionName(session: ActiveTableSessionSummary) {
+    setEditingSessionId(session.id);
+    setEditingSessionName(String(session.tableNumber || ""));
+  }
+
+  async function saveSessionName(sessionId: number) {
+    const trimmed = editingSessionName.trim();
+    if (!trimmed || savingSessionName) return;
+    try {
+      setSavingSessionName(true);
+      const res = await updateSessionName(sessionId, trimmed);
+      setActiveSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, tableNumber: res.tableNumber } : s)),
+      );
+      setEditingSessionId(null);
+      setEditingSessionName("");
+      toast({
+        title: "Session Renamed",
+        description: `Updated session name to "${res.tableNumber}".`,
+      });
+      fetchOrders();
+      fetchSessions();
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Rename failed",
+        description: err.message,
+      });
+    } finally {
+      setSavingSessionName(false);
     }
   }
 
@@ -1295,9 +1360,11 @@ export default function OrdersPage() {
                   : `${Math.floor(autoCloseSec / 60)}:${String(autoCloseSec % 60).padStart(2, "0")}`
                 : null;
             const isExpanded = expandedGroupKey === group.groupKey;
-            const sessionTitle = /^walk-in/i.test(group.tableNumber)
-              ? group.tableNumber
-              : `Table ${group.tableNumber}`;
+            const trimmedTableNum = group.tableNumber.trim();
+            const isNumericTable = /^\d+$/.test(trimmedTableNum);
+            const sessionTitle = isNumericTable ? `Table ${trimmedTableNum}` : trimmedTableNum;
+            const canRenameSession = Boolean(activeSession) && !isNumericTable;
+            const isEditingThisName = Boolean(activeSession) && editingSessionId === activeSession!.id;
             const itemSourceOrders = validSessionOrders.length > 0 ? displayedOrders.filter((o) => o.status !== "cancelled") : displayedOrders;
             const compactItems = itemSourceOrders.flatMap((ord) => ord.order_items ?? []);
             const visibleCompactItems = compactItems.slice(0, 4);
@@ -1536,9 +1603,69 @@ export default function OrdersPage() {
                 <div className="hidden md:flex md:items-center justify-between gap-3 pb-4 border-b border-border">
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
-                        {sessionTitle}
-                      </span>
+                      {isEditingThisName && activeSession ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            saveSessionName(activeSession.id);
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={editingSessionName}
+                            maxLength={50}
+                            autoFocus
+                            onChange={(e) => setEditingSessionName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setEditingSessionId(null);
+                                setEditingSessionName("");
+                              }
+                            }}
+                            placeholder="Session name (e.g. Rahul)"
+                            className="h-8 w-44 rounded-lg border border-[#D9BA78] bg-background px-2.5 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#B58428]/30"
+                          />
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={!editingSessionName.trim() || savingSessionName}
+                            className="h-8 px-2.5 text-xs font-semibold"
+                          >
+                            {savingSessionName ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={savingSessionName}
+                            onClick={() => {
+                              setEditingSessionId(null);
+                              setEditingSessionName("");
+                            }}
+                            className="h-8 px-2 text-xs text-muted-foreground"
+                          >
+                            <XCircle size={13} />
+                          </Button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
+                            {sessionTitle}
+                          </span>
+                          {canRenameSession && activeSession && (
+                            <button
+                              type="button"
+                              onClick={() => startEditingSessionName(activeSession)}
+                              title="Edit session name"
+                              aria-label={`Edit ${sessionTitle} name`}
+                              className="p-1 rounded-md text-muted-foreground hover:text-[#8E6314] hover:bg-[#FAF3E6] transition-colors"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {activeSession ? (
                         <>
                           <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
@@ -1591,9 +1718,60 @@ export default function OrdersPage() {
                 >
                   {/* Mobile-only Session Metadata & Controls revealed on expand */}
                   <div className="md:hidden space-y-2.5">
+                    {isEditingThisName && activeSession && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          saveSessionName(activeSession.id);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={editingSessionName}
+                          maxLength={50}
+                          autoFocus
+                          onChange={(e) => setEditingSessionName(e.target.value)}
+                          placeholder="Session name (e.g. Rahul)"
+                          className="h-8 flex-1 min-w-0 rounded-lg border border-[#D9BA78] bg-background px-2.5 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#B58428]/30"
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={!editingSessionName.trim() || savingSessionName}
+                          className="h-8 px-2.5 text-xs font-semibold"
+                        >
+                          {savingSessionName ? <Loader2 size={12} className="animate-spin" /> : "Save"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={savingSessionName}
+                          onClick={() => {
+                            setEditingSessionId(null);
+                            setEditingSessionName("");
+                          }}
+                          className="h-8 px-2 text-xs text-muted-foreground"
+                        >
+                          Cancel
+                        </Button>
+                      </form>
+                    )}
+
                     <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[#5E544B] tabular-nums">
                       {activeSession ? (
                         <>
+                          {canRenameSession && !isEditingThisName && (
+                            <button
+                              type="button"
+                              onClick={() => startEditingSessionName(activeSession)}
+                              className="font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 inline-flex items-center gap-1 hover:bg-[#FAF3E6] hover:text-[#8E6314] hover:border-[#ECD7A9]"
+                            >
+                              <Pencil size={10} />
+                              Rename
+                            </button>
+                          )}
                           <span className="font-semibold px-2 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] inline-flex items-center gap-1">
                             <Users size={11} />
                             {activeSession.membersCount}/{activeSession.partySize} Guests
@@ -2066,38 +2244,75 @@ export default function OrdersPage() {
           {payModal && (() => {
             const extraDiscount = Math.max(0, Number(payModal.discountInput) || 0);
             const finalTotal = Math.max(0, payModal.totalAmount - extraDiscount);
+            const partialBalanced =
+              payModal.paymentMethod === "Partial" &&
+              Math.abs((payModal.upiAmount + payModal.cashAmount) - finalTotal) <= 0.05;
 
             return (
               <div className="space-y-4 py-2">
                 {/* Payment Method Selection */}
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-foreground">Payment Method *</p>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setPayModal((prev) => prev ? { ...prev, paymentMethod: "Cash" } : null)}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-4 text-sm font-semibold transition-all ${
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3.5 text-sm font-semibold transition-all ${
                         payModal.paymentMethod === "Cash"
                           ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20"
                           : "border-border bg-card hover:bg-muted/50 text-foreground"
                       }`}
                     >
-                      <Banknote size={22} className={payModal.paymentMethod === "Cash" ? "text-emerald-700" : "text-muted-foreground"} />
+                      <Banknote size={20} className={payModal.paymentMethod === "Cash" ? "text-emerald-700" : "text-muted-foreground"} />
                       <span>Cash</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPayModal((prev) => prev ? { ...prev, paymentMethod: "UPI" } : null)}
-                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-4 text-sm font-semibold transition-all ${
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3.5 text-sm font-semibold transition-all ${
                         payModal.paymentMethod === "UPI"
                           ? "border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20"
                           : "border-border bg-card hover:bg-muted/50 text-foreground"
                       }`}
                     >
-                      <Smartphone size={22} className={payModal.paymentMethod === "UPI" ? "text-emerald-700" : "text-muted-foreground"} />
+                      <Smartphone size={20} className={payModal.paymentMethod === "UPI" ? "text-emerald-700" : "text-muted-foreground"} />
                       <span>UPI</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPayModal((prev) => (prev ? { ...prev, partialOpen: true } : null))
+                      }
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border p-3.5 text-sm font-semibold transition-all ${
+                        payModal.paymentMethod === "Partial"
+                          ? "border-[#B58428] bg-[#FAF3E6] text-[#8E6314] ring-2 ring-[#B58428]/20"
+                          : "border-border bg-card hover:bg-muted/50 text-foreground"
+                      }`}
+                    >
+                      <Split size={20} className={payModal.paymentMethod === "Partial" ? "text-[#8E6314]" : "text-muted-foreground"} />
+                      <span>Partial</span>
+                    </button>
                   </div>
+
+                  {payModal.paymentMethod === "Partial" && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#ECD7A9] bg-[#FAF3E6]/70 px-3 py-2 text-xs">
+                      <span className="font-medium text-[#5E544B] tabular-nums">
+                        UPI {formatINR(payModal.upiAmount)} + Cash {formatINR(payModal.cashAmount)}
+                        {!partialBalanced && (
+                          <span className="ml-1.5 text-rose-700 font-semibold">(Needs update)</span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPayModal((prev) => (prev ? { ...prev, partialOpen: true } : null))
+                        }
+                        className="font-semibold text-[#8E6314] hover:underline shrink-0"
+                      >
+                        Edit split
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Optional Additional Discount */}
@@ -2197,6 +2412,31 @@ export default function OrdersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PartialPaymentModal
+        open={Boolean(payModal?.partialOpen)}
+        onOpenChange={(open) =>
+          setPayModal((prev) => (prev ? { ...prev, partialOpen: open } : null))
+        }
+        totalAmount={
+          payModal ? Math.max(0, payModal.totalAmount - (Math.max(0, Number(payModal.discountInput) || 0))) : 0
+        }
+        initialUpiAmount={payModal?.upiAmount}
+        initialCashAmount={payModal?.cashAmount}
+        onApply={({ upiAmount, cashAmount }) =>
+          setPayModal((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  paymentMethod: "Partial",
+                  upiAmount,
+                  cashAmount,
+                  partialOpen: false,
+                }
+              : null,
+          )
+        }
+      />
     </div>
   );
 }

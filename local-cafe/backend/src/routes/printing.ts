@@ -549,7 +549,7 @@ router.get("/sessions/:id/bill-preview", requirePermission("printers", "orders")
   try {
     const sessionId = parseInt(String(req.params.id), 10);
     const sessionRes = await query(
-      "SELECT id, table_number, status, is_paid, payment_method, COALESCE(manual_discount, 0) AS manual_discount FROM table_sessions WHERE id = $1",
+      "SELECT id, table_number, status, is_paid, payment_method, COALESCE(upi_amount, 0) AS upi_amount, COALESCE(cash_amount, 0) AS cash_amount, COALESCE(manual_discount, 0) AS manual_discount FROM table_sessions WHERE id = $1",
       [sessionId]
     );
     if (sessionRes.rows.length === 0) {
@@ -587,7 +587,10 @@ router.get("/sessions/:id/bill-preview", requirePermission("printers", "orders")
 
     const paymentStatus: "paid" | "unpaid" =
       session.is_paid || session.status !== "active" ? "paid" : "unpaid";
-    const paymentMethod: string | null = session.payment_method || null;
+    const paymentMethod: string | null =
+      session.payment_method === "Partial"
+        ? `Partial: UPI ${Number(session.upi_amount || 0).toFixed(0)} + Cash ${Number(session.cash_amount || 0).toFixed(0)}`
+        : session.payment_method || null;
     const manualDiscount = Number(session.manual_discount || 0);
 
     const billSignature = buildBillSignature(
@@ -969,7 +972,7 @@ router.post("/sessions/:id/bill", requirePermission("printers", "orders"), async
 
     // Lock session row to prevent concurrent duplicate invoice generation
     const sessionRes = await client.query(
-      "SELECT id, table_number, status, is_paid, payment_method, COALESCE(manual_discount, 0) AS manual_discount FROM table_sessions WHERE id = $1 FOR UPDATE",
+      "SELECT id, table_number, status, is_paid, payment_method, COALESCE(upi_amount, 0) AS upi_amount, COALESCE(cash_amount, 0) AS cash_amount, COALESCE(manual_discount, 0) AS manual_discount FROM table_sessions WHERE id = $1 FOR UPDATE",
       [sessionId]
     );
     if (sessionRes.rows.length === 0) {
@@ -1010,7 +1013,10 @@ router.post("/sessions/:id/bill", requirePermission("printers", "orders"), async
 
     const paymentStatus: "paid" | "unpaid" =
       session.is_paid || session.status !== "active" ? "paid" : "unpaid";
-    const paymentMethod: string | null = session.payment_method || null;
+    const paymentMethod: string | null =
+      session.payment_method === "Partial"
+        ? `Partial: UPI ${Number(session.upi_amount || 0).toFixed(0)} + Cash ${Number(session.cash_amount || 0).toFixed(0)}`
+        : session.payment_method || null;
     const manualDiscount = Number(session.manual_discount || 0);
 
     const ordersWithItems = ordersRes.rows.map((o) => ({

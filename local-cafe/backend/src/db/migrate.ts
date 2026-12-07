@@ -233,6 +233,8 @@ export async function runMigrations() {
       -- Add is_paid, payment_method, and manual_discount to table_sessions (idempotent)
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS is_paid BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS payment_method TEXT;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS upi_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS cash_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS manual_discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS join_code TEXT;
       CREATE INDEX IF NOT EXISTS idx_table_sessions_is_paid ON table_sessions(is_paid);

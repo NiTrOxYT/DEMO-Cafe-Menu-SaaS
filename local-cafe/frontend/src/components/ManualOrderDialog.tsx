@@ -31,10 +31,12 @@ import {
   Search,
   ShoppingBag,
   Smartphone,
+  Split,
   Trash2,
   UserPlus,
   UtensilsCrossed,
 } from "lucide-react";
+import { PartialPaymentModal } from "@/components/PartialPaymentModal";
 
 interface CartEntry {
   key: string;
@@ -112,7 +114,9 @@ export function ManualOrderDialog({
   const [orderNotes, setOrderNotes] = useState("");
 
   const [cart, setCart] = useState<CartEntry[]>([]);
-  const [billPaymentMode, setBillPaymentMode] = useState<"unpaid" | "Cash" | "UPI">("Cash");
+  const [billPaymentMode, setBillPaymentMode] = useState<"unpaid" | "Cash" | "UPI" | "Partial">("Cash");
+  const [partialSplit, setPartialSplit] = useState<{ upiAmount: number; cashAmount: number } | null>(null);
+  const [partialModalOpen, setPartialModalOpen] = useState(false);
   const [extraDiscountInput, setExtraDiscountInput] = useState("");
   const [alsoPrintKotWithBill, setAlsoPrintKotWithBill] = useState(false);
 
@@ -129,6 +133,8 @@ export function ManualOrderDialog({
     setCustomerPhone("");
     setOrderNotes("");
     setExtraDiscountInput("");
+    setPartialSplit(null);
+    setPartialModalOpen(false);
     setAlsoPrintKotWithBill(false);
     setShowExtraDetails(false);
     setMobileTab("menu");
@@ -399,6 +405,18 @@ export function ManualOrderDialog({
       });
       return;
     }
+    if (
+      billPaymentMode === "Partial" &&
+      (!partialSplit || Math.abs((partialSplit.upiAmount + partialSplit.cashAmount) - payablePreview) > 0.05)
+    ) {
+      setPartialModalOpen(true);
+      toast({
+        variant: "destructive",
+        title: "Set partial payment split",
+        description: `Enter UPI + Cash amounts totaling ${formatINR(payablePreview)}.`,
+      });
+      return;
+    }
 
     setSubmittingAction(shouldPrintBill ? "bill" : "pay_close");
     try {
@@ -417,6 +435,9 @@ export function ManualOrderDialog({
         await payTableSession(created.sessionId, {
           paymentMethod: billPaymentMode,
           discount: extraDiscount,
+          ...(billPaymentMode === "Partial" && partialSplit
+            ? { upiAmount: partialSplit.upiAmount, cashAmount: partialSplit.cashAmount }
+            : {}),
         });
       }
 
@@ -1037,7 +1058,7 @@ export function ManualOrderDialog({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   <button
                     type="button"
                     disabled={hasUnservedEarlierOrders}
@@ -1066,6 +1087,19 @@ export function ManualOrderDialog({
                   </button>
                   <button
                     type="button"
+                    disabled={hasUnservedEarlierOrders}
+                    onClick={() => setPartialModalOpen(true)}
+                    title={hasUnservedEarlierOrders ? "Serve or cancel earlier orders in this session before marking paid" : undefined}
+                    className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
+                      billPaymentMode === "Partial"
+                        ? "border-[#B58428] bg-[#FAF3E6] text-[#8E6314]"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Split size={13} /> Partial
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBillPaymentMode("unpaid")}
                     className={`py-1.5 px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
                       billPaymentMode === "unpaid"
@@ -1076,6 +1110,21 @@ export function ManualOrderDialog({
                     Unpaid
                   </button>
                 </div>
+
+                {billPaymentMode === "Partial" && partialSplit && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#ECD7A9] bg-[#FAF3E6]/70 px-2.5 py-1.5 text-[11px] tabular-nums">
+                    <span className="text-[#5E544B] font-medium">
+                      UPI {formatINR(partialSplit.upiAmount)} + Cash {formatINR(partialSplit.cashAmount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPartialModalOpen(true)}
+                      className="font-semibold text-[#8E6314] hover:underline shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                )}
 
                 {hasUnservedEarlierOrders && (
                   <p className="text-[11px] text-amber-700 leading-snug">
@@ -1166,6 +1215,18 @@ export function ManualOrderDialog({
           </div>
         </div>
       </DialogContent>
+
+      <PartialPaymentModal
+        open={partialModalOpen}
+        onOpenChange={setPartialModalOpen}
+        totalAmount={payablePreview}
+        initialUpiAmount={partialSplit?.upiAmount}
+        initialCashAmount={partialSplit?.cashAmount}
+        onApply={(split) => {
+          setPartialSplit(split);
+          setBillPaymentMode("Partial");
+        }}
+      />
     </Dialog>
   );
 }

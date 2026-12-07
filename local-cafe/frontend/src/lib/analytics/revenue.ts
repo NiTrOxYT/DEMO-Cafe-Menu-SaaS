@@ -49,7 +49,41 @@ export function getOrderPaymentMode(order: Order): string {
   const raw = String(order.session_payment_method || order.invoice_payment_method || "").trim();
   if (/^upi$/i.test(raw)) return "UPI";
   if (/^cash$/i.test(raw)) return "Cash";
+  if (/^partial/i.test(raw)) {
+    const upi = Math.max(0, Number(order.session_upi_amount ?? 0) || 0);
+    const cash = Math.max(0, Number(order.session_cash_amount ?? 0) || 0);
+    if (upi > 0 || cash > 0) {
+      return `Partial (UPI ₹${Math.round(upi * 100) / 100} + Cash ₹${Math.round(cash * 100) / 100})`;
+    }
+    return "Partial";
+  }
   return raw || "Unspecified";
+}
+
+export function getOrderPaymentSplit(
+  order: Order,
+  netAmount: number = getOrderTotal(order),
+): { mode: string; cashAmount: number; upiAmount: number } {
+  if (isCancelledOrder(order)) return { mode: "Cancelled", cashAmount: 0, upiAmount: 0 };
+  if (isClosedUnpaidOrder(order) || !isRevenueOrder(order)) {
+    return { mode: "Unpaid", cashAmount: 0, upiAmount: 0 };
+  }
+  const raw = String(order.session_payment_method || order.invoice_payment_method || "").trim();
+  const amount = Math.max(0, netAmount);
+  if (/^upi$/i.test(raw)) return { mode: "UPI", cashAmount: 0, upiAmount: amount };
+  if (/^cash$/i.test(raw)) return { mode: "Cash", cashAmount: amount, upiAmount: 0 };
+  if (/^partial/i.test(raw)) {
+    const sessUpi = Math.max(0, Number(order.session_upi_amount ?? 0) || 0);
+    const sessCash = Math.max(0, Number(order.session_cash_amount ?? 0) || 0);
+    const splitSum = sessUpi + sessCash;
+    if (splitSum > 0) {
+      const cashAmount = Math.round(amount * (sessCash / splitSum) * 100) / 100;
+      const upiAmount = Math.round(Math.max(0, amount - cashAmount) * 100) / 100;
+      return { mode: "Partial", cashAmount, upiAmount };
+    }
+    return { mode: "Partial", cashAmount: 0, upiAmount: 0 };
+  }
+  return { mode: raw || "Unspecified", cashAmount: 0, upiAmount: 0 };
 }
 
 export function calculatePaymentModes(
@@ -65,13 +99,29 @@ export function calculatePaymentModes(
 
   for (const order of orders) {
     if (isCancelledOrder(order) || isClosedUnpaidOrder(order)) continue;
-    const mode = getOrderPaymentMode(order);
     const amount = netRevenueMap.get(order.id) ?? getOrderTotal(order);
-    const entry = buckets.get(mode) ?? { orders: 0, revenue: 0 };
+    const split = getOrderPaymentSplit(order, amount);
+
+    if (split.mode === "Partial" && (split.cashAmount > 0 || split.upiAmount > 0)) {
+      if (split.cashAmount > 0) {
+        const cashEntry = buckets.get("Cash")!;
+        cashEntry.orders += 1;
+        cashEntry.revenue += split.cashAmount;
+      }
+      if (split.upiAmount > 0) {
+        const upiEntry = buckets.get("UPI")!;
+        upiEntry.orders += 1;
+        upiEntry.revenue += split.upiAmount;
+      }
+      paidTotal += split.cashAmount + split.upiAmount;
+      continue;
+    }
+
+    const entry = buckets.get(split.mode) ?? { orders: 0, revenue: 0 };
     entry.orders += 1;
     entry.revenue += amount;
-    buckets.set(mode, entry);
-    if (mode !== "Unpaid") {
+    buckets.set(split.mode, entry);
+    if (split.mode !== "Unpaid") {
       paidTotal += amount;
     }
   }

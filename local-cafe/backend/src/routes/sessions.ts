@@ -599,8 +599,8 @@ router.post("/sessions/:id/pay", requirePermission("orders"), async (req: Reques
 
     const sessionId = parseInt(String(req.params.id), 10);
     const rawMethod = req.body?.paymentMethod ? String(req.body.paymentMethod).trim() : null;
-    if (rawMethod && !["Cash", "UPI"].includes(rawMethod)) {
-      res.status(400).json({ error: "Invalid payment method. Choose Cash or UPI." });
+    if (rawMethod && !["Cash", "UPI", "Partial"].includes(rawMethod)) {
+      res.status(400).json({ error: "Invalid payment method. Choose Cash, UPI, or Partial." });
       return;
     }
     const rawDiscount = req.body?.discount !== undefined ? Number(req.body.discount) : 0;
@@ -641,6 +641,30 @@ router.post("/sessions/:id/pay", requirePermission("orders"), async (req: Reques
     );
     const maxDiscountable = Number(totalsRes.rows[0]?.total_amount || 0);
     const appliedManualDiscount = Math.min(maxDiscountable, Math.round(rawDiscount * 100) / 100);
+    const payableTotal = Math.round(Math.max(0, maxDiscountable - appliedManualDiscount) * 100) / 100;
+
+    let upiAmount = 0;
+    let cashAmount = 0;
+    if (rawMethod === "Cash") {
+      cashAmount = payableTotal;
+    } else if (rawMethod === "UPI") {
+      upiAmount = payableTotal;
+    } else if (rawMethod === "Partial") {
+      const reqUpi = Number(req.body?.upiAmount ?? NaN);
+      const reqCash = Number(req.body?.cashAmount ?? NaN);
+      if (!Number.isFinite(reqUpi) || !Number.isFinite(reqCash) || reqUpi < 0 || reqCash < 0) {
+        res.status(400).json({ error: "Valid non-negative UPI and Cash amounts are required for partial payment." });
+        return;
+      }
+      upiAmount = Math.round(reqUpi * 100) / 100;
+      cashAmount = Math.round(reqCash * 100) / 100;
+      if (Math.abs((upiAmount + cashAmount) - payableTotal) > 0.05) {
+        res.status(400).json({
+          error: `UPI (₹${upiAmount}) + Cash (₹${cashAmount}) must equal payable total (₹${payableTotal}).`,
+        });
+        return;
+      }
+    }
 
     // Mark session as paid and finished (including syncing active invoice payment status)
     await query(
@@ -648,10 +672,12 @@ router.post("/sessions/:id/pay", requirePermission("orders"), async (req: Reques
        SET status = 'finished',
            is_paid = true,
            payment_method = COALESCE($2, payment_method),
+           upi_amount = CASE WHEN $2 IS NOT NULL THEN $4 ELSE upi_amount END,
+           cash_amount = CASE WHEN $2 IS NOT NULL THEN $5 ELSE cash_amount END,
            manual_discount = $3,
            finished_at = NOW()
        WHERE id = $1`,
-      [sessionId, rawMethod, appliedManualDiscount]
+      [sessionId, rawMethod, appliedManualDiscount, upiAmount, cashAmount]
     );
 
     // Supersede any unpaid prior invoice so generating the paid bill produces a fresh PAID copy with payment method & discount
@@ -679,6 +705,8 @@ router.post("/sessions/:id/pay", requirePermission("orders"), async (req: Reques
       sessionId: session.id,
       tableNumber: session.table_number,
       paymentMethod: rawMethod,
+      upiAmount,
+      cashAmount,
       manualDiscount: appliedManualDiscount,
     });
   } catch (err: any) {
@@ -998,6 +1026,99 @@ router.post("/tables/:tableNumber/close-session", requirePermission("orders"), a
     });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to close table session", details: err.message });
+  }
+});
+
+/**
+ * PATCH /api/sessions/:id/name
+ * Admin edits a walk-in / custom active session display name (stored in table_number).
+ */
+router.patch("/sessions/:id/name", requirePermission("orders"), async (req: Request, res: Response) => {
+  const sessionId = parseInt(String(req.params.id), 10);
+  const newName = String(req.body?.name ?? "").trim();
+
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
+    res.status(400).json({ error: "Invalid session ID" });
+    return;
+  }
+  if (!newName || newName.length > 50) {
+    res.status(400).json({ error: "Session name must be between 1 and 50 characters." });
+    return;
+  }
+  if (/^\d+$/.test(newName)) {
+    res.status(400).json({ error: "Walk-in session name cannot be a plain table number." });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const sessionRes = await client.query(
+      "SELECT id, table_number, party_size, status FROM table_sessions WHERE id = $1 FOR UPDATE",
+      [sessionId],
+    );
+    if (sessionRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ error: "Session not found" });
+      return;
+    }
+
+    const session = sessionRes.rows[0];
+    if (session.status !== "active") {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Only active sessions can be renamed." });
+      return;
+    }
+    if (/^\d+$/.test(String(session.table_number).trim())) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Numbered table sessions cannot be renamed." });
+      return;
+    }
+
+    const dupRes = await client.query(
+      `SELECT id FROM table_sessions
+       WHERE status = 'active' AND LOWER(table_number) = LOWER($1) AND id != $2`,
+      [newName, sessionId],
+    );
+    if (dupRes.rows.length > 0) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ error: `Another active session is already named "${newName}".` });
+      return;
+    }
+
+    await client.query("UPDATE table_sessions SET table_number = $1 WHERE id = $2", [newName, sessionId]);
+    await client.query("UPDATE orders SET table_number = $1 WHERE session_id = $2", [newName, sessionId]);
+    await client.query(
+      `UPDATE print_jobs SET table_number = $1
+       WHERE session_id = $2 AND status IN ('PENDING', 'FAILED', 'UNCERTAIN')`,
+      [newName, sessionId],
+    );
+
+    const membersRes = await client.query(
+      "SELECT COUNT(*)::int AS count FROM table_session_members WHERE session_id = $1",
+      [sessionId],
+    );
+    await client.query("COMMIT");
+
+    broadcastSessionUpdated({
+      id: session.id,
+      tableNumber: newName,
+      partySize: session.party_size,
+      membersCount: Number(membersRes.rows[0]?.count || 0),
+      status: session.status,
+    });
+
+    res.json({ success: true, sessionId: session.id, tableNumber: newName });
+  } catch (err: any) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err?.code === "23505") {
+      res.status(409).json({ error: `Another active session is already named "${newName}".` });
+      return;
+    }
+    res.status(500).json({ error: "Failed to rename session", details: err.message });
+  } finally {
+    client.release();
   }
 });
 

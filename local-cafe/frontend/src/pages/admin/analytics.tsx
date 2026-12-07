@@ -47,6 +47,7 @@ import { getOrderDate } from "@/lib/analytics/date-utils";
 import {
   buildOrderNetRevenueMap,
   getOrderPaymentMode,
+  getOrderPaymentSplit,
   getOrderTotal,
   isCancelledOrder,
   isClosedUnpaidOrder,
@@ -80,8 +81,8 @@ function getTableLabel(order: Order) {
 }
 
 function formatTableDisplay(table: string) {
-  if (/^(walk[- ]?in|counter|takeaway|parcel)/i.test(table)) return table;
-  return `Table ${table}`;
+  const cleaned = table.trim();
+  return /^\d+$/.test(cleaned) ? `Table ${cleaned}` : cleaned;
 }
 
 function formatCurrency(value: number) {
@@ -227,6 +228,8 @@ export default function AnalyticsPage() {
         "Status",
         "Paid",
         "Payment Mode",
+        "Cash Paid (INR)",
+        "UPI Paid (INR)",
         "Items",
         "Subtotal (INR)",
         "Discount (INR)",
@@ -242,6 +245,7 @@ export default function AnalyticsPage() {
           isCancelledOrder(order) || isClosedUnpaidOrder(order)
             ? 0
             : Math.round((netMap.get(order.id) ?? getOrderTotal(order)) * 100) / 100;
+        const split = getOrderPaymentSplit(order, netRev);
         const itemsText = (order.order_items ?? [])
           .map(
             (it) =>
@@ -259,6 +263,8 @@ export default function AnalyticsPage() {
           order.status || "unknown",
           isPaid ? "Paid" : "Unpaid",
           getOrderPaymentMode(order),
+          split.cashAmount,
+          split.upiAmount,
           itemsText,
           Number(order.subtotal ?? 0),
           Number(order.discount ?? 0),

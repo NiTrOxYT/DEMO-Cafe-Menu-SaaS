@@ -106,6 +106,8 @@ export interface Order {
   session_status?: string | null;
   session_is_paid?: boolean;
   session_payment_method?: string | null;
+  session_upi_amount?: number | string | null;
+  session_cash_amount?: number | string | null;
   session_manual_discount?: number | string;
   bill_generated?: boolean;
   kot_job_id?: number | null;
@@ -679,7 +681,12 @@ export async function getActiveSessions(): Promise<ActiveTableSessionSummary[]> 
 
 export async function payTableSession(
   sessionId: number,
-  payload?: { paymentMethod?: "Cash" | "UPI"; discount?: number }
+  payload?: {
+    paymentMethod?: "Cash" | "UPI" | "Partial";
+    discount?: number;
+    upiAmount?: number;
+    cashAmount?: number;
+  }
 ): Promise<any> {
   return request(`/api/sessions/${sessionId}/pay`, {
     method: "POST",
@@ -701,6 +708,16 @@ export async function finishTableSession(sessionId: number): Promise<any> {
 
 export async function finishTableByNumber(tableNumber: string): Promise<any> {
   return request(`/api/tables/${encodeURIComponent(tableNumber)}/finish-session`, { method: "POST" });
+}
+
+export async function updateSessionName(
+  sessionId: number,
+  name: string,
+): Promise<{ success: boolean; sessionId: number; tableNumber: string }> {
+  return request(`/api/sessions/${sessionId}/name`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
 }
 
 // ==========================================

@@ -521,61 +521,14 @@ export default function AnalyticsPage() {
             </div>
           </section>
 
-          <section className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
-            <Panel title="Status mix" subtitle="Current order pipeline.">
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={analytics.statusMix}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={58}
-                      outerRadius={92}
-                      paddingAngle={4}
-                    >
-                      {analytics.statusMix.map((entry) => (
-                        <Cell
-                          key={entry.key}
-                          fill={STATUS_COLORS[entry.key] || "#78716c"}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(value) => [value, "Orders"]}
-                      contentStyle={{
-                        borderRadius: 8,
-                        border: "1px solid #d6d3d1",
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {analytics.statusMix.map((status) => (
-                  <div
-                    key={status.key}
-                    className="flex items-center justify-between rounded-md bg-background px-3 py-2 text-xs"
-                  >
-                    <span className="flex items-center gap-2 text-muted-foreground">
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{
-                          backgroundColor:
-                            STATUS_COLORS[status.key] || "#78716c",
-                        }}
-                      />
-                      {status.name}
-                    </span>
-                    <span className="font-bold">{status.value}</span>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-
-            <Panel title="Demand by hour" subtitle="Recent service rhythm.">
-              <div className="h-80">
-                <ResponsiveContainer width="100%" height="100%">
+          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-12">
+            <Panel
+              title="Demand by hour"
+              subtitle="Recent service rhythm."
+              className="md:col-span-2 xl:col-span-6 flex flex-col"
+            >
+              <div className="min-h-[260px] flex-1">
+                <ResponsiveContainer width="100%" height="100%" minHeight={260}>
                   <BarChart data={analytics.hourlyDemand}>
                     <CartesianGrid stroke="#d6d3d1" strokeDasharray="3 3" />
                     <XAxis
@@ -603,8 +556,105 @@ export default function AnalyticsPage() {
               </div>
             </Panel>
 
-            <Panel title="Top tables" subtitle="Revenue concentration.">
-              <div className="space-y-3">
+            <Panel
+              title="Status mix"
+              subtitle="Current order pipeline."
+              className="xl:col-span-3 flex flex-col justify-between"
+            >
+              <div className="relative h-52">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={analytics.statusMix}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={54}
+                      outerRadius={82}
+                      paddingAngle={analytics.statusMix.length > 1 ? 4 : 0}
+                    >
+                      {analytics.statusMix.map((entry) => (
+                        <Cell
+                          key={entry.key}
+                          fill={STATUS_COLORS[entry.key] || "#78716c"}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(value) => [value, "Orders"]}
+                      contentStyle={{
+                        borderRadius: 8,
+                        border: "1px solid #d6d3d1",
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="font-serif text-2xl font-bold text-foreground">
+                    {analytics.statusMix.reduce((sum, s) => sum + s.value, 0)}
+                  </span>
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Orders
+                  </span>
+                </div>
+              </div>
+              <div
+                className={`mt-2 grid gap-2 ${
+                  analytics.statusMix.length <= 2 ? "grid-cols-1" : "grid-cols-2"
+                }`}
+              >
+                {analytics.statusMix.map((status) => (
+                  <div
+                    key={status.key}
+                    className="flex items-center justify-between rounded-md border border-border/50 bg-background px-3 py-2 text-xs"
+                  >
+                    <span className="flex items-center gap-2 text-muted-foreground">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor:
+                            STATUS_COLORS[status.key] || "#78716c",
+                        }}
+                      />
+                      {status.name}
+                    </span>
+                    <span className="font-bold">{status.value}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+
+            <Panel
+              title="Payment modes"
+              subtitle="Cash, UPI, and unsettled collections."
+              className="xl:col-span-3 flex flex-col"
+            >
+              <div className="flex flex-1 flex-col justify-center gap-2.5">
+                {analytics.paymentModes.map((pm, index) => (
+                  <RankRow
+                    key={pm.mode}
+                    rank={index + 1}
+                    name={pm.mode}
+                    value={formatCurrency(pm.revenue)}
+                    detail={
+                      pm.mode === "Unpaid"
+                        ? `${pm.orders} pending ${pm.orders === 1 ? "order" : "orders"}`
+                        : `${pm.orders} ${pm.orders === 1 ? "order" : "orders"} (${pm.percent}% of paid)`
+                    }
+                    percent={pm.mode === "Unpaid" ? 0 : pm.percent}
+                    compact
+                  />
+                ))}
+              </div>
+            </Panel>
+          </section>
+
+          <section className="grid gap-4 lg:grid-cols-12 items-start">
+            <Panel
+              title="Top tables"
+              subtitle="Revenue concentration."
+              className="lg:col-span-5 xl:col-span-4"
+            >
+              <div className="space-y-2.5">
                 {analytics.topTables.map((table, index) => {
                   const max = analytics.topTables[0]?.revenue || 1;
                   return (
@@ -615,14 +665,19 @@ export default function AnalyticsPage() {
                       value={formatCurrency(table.revenue)}
                       detail={`${table.orders} orders`}
                       percent={(table.revenue / max) * 100}
+                      compact
                     />
                   );
                 })}
               </div>
             </Panel>
 
-            <Panel title="Category share" subtitle="Sales contribution.">
-              <div className="space-y-3">
+            <Panel
+              title="Category share"
+              subtitle="Sales contribution across menu categories."
+              className="lg:col-span-7 xl:col-span-8"
+            >
+              <div className="grid gap-2.5 sm:grid-cols-2">
                 {analytics.categories.map((cat, index) => {
                   return (
                     <RankRow
@@ -632,31 +687,13 @@ export default function AnalyticsPage() {
                       value={formatCurrency(cat.revenue)}
                       detail={`${cat.ordersCount} orders (${cat.percent}%)`}
                       percent={cat.percent}
+                      compact
                     />
                   );
                 })}
               </div>
             </Panel>
           </section>
-
-          <Panel title="Payment modes" subtitle="Cash, UPI, and unsettled collections.">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {analytics.paymentModes.map((pm, index) => (
-                <RankRow
-                  key={pm.mode}
-                  rank={index + 1}
-                  name={pm.mode}
-                  value={formatCurrency(pm.revenue)}
-                  detail={
-                    pm.mode === "Unpaid"
-                      ? `${pm.orders} pending ${pm.orders === 1 ? "order" : "orders"}`
-                      : `${pm.orders} ${pm.orders === 1 ? "order" : "orders"} (${pm.percent}% of paid)`
-                  }
-                  percent={pm.mode === "Unpaid" ? 0 : pm.percent}
-                />
-              ))}
-            </div>
-          </Panel>
 
           <section className="grid gap-4 lg:grid-cols-2">
             <Panel
@@ -825,14 +862,16 @@ function InsightTile({
 function Panel({
   title,
   subtitle,
+  className = "",
   children,
 }: {
   title: string;
   subtitle: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-border/80 bg-card p-5 shadow-xs">
+    <div className={`rounded-xl border border-border/80 bg-card p-5 shadow-xs ${className}`}>
       <div className="mb-4">
         <h3 className="font-serif text-xl font-bold text-foreground">{title}</h3>
         <p className="text-xs text-muted-foreground">{subtitle}</p>
@@ -848,15 +887,21 @@ function RankRow({
   value,
   detail,
   percent,
+  compact = false,
 }: {
   rank: number;
   name: string;
   value: string;
   detail: string;
   percent: number;
+  compact?: boolean;
 }) {
   return (
-    <div className="rounded-lg bg-muted/40 border border-border/60 p-3.5 transition-colors hover:bg-muted/70">
+    <div
+      className={`rounded-lg bg-muted/40 border border-border/60 transition-colors hover:bg-muted/70 ${
+        compact ? "p-3" : "p-3.5"
+      }`}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -869,7 +914,7 @@ function RankRow({
         </div>
         <p className="shrink-0 text-sm font-bold font-serif text-foreground">{value}</p>
       </div>
-      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-border/50">
+      <div className={`${compact ? "mt-2" : "mt-2.5"} h-1.5 overflow-hidden rounded-full bg-border/50`}>
         <div
           className="h-full rounded-full bg-gradient-to-r from-[#B58428] to-[#D4A84D]"
           style={{ width: `${Math.max(8, Math.min(100, percent))}%` }}

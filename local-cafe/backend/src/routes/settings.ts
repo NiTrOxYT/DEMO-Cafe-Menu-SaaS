@@ -21,6 +21,21 @@ async function getOrCreateSettings() {
   return created.rows[0];
 }
 
+function normalizeExternalUrl(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  let candidate = String(raw).trim();
+  if (!candidate) return { ok: true, value: null };
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(candidate) && !candidate.startsWith("/") && candidate.includes(".")) {
+    candidate = `https://${candidate}`;
+  }
+  const checked = sanitizeSafeUrl(candidate);
+  if (!checked.ok) return checked;
+  if (checked.value && checked.value.startsWith("/")) {
+    return { ok: false, error: "Social URL must start with http:// or https://" };
+  }
+  return checked;
+}
+
 function serializeSettings(row: any) {
   const hasLocation =
     row.latitude !== null &&
@@ -48,6 +63,9 @@ function serializeSettings(row: any) {
         ? Number(row.discover_category_id)
         : null,
     discoverButtonLabel: row.discover_button_label || null,
+    instagramUrl: row.instagram_url || null,
+    facebookUrl: row.facebook_url || null,
+    socialLinks: Array.isArray(row.social_links) ? row.social_links : [],
   };
 }
 
@@ -80,6 +98,9 @@ router.patch("/settings", requirePermission("settings"), async (req: Request, re
       longitude,
       discoverCategoryId,
       discoverButtonLabel,
+      instagramUrl,
+      facebookUrl,
+      socialLinks,
     } = req.body || {};
 
     const updates: string[] = [];
@@ -162,6 +183,59 @@ router.patch("/settings", requirePermission("settings"), async (req: Request, re
       const cleaned = typeof discoverButtonLabel === "string" ? discoverButtonLabel.trim().slice(0, 40) : "";
       updates.push(`discover_button_label = $${idx++}`);
       values.push(cleaned || null);
+    }
+
+    if (instagramUrl !== undefined) {
+      const checked = normalizeExternalUrl(instagramUrl);
+      if (!checked.ok) {
+        res.status(400).json({ error: `Invalid instagramUrl: ${checked.error}` });
+        return;
+      }
+      updates.push(`instagram_url = $${idx++}`);
+      values.push(checked.value);
+    }
+
+    if (facebookUrl !== undefined) {
+      const checked = normalizeExternalUrl(facebookUrl);
+      if (!checked.ok) {
+        res.status(400).json({ error: `Invalid facebookUrl: ${checked.error}` });
+        return;
+      }
+      updates.push(`facebook_url = $${idx++}`);
+      values.push(checked.value);
+    }
+
+    if (socialLinks !== undefined) {
+      if (!Array.isArray(socialLinks)) {
+        res.status(400).json({ error: "Invalid socialLinks. Must be an array." });
+        return;
+      }
+      const cleanedLinks: Array<{ label: string; url: string }> = [];
+      for (const entry of socialLinks.slice(0, 8)) {
+        if (!entry || typeof entry !== "object") continue;
+        const label = typeof entry.label === "string" ? entry.label.trim().slice(0, 32) : "";
+        const urlCheck = normalizeExternalUrl(entry.url);
+        if (!urlCheck.ok) {
+          res.status(400).json({ error: `Invalid social link URL: ${urlCheck.error}` });
+          return;
+        }
+        if (!urlCheck.value && !label) continue;
+        if (!urlCheck.value) {
+          res.status(400).json({ error: `Missing URL for social link "${label || "untitled"}".` });
+          return;
+        }
+        let derivedLabel = label;
+        if (!derivedLabel) {
+          try {
+            derivedLabel = new URL(urlCheck.value).hostname.replace(/^www\./, "").slice(0, 32);
+          } catch {
+            derivedLabel = "Social";
+          }
+        }
+        cleanedLinks.push({ label: derivedLabel, url: urlCheck.value });
+      }
+      updates.push(`social_links = $${idx++}::jsonb`);
+      values.push(JSON.stringify(cleanedLinks));
     }
 
     if (updates.length === 0) {

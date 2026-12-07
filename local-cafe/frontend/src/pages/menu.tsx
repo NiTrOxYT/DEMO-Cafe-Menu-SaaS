@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, memo, lazy, Suspense } from "react";
 import {
   createOrder,
   getOrder,
@@ -29,6 +29,10 @@ import {
 import { LocationGate } from "@/components/LocationGate";
 import { OrderPlacedOverlay, PlacedOrderSummary } from "@/components/OrderPlacedOverlay";
 import { QrOpeningLoader } from "@/components/QrOpeningLoader";
+import GooeyNav from "@/components/GooeyNav";
+import { SeasonalPendulumCard } from "@/components/ui/seasonal-pendulum-card";
+
+const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
 import {
   joinOrderRoom,
   joinSessionRoom,
@@ -867,10 +871,12 @@ export default function MenuPage() {
   const [placedOrderSummary, setPlacedOrderSummary] = useState<PlacedOrderSummary | null>(null);
   const closeOrderPlaced = useCallback(() => setPlacedOrderSummary(null), []);
   const [favorites, setFavorites] = useState<number[]>([]);
-  const [activeNav, setActiveNav] = useState<"home" | "menu" | "offers">("home");
+  const [activeNav, setActiveNav] = useState<"home" | "menu" | "offers" | "promotion">("home");
 
   // Sub-Modals
   const [showOffers, setShowOffers] = useState(false);
+  const [showPromotion, setShowPromotion] = useState(false);
+  const [promotionPrewarmed, setPromotionPrewarmed] = useState(false);
   const [showLocations, setShowLocations] = useState(false);
   const [showActiveOrderModal, setShowActiveOrderModal] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
@@ -1022,6 +1028,9 @@ export default function MenuPage() {
       if (path.includes("offers")) {
         setShowOffers(true);
         setActiveNav("offers");
+      } else if (path.includes("promotion") || path.includes("promo")) {
+        setShowPromotion(true);
+        setActiveNav("promotion");
       } else if (path.includes("locations")) {
         setShowLocations(true);
       }
@@ -1054,6 +1063,53 @@ export default function MenuPage() {
   useEffect(() => {
     fetchOffers();
   }, [fetchOffers]);
+
+  // Idle-prewarm Promotion chunk, canvas artwork, and paused WebGL scene so tab switching is instant
+  useEffect(() => {
+    if (promotionPrewarmed) return;
+    let cancelled = false;
+    const warm = () => {
+      import("@/components/PromotionCardView")
+        .then((mod) =>
+          mod.warmPromotionAssets({
+            restaurantName,
+            tagline,
+            logoUrl: cafeLogoUrl,
+            facebookUrl: settings?.facebookUrl,
+            instagramUrl: settings?.instagramUrl,
+            socialLinks: settings?.socialLinks,
+          }),
+        )
+        .then(() => {
+          if (!cancelled) setPromotionPrewarmed(true);
+        })
+        .catch(() => {});
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const idleId = w.requestIdleCallback(warm, { timeout: 1400 });
+      return () => {
+        cancelled = true;
+        w.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(warm, 900);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    promotionPrewarmed,
+    restaurantName,
+    tagline,
+    cafeLogoUrl,
+    settings?.facebookUrl,
+    settings?.instagramUrl,
+    settings?.socialLinks,
+  ]);
 
   // Automatically recalculate eligible offer whenever cart items or subtotal change
   useEffect(() => {
@@ -1702,6 +1758,7 @@ export default function MenuPage() {
     cartOpen ||
     placedOrderSummary ||
     showOffers ||
+    showPromotion ||
     showLocations ||
     showActiveOrderModal ||
     showBillModal ||
@@ -2217,51 +2274,22 @@ export default function MenuPage() {
                     )}
 
                     {/* 2. Seasonal Specials Banner */}
-                    <section className="relative overflow-hidden rounded-2xl bg-[#2A3828] text-white p-5 sm:p-6 shadow-md my-2">
-                      <div className="relative z-10 grid grid-cols-12 gap-3 items-center">
-                        <div className="col-span-7 space-y-1.5">
-                          <h3 className="font-serif text-[20px] sm:text-[24px] font-bold text-white leading-tight">
-                            Seasonal Specials
-                          </h3>
-                          <p className="text-[9px] uppercase tracking-[0.2em] text-[#D0DEC8] font-bold">
-                            HANDPICKED FLAVOURS FOR A LIMITED TIME
-                          </p>
-                          <div className="pt-2">
-                            <button
-                              onClick={() => {
-                                const targetCategory =
-                                  (settings?.discoverCategoryId
-                                    ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
-                                    : undefined) ??
-                                  sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
-                                  sortedCategories[0];
-                                if (targetCategory) {
-                                  setSelectedCategory(targetCategory.id);
-                                  window.scrollTo({ top: 0, behavior: "smooth" });
-                                }
-                              }}
-                              className="px-4 py-2 rounded-full bg-[#F8F5EF] text-[#29231F] font-semibold text-[11px] hover:bg-[#EFE7DA] transition-colors inline-flex items-center gap-1.5 shadow-2xs btn-smooth-press"
-                            >
-                              <span>{settings?.discoverButtonLabel?.trim() || "Discover Now"}</span>
-                              <ArrowRight size={12} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="col-span-5 relative flex items-center justify-end">
-                          <div className="absolute -top-3.5 right-0 font-script text-[17px] sm:text-[20px] text-[#E5F0DF] -rotate-3 select-none">
-                            Fresh Seasonal Local
-                          </div>
-                          <img
-                            src={DEFAULT_SEASONAL_DISH}
-                            alt="Seasonal Bowl Special"
-                            loading="lazy"
-                            decoding="async"
-                            className="w-24 sm:w-32 h-24 sm:h-32 object-cover rounded-full border border-white/30 shadow-md"
-                          />
-                        </div>
-                      </div>
-                    </section>
+                    <SeasonalPendulumCard
+                      charmImage={DEFAULT_SEASONAL_DISH}
+                      ctaLabel={settings?.discoverButtonLabel?.trim() || "Fine, Show Me"}
+                      onAction={() => {
+                        const targetCategory =
+                          (settings?.discoverCategoryId
+                            ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
+                            : undefined) ??
+                          sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
+                          sortedCategories[0];
+                        if (targetCategory) {
+                          setSelectedCategory(targetCategory.id);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }
+                      }}
+                    />
 
                     {/* 3. Render Each Category Section With All Its Items */}
                     {sortedCategories.length > 0 ? (
@@ -2336,76 +2364,74 @@ export default function MenuPage() {
           </div>
 
           {/* ==================================================== */}
-          {/* 6. FIXED BOTTOM NAVIGATION BAR                       */}
+          {/* 6. FIXED BOTTOM GOOEY NAVIGATION BAR                 */}
           {/* ==================================================== */}
-          <nav
-            aria-label="Customer Navigation"
-            className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/98 border-t border-[#E5DDD1] pb-[max(0.625rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="max-w-md mx-auto grid grid-cols-3 items-center px-2 py-1 sm:py-1.5">
-              {[
-                {
-                  id: "home",
-                  label: "Home",
-                  icon: HomeIcon,
-                  action: () => scrollToTarget(0, 0),
-                },
-                {
-                  id: "menu",
-                  label: "Menu",
-                  icon: Utensils,
-                  action: () => scrollToTarget("#category-scroller", 72),
-                },
-                {
-                  id: "offers",
-                  label: "Offers",
-                  icon: Percent,
-                  action: () => setShowOffers(true),
-                },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeNav === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveNav(tab.id as any);
-                      tab.action();
-                    }}
-                    className="flex flex-col items-center justify-center min-h-[44px] py-1 px-2 relative transition-colors cursor-pointer select-none group"
-                  >
-                    <Icon
-                      size={20}
-                      className={`transition-colors ${isActive ? "text-[#7B4E35]" : "text-[#766B61] group-hover:text-[#29231F]"
-                        }`}
-                      strokeWidth={isActive ? 2.2 : 1.8}
-                    />
-                    <span
-                      className={`text-[11px] leading-tight mt-0.5 transition-colors ${isActive
-                          ? "font-bold text-[#7B4E35]"
-                          : "font-medium text-[#766B61] group-hover:text-[#29231F]"
-                        }`}
-                    >
-                      {tab.label}
-                    </span>
-                    {isActive ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#7B4E35] mt-0.5" />
-                    ) : (
-                      <span className="w-1.5 h-1.5 mt-0.5" />
-                    )}
-                  </button>
-                );
-              })}
+          <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-40 flex justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="pointer-events-auto max-w-full">
+              <GooeyNav
+                items={[
+                  { label: "Home", icon: <HomeIcon /> },
+                  { label: "Menu", icon: <Utensils /> },
+                  { label: "Offers", icon: <Percent /> },
+                  { label: "Promotion", icon: <Sparkles /> },
+                ]}
+                activeIndex={["home", "menu", "offers", "promotion"].indexOf(activeNav)}
+                onChange={(index) => {
+                  const ids = ["home", "menu", "offers", "promotion"] as const;
+                  const next = ids[index] ?? "home";
+                  setActiveNav(next);
+                  if (next === "home") {
+                    setShowOffers(false);
+                    setShowPromotion(false);
+                    scrollToTarget(0, 0);
+                  } else if (next === "menu") {
+                    setShowOffers(false);
+                    setShowPromotion(false);
+                    scrollToTarget("#category-scroller", 72);
+                  } else if (next === "offers") {
+                    setShowPromotion(false);
+                    setShowOffers(true);
+                  } else {
+                    setShowOffers(false);
+                    setShowPromotion(true);
+                    setPromotionPrewarmed(true);
+                  }
+                }}
+                theme="light"
+                color="#7B4E35"
+                activeTextColor="#FFFDF9"
+                colors={["#7B4E35", "#A86E4D", "#D4A84D"]}
+                size="sm"
+                frame
+                particleCount={15}
+                spread={52}
+                animationTime={600}
+                timeVariance={280}
+                gooeyness={0.5}
+                wobble={0.5}
+                hoverEffect
+                className="gooey-nav--customer"
+                style={
+                  {
+                    "--gn-frame": "rgba(255, 253, 249, 0.92)",
+                    "--gn-frame-edge": "rgba(123, 78, 53, 0.14)",
+                    "--gn-frame-highlight": "rgba(255, 255, 255, 0.95)",
+                    "--gn-frame-shadow":
+                      "0 18px 38px -18px rgba(41, 35, 31, 0.34), 0 6px 14px -8px rgba(41, 35, 31, 0.16)",
+                    "--gn-ink": "#29231F",
+                    "--gn-muted": "#766B61",
+                  } as React.CSSProperties
+                }
+              />
             </div>
-          </nav>
+          </div>
 
           {/* Floating Active Order Quick Bar */}
-          {cart.count > 0 && !cartOpen && (
+          {cart.count > 0 && !cartOpen && !showPromotion && (
             <div
               ref={floatingCartBarRef}
               data-cafe-cart-dock="true"
-              className="fixed bottom-[max(4.5rem,calc(3.75rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
+              className="fixed bottom-[max(4.75rem,calc(4.35rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
             >
               <div data-cafe-cart-bar="true" className="w-full">
                 <button
@@ -2839,7 +2865,10 @@ export default function MenuPage() {
           {showOffers && (
             <div
               className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-              onClick={() => setShowOffers(false)}
+              onClick={() => {
+                setShowOffers(false);
+                setActiveNav("home");
+              }}
             >
               <div
                 className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
@@ -2857,7 +2886,10 @@ export default function MenuPage() {
                     </div>
                   </div>
                   <button
-                    onClick={() => setShowOffers(false)}
+                    onClick={() => {
+                      setShowOffers(false);
+                      setActiveNav("home");
+                    }}
                     className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] btn-smooth-press"
                   >
                     <X size={15} />
@@ -3023,7 +3055,10 @@ export default function MenuPage() {
 
                 <div className="pt-2 text-center">
                   <button
-                    onClick={() => setShowOffers(false)}
+                    onClick={() => {
+                      setShowOffers(false);
+                      setActiveNav("home");
+                    }}
                     className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
                   >
                     Close Offers
@@ -3031,6 +3066,42 @@ export default function MenuPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* ==================================================== */}
+          {/* KUSUM KUNJA PROMOTION CARD FULL PAGE                 */}
+          {/* ==================================================== */}
+          {(showPromotion || promotionPrewarmed) && (
+            <Suspense
+              fallback={
+                showPromotion ? (
+                  <div
+                    className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-2.5 pb-[calc(76px+env(safe-area-inset-bottom))] text-[#766B61]"
+                    style={{
+                      background:
+                        "radial-gradient(circle at 50% 42%, #FFFDF9 0%, #F8F5EF 58%, #EFE7DA 100%)",
+                    }}
+                  >
+                    <Sparkles size={26} className="text-[#8E6314] animate-pulse" />
+                    <p className="text-xs font-medium text-[#29231F]">Loading Promotion…</p>
+                  </div>
+                ) : null
+              }
+            >
+              <PromotionCardView
+                open={showPromotion}
+                onClose={() => {
+                  setShowPromotion(false);
+                  setActiveNav("home");
+                }}
+                restaurantName={restaurantName}
+                tagline={tagline}
+                logoUrl={cafeLogoUrl}
+                facebookUrl={settings?.facebookUrl}
+                instagramUrl={settings?.instagramUrl}
+                socialLinks={settings?.socialLinks}
+              />
+            </Suspense>
           )}
 
           {/* ==================================================== */}

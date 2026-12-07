@@ -39,6 +39,11 @@ export interface MenuItem {
   sizes?: MenuItemSize[];
 }
 
+export interface SocialLinkItem {
+  label: string;
+  url: string;
+}
+
 export interface RestaurantSettings {
   id: number;
   restaurantName: string;
@@ -56,6 +61,9 @@ export interface RestaurantSettings {
   hasLocationConfigured?: boolean;
   discoverCategoryId?: number | null;
   discoverButtonLabel?: string | null;
+  instagramUrl?: string | null;
+  facebookUrl?: string | null;
+  socialLinks?: SocialLinkItem[];
 }
 
 export interface OrderItem {

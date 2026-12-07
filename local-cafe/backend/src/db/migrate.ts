@@ -101,6 +101,9 @@ export async function runMigrations() {
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS discover_category_id INTEGER;
       ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS discover_button_label TEXT;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS instagram_url TEXT;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS facebook_url TEXT;
+      ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS social_links JSONB NOT NULL DEFAULT '[]'::jsonb;
 
       -- Update only the previous default brand; preserve custom café names.
       UPDATE restaurant_settings

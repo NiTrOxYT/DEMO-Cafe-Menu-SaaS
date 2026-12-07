@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { getCategories, getSettings, updateSettings, uploadImage, Category } from "@/lib/api";
-import { Loader2, Save, Upload, MapPin, Navigation, ExternalLink } from "lucide-react";
+import { getCategories, getSettings, updateSettings, uploadImage, Category, SocialLinkItem } from "@/lib/api";
+import { Loader2, Save, Upload, MapPin, Navigation, ExternalLink, Plus, Trash2, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -119,6 +119,9 @@ export default function SettingsPage() {
     longitude: "" as string | number,
     discoverCategoryId: "" as string,
     discoverButtonLabel: "",
+    facebookUrl: "",
+    instagramUrl: "",
+    socialLinks: [] as SocialLinkItem[],
   });
 
   useEffect(() => {
@@ -143,6 +146,9 @@ export default function SettingsPage() {
               ? String(data.discoverCategoryId)
               : "",
           discoverButtonLabel: data.discoverButtonLabel ?? "",
+          facebookUrl: data.facebookUrl ?? "",
+          instagramUrl: data.instagramUrl ?? "",
+          socialLinks: Array.isArray(data.socialLinks) ? data.socialLinks : [],
         });
       })
       .catch((err) => {
@@ -210,8 +216,19 @@ export default function SettingsPage() {
       payload.discoverCategoryId =
         form.discoverCategoryId === "" ? null : Number(form.discoverCategoryId);
       payload.discoverButtonLabel = form.discoverButtonLabel.trim() || null;
+      payload.facebookUrl = form.facebookUrl.trim() || null;
+      payload.instagramUrl = form.instagramUrl.trim() || null;
+      payload.socialLinks = form.socialLinks
+        .map((s) => ({ label: s.label.trim(), url: s.url.trim() }))
+        .filter((s) => s.label || s.url);
 
-      await updateSettings(payload);
+      const saved = await updateSettings(payload);
+      setForm((f) => ({
+        ...f,
+        facebookUrl: saved.facebookUrl ?? "",
+        instagramUrl: saved.instagramUrl ?? "",
+        socialLinks: Array.isArray(saved.socialLinks) ? saved.socialLinks : [],
+      }));
       toast({
         title: "Settings Saved",
         description: "Local café settings updated successfully.",
@@ -489,6 +506,122 @@ export default function SettingsPage() {
               />
             </div>
           </div>
+        </div>
+
+        <div className="space-y-4 rounded-xl border border-border bg-[#FBF9F5] p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Share2 size={15} className="text-primary" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Social Media Links (Promotion Card)
+                </h3>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Shown on the back of the customer Promotion card with clickable links.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="bg-white shrink-0"
+              disabled={form.socialLinks.length >= 6}
+              onClick={() =>
+                setForm((f) => ({
+                  ...f,
+                  socialLinks: [...f.socialLinks, { label: "", url: "" }],
+                }))
+              }
+            >
+              <Plus size={13} className="mr-1" /> Add Other Link
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="facebookUrl" className="text-xs">
+                Facebook URL
+              </Label>
+              <Input
+                id="facebookUrl"
+                value={form.facebookUrl}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, facebookUrl: e.target.value }))
+                }
+                placeholder="https://facebook.com/kusumkunja"
+                className="bg-white"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="instagramUrl" className="text-xs">
+                Instagram URL
+              </Label>
+              <Input
+                id="instagramUrl"
+                value={form.instagramUrl}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, instagramUrl: e.target.value }))
+                }
+                placeholder="https://instagram.com/kusumkunja"
+                className="bg-white"
+              />
+            </div>
+          </div>
+
+          {form.socialLinks.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <Label className="text-xs text-muted-foreground">
+                Other Social Media / Links
+              </Label>
+              {form.socialLinks.map((item, idx) => (
+                <div key={idx} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <Input
+                    value={item.label}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        socialLinks: f.socialLinks.map((s, i) =>
+                          i === idx ? { ...s, label: e.target.value } : s
+                        ),
+                      }))
+                    }
+                    placeholder="Platform (e.g. YouTube, Google Maps)"
+                    maxLength={32}
+                    className="bg-white sm:w-48"
+                  />
+                  <Input
+                    value={item.url}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        socialLinks: f.socialLinks.map((s, i) =>
+                          i === idx ? { ...s, url: e.target.value } : s
+                        ),
+                      }))
+                    }
+                    placeholder="https://..."
+                    className="bg-white flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Remove social link"
+                    className="bg-white shrink-0"
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        socialLinks: f.socialLinks.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    <Trash2 size={14} className="text-destructive" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <ImageField

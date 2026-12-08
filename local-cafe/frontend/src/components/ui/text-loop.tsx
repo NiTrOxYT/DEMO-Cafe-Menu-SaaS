@@ -315,6 +315,8 @@ export const TextLoop: React.FC<TextLoopProps> = ({
     let velocity = 0;
     let center = { x: 0, y: 0 };
     let running = false;
+    const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    let accum = 0;
 
     const tick = (_: number, deltaMs: number) => {
       if (dragging) return;
@@ -328,6 +330,11 @@ export const TextLoop: React.FC<TextLoopProps> = ({
       const v = base * hover.scale + fling + boost;
       if (Math.abs(v) < 0.01) return;
       travel += v * dt;
+      if (isCoarsePointer) {
+        accum += dt;
+        if (accum < 1 / 30) return;
+        accum = 0;
+      }
       apply();
     };
 

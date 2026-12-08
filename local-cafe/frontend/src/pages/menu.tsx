@@ -1670,13 +1670,12 @@ export default function MenuPage() {
       if (gateStatus !== "granted" || showOpeningLoader) return;
       const rafId = requestAnimationFrame(() => {
         setupBatchReveal(".menu-food-card", {
-          y: 14,
-          duration: 0.34,
-          stagger: 0.035,
+          y: 12,
+          duration: 0.28,
+          stagger: 0.025,
           batchMax: 6,
-          start: "top 95%",
+          start: "top 96%",
         });
-        ScrollTrigger.refresh();
       });
       return () => cancelAnimationFrame(rafId);
     },
@@ -1771,26 +1770,19 @@ export default function MenuPage() {
     (hasTable && ["needs_party_size", "needs_join_code", "full", "finished"].includes(sessionStatus)),
   );
 
+  // Prevent background page scroll cleanly without position:fixed full-page layout thrash
   useEffect(() => {
     if (!hasAnyOverlayOpen) return;
-    const scrollY = window.scrollY;
     const prevOverflow = document.body.style.overflow;
-    const prevPosition = document.body.style.position;
-    const prevTop = document.body.style.top;
-    const prevWidth = document.body.style.width;
+    const prevOverscroll = document.body.style.overscrollBehavior;
     const prevHtmlOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollY}px`;
-    document.body.style.width = "100%";
+    document.body.style.overscrollBehavior = "none";
     return () => {
       document.documentElement.style.overflow = prevHtmlOverflow;
       document.body.style.overflow = prevOverflow;
-      document.body.style.position = prevPosition;
-      document.body.style.top = prevTop;
-      document.body.style.width = prevWidth;
-      window.scrollTo(0, scrollY);
+      document.body.style.overscrollBehavior = prevOverscroll;
     };
   }, [hasAnyOverlayOpen]);
 
@@ -1964,30 +1956,38 @@ export default function MenuPage() {
             {/* ==================================================== */}
             {/* 2. HERO BANNER SECTION                               */}
             {/* ==================================================== */}
-            <section className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_12px_32px_-12px_rgba(41,35,31,0.16)] min-h-[325px] sm:min-h-[370px] md:min-h-[415px] flex flex-col justify-between">
-              {/* Animated React Bits Grainient Background */}
+            <section
+              className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_12px_32px_-12px_rgba(41,35,31,0.16)] min-h-[325px] sm:min-h-[370px] md:min-h-[415px] flex flex-col justify-between"
+              style={{
+                background:
+                  "linear-gradient(128deg, #F8F4EB 0%, #EFE1CA 40%, #E1C198 76%, #C8955E 100%)",
+              }}
+            >
+              {/* Animated React Bits Grainient Background (desktop only to keep mobile scrolling silky 60fps) */}
               <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                <Grainient
-                  colors={["#F8F4EB", "#EFE1CA", "#E1C198", "#C8955E", "#8A5A3C"]}
-                  type="linear"
-                  angle={128}
-                  bands={1.4}
-                  speed={0.42}
-                  flow={0.8}
-                  scale={1.05}
-                  softness={0.95}
-                  silk={0.45}
-                  grainAmount={0.04}
-                  grainSize={1.25}
-                  grainAnimated={false}
-                  contrast={0.95}
-                  saturation={0.95}
-                  interactive={false}
-                  clickSwirl={false}
-                  dpr={1}
-                  paused={hasAnyOverlayOpen}
-                  className="w-full h-full"
-                />
+                <div className="hidden md:block w-full h-full">
+                  <Grainient
+                    colors={["#F8F4EB", "#EFE1CA", "#E1C198", "#C8955E", "#8A5A3C"]}
+                    type="linear"
+                    angle={128}
+                    bands={1.4}
+                    speed={0.38}
+                    flow={0.75}
+                    scale={1.05}
+                    softness={0.95}
+                    silk={0.45}
+                    grainAmount={0.04}
+                    grainSize={1.25}
+                    grainAnimated={false}
+                    contrast={0.95}
+                    saturation={0.95}
+                    interactive={false}
+                    clickSwirl={false}
+                    dpr={1}
+                    paused={hasAnyOverlayOpen}
+                    className="w-full h-full"
+                  />
+                </div>
                 {/* Soft editorial gradient scrim on left for sharp typography contrast */}
                 <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/88 via-[#F8F5EF]/48 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#191410]/16 via-transparent to-transparent" />
@@ -2017,7 +2017,7 @@ export default function MenuPage() {
                     {/* Mobile Animated Café Seal */}
                     <div className="menu-hero-stagger sm:hidden relative w-16 h-16 shrink-0">
                       <div
-                        className="pointer-events-none absolute -inset-1.5 rounded-full border border-dashed border-[#8E6314]/40 motion-safe:animate-[spin_32s_linear_infinite]"
+                        className="pointer-events-none absolute -inset-1.5 rounded-full border border-dashed border-[#8E6314]/40"
                         aria-hidden="true"
                       />
                       <GlareHover
@@ -2031,7 +2031,7 @@ export default function MenuPage() {
                         glareSize={42}
                         variant="sheen"
                         mode="loop"
-                        interval={3600}
+                        interval={3.8}
                         rimGlint
                         className="shadow-[0_10px_22px_-8px_rgba(41,35,31,0.35)]"
                       >
@@ -2073,7 +2073,7 @@ export default function MenuPage() {
                 <div className="menu-hero-stagger hidden sm:flex flex-col items-center gap-2.5 shrink-0 pr-2 md:pr-4">
                   <div className="relative w-32 h-32 md:w-40 md:h-40">
                     <div
-                      className="pointer-events-none absolute -inset-2.5 rounded-full border border-dashed border-[#8E6314]/45 motion-safe:animate-[spin_32s_linear_infinite]"
+                      className="pointer-events-none absolute -inset-2.5 rounded-full border border-dashed border-[#8E6314]/45 md:motion-safe:animate-[spin_32s_linear_infinite]"
                       aria-hidden="true"
                     />
                     <div
@@ -2091,7 +2091,7 @@ export default function MenuPage() {
                       glareSize={40}
                       variant="sheen"
                       mode="loop"
-                      interval={3600}
+                      interval={3.8}
                       rimGlint
                       className="shadow-[0_18px_38px_-12px_rgba(41,35,31,0.42)]"
                     >
@@ -2809,7 +2809,7 @@ export default function MenuPage() {
           {/* Item Detail Modal */}
           {selectedItem && (
             <div
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs overscroll-contain touch-none"
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#191410]/55 overscroll-contain touch-none"
               onClick={() => setSelectedItem(null)}
             >
               <div
@@ -3231,11 +3231,11 @@ export default function MenuPage() {
           {/* ==================================================== */}
           {showLocations && (
             <div
-              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#191410]/60 transition-opacity duration-200"
               onClick={() => setShowLocations(false)}
             >
               <div
-                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Header */}
@@ -3337,11 +3337,11 @@ export default function MenuPage() {
           {/* ==================================================== */}
           {showActiveOrderModal && (
             <div
-              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#191410]/60 transition-opacity duration-200"
               onClick={() => setShowActiveOrderModal(false)}
             >
               <div
-                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Header */}
@@ -3568,7 +3568,7 @@ export default function MenuPage() {
           {/* ==================================================== */}
           {showNoTableModal && (
             <div
-              className="fixed inset-0 z-[170] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]"
+              className="fixed inset-0 z-[170] overflow-y-auto overscroll-contain bg-[#191410]/60 p-4 flex items-center justify-center min-h-[100dvh]"
               onClick={() => setShowNoTableModal(false)}
             >
               <div
@@ -3662,7 +3662,7 @@ export default function MenuPage() {
           {/* 1. PARTY SIZE SELECTION (FIRST GUEST SCAN FLOW)      */}
           {/* ==================================================== */}
           {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_party_size" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/65 p-4 flex items-center justify-center min-h-[100dvh]">
               <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
                 <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-2xl shadow-xs">
                   ☕
@@ -3732,7 +3732,7 @@ export default function MenuPage() {
           {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
           {/* ==================================================== */}
           {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_join_code" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/50 backdrop-blur-[2px] p-4 flex items-center justify-center min-h-[100dvh]">
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/60 p-4 flex items-center justify-center min-h-[100dvh]">
               <div
                 role="dialog"
                 aria-modal="true"
@@ -3822,7 +3822,7 @@ export default function MenuPage() {
           {/* 2. TABLE SESSION FULL REJECTION OVERLAY              */}
           {/* ==================================================== */}
           {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "full" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/65 p-4 flex items-center justify-center min-h-[100dvh]">
               <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-rose-200 shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
                 <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center mx-auto text-rose-500 shadow-xs">
                   <Users size={28} />
@@ -3872,7 +3872,7 @@ export default function MenuPage() {
           {/* 3. TABLE SESSION FINISHED OVERLAY                    */}
           {/* ==================================================== */}
           {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "finished" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-black/60 backdrop-blur-sm p-4 flex items-center justify-center min-h-[100dvh]">
+            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/65 p-4 flex items-center justify-center min-h-[100dvh]">
               <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in duration-200">
                 <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-[#8E6314] shadow-xs">
                   <CheckCircle size={28} />
@@ -3912,12 +3912,12 @@ export default function MenuPage() {
           {showBillModal && (
             <div
               id="receipt-print-overlay"
-              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
+              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#191410]/60 transition-opacity duration-200"
               onClick={() => setShowBillModal(false)}
             >
               <div
                 id="receipt-print-root"
-                className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 space-y-4 font-mono text-xs transform transition-all duration-200"
+                className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-6 space-y-4 font-mono text-xs"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Receipt Top Header */}

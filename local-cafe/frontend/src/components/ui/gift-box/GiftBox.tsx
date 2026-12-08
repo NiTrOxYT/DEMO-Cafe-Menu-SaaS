@@ -73,7 +73,8 @@ const GiftBox = forwardRef<GiftBoxHandle, GiftBoxProps>(
       const content = contentRef.current;
       if (!host || !content) return undefined;
       const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      const isCompact = window.innerWidth < 768;
+      const pixelRatio = isCompact ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       let gift: any = null;
       let opening: any = null;
       const canvas = document.createElement('canvas');
@@ -240,8 +241,13 @@ const GiftBox = forwardRef<GiftBoxHandle, GiftBoxProps>(
           .then(() => {
             if (!engine.current) return;
             opening.renderIdle(idleTime);
-            callbacks.current.onReady?.();
-            start();
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                if (!engine.current) return;
+                callbacks.current.onReady?.();
+                start();
+              });
+            });
           });
       } else {
         callbacks.current.onReady?.();

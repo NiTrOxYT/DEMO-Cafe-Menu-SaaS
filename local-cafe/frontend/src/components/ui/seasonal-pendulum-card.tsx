@@ -600,11 +600,10 @@ export function SeasonalPendulumCard({
       {/* Swinging Dish Charm */}
       <div
         ref={boxRef}
-        className="absolute left-0 top-0 z-[5] pointer-events-auto"
+        className="absolute left-0 top-0 z-[5] pointer-events-auto will-change-transform"
         style={{
           width: charmSize,
           height: charmSize,
-          filter: "drop-shadow(6px 10px 8px rgba(0,0,0,0.34))",
         }}
       >
         <button
@@ -616,7 +615,7 @@ export function SeasonalPendulumCard({
           onPointerUp={onCharmUp}
           onPointerCancel={onCharmUp}
           onKeyDown={onCharmKey}
-          className="relative block h-full w-full rounded-full border-2 border-[#E8BA60] bg-[#FFFDF9] p-0.5 cursor-grab active:cursor-grabbing touch-none origin-top focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E8BA60]"
+          className="relative block h-full w-full rounded-full border-2 border-[#E8BA60] bg-[#FFFDF9] p-0.5 shadow-[0_10px_18px_-4px_rgba(0,0,0,0.38)] cursor-grab active:cursor-grabbing touch-none origin-top focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E8BA60]"
         >
           <img
             src={charmImage}

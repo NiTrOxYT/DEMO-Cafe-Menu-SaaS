@@ -131,7 +131,7 @@ export function OrderPlacedOverlay({
       {/* Backdrop */}
       <div
         onClick={onClose}
-        className="op-backdrop absolute inset-0 bg-[#1C1612]/70 backdrop-blur-xs"
+        className="op-backdrop absolute inset-0 bg-[#1C1612]/72"
       />
 
       {/* Center Confirmation Card */}

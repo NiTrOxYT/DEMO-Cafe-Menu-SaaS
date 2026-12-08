@@ -102,33 +102,6 @@ const paperTexture = () => {
   return texture;
 };
 
-const studioEnvironment = () => {
-  const env = new THREE.Scene();
-  const sky = new THREE.SphereGeometry(10, 16, 8);
-  const colors: any = [];
-  const p = sky.attributes.position;
-  for (let i = 0; i < p.count; i += 1) {
-    const y = p.getY(i) / 10;
-    const v = y > 0 ? 0.42 + 0.3 * y : 0.42 + 0.28 * y;
-    colors.push(v, v, v * 1.02);
-  }
-  sky.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  env.add(new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  const panel = (w: any, h: any, intensity: any, position: any, color: any = '#ffffff') => {
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide })
-    );
-    mesh.position.copy(position);
-    mesh.lookAt(0, 0, 0);
-    env.add(mesh);
-  };
-  panel(6, 4, 3.2, new THREE.Vector3(-4, 6, 4));
-  panel(2, 7, 2.2, new THREE.Vector3(6, 2, -3), '#efe6ff');
-  panel(7, 2, 1.1, new THREE.Vector3(0, 1, 7));
-  return env;
-};
-
 const shadowTexture = () => {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -650,41 +623,28 @@ export const createGiftScene = ({
   const paperParams = {
     color: look.paper,
     roughness: look.paperRough,
-    metalness: 0,
-    sheen: look.paperSheen,
-    sheenColor: new THREE.Color(look.paperSheenColor || '#ffffff'),
-    sheenRoughness: 0.8,
-    clearcoat: look.paperCoat,
-    clearcoatRoughness: theme === 'light' ? 0.34 : 0.6,
+    metalness: 0.04,
     normalMap: paperNormal,
     normalScale: new THREE.Vector2(0.1, 0.1)
   };
-  const bodyPaper = new THREE.MeshPhysicalMaterial(paperParams);
-  const lidPaper = new THREE.MeshPhysicalMaterial(paperParams);
+  const bodyPaper = new THREE.MeshStandardMaterial(paperParams);
+  const lidPaper = new THREE.MeshStandardMaterial(paperParams);
   paperShader(bodyPaper, { body: true });
   paperShader(lidPaper, { body: false });
 
-  const ribbonMat = new THREE.MeshPhysicalMaterial({
+  const ribbonMat = new THREE.MeshStandardMaterial({
     color: look.ribbon,
     vertexColors: true,
-    roughness: 0.42,
-    metalness: 0,
-    specularIntensity: 0.55,
-    sheen: look.ribbonSheenAmount ?? 0.6,
-    sheenColor: new THREE.Color(look.ribbonSheen),
-    sheenRoughness: 0.5
+    roughness: 0.34,
+    metalness: 0.12
   });
 
   const body = new THREE.Mesh(openBoxGeometry(BOX.w, BOX.h, BODY_R, 0.026), bodyPaper);
-  body.receiveShadow = true;
-  body.castShadow = true;
   gift.add(body);
   const lid = new THREE.Group();
   lid.position.y = LID_CENTER;
   gift.add(lid);
-  const lidMesh = new THREE.Mesh(new RoundedBoxGeometry(BOX.lidW, BOX.lidH, BOX.lidW, 4, LID_R), lidPaper);
-  lidMesh.castShadow = true;
-  lidMesh.receiveShadow = true;
+  const lidMesh = new THREE.Mesh(new RoundedBoxGeometry(BOX.lidW, BOX.lidH, BOX.lidW, 3, LID_R), lidPaper);
   lid.add(lidMesh);
   const lidAnchor = new THREE.Group();
   lidAnchor.position.y = -LID_CENTER;
@@ -706,10 +666,6 @@ export const createGiftScene = ({
     const wallMeshArm = new THREE.Mesh(wallGeometry, ribbonMat);
     const group = new THREE.Group();
     gift.add(group);
-    [lidMeshArm, wallMeshArm].forEach((m: any) => {
-      m.castShadow = true;
-      m.receiveShadow = true;
-    });
     group.add(wallMeshArm);
     lidAnchor.add(lidMeshArm);
     return { j, rest, group, lidGeometry, wallGeometry, lidMesh: lidMeshArm, wallMesh: wallMeshArm };
@@ -729,8 +685,6 @@ export const createGiftScene = ({
       return (1 - 0.42 * inner) * (0.62 + 0.38 * s.pinch);
     };
     const mesh = new THREE.Mesh(ribbonGeometry(samples, 0.158, { closed: true, ao }), ribbonMat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
     bowSpin.add(mesh);
     return mesh;
   });
@@ -738,8 +692,6 @@ export const createGiftScene = ({
     ribbonGeometry(knotSamples(), 0.13, { closed: true, ao: (p: any, n: any) => 1 - 0.35 * Math.max(0, -n.y) }),
     ribbonMat
   );
-  knot.castShadow = true;
-  knot.receiveShadow = true;
   bowSpin.add(knot);
   const tails: any = [];
 
@@ -769,19 +721,10 @@ export const createGiftScene = ({
   const sparks = makeSparks(look);
   root.add(sparks);
 
+  const hemi = new THREE.HemisphereLight('#fffdf8', '#5c412d', 1.15);
+  scene.add(hemi);
   const key = new THREE.DirectionalLight('#ffffff', look.key);
   key.position.set(-3.3, 3.6, 1.5);
-  key.castShadow = true;
-  key.shadow.mapSize.set(512, 512);
-  key.shadow.camera.left = -1;
-  key.shadow.camera.right = 1;
-  key.shadow.camera.top = 1;
-  key.shadow.camera.bottom = -1;
-  key.shadow.camera.near = 2;
-  key.shadow.camera.far = 7;
-  key.shadow.bias = -0.0004;
-  key.shadow.normalBias = 0.01;
-  key.shadow.radius = 2.5;
   scene.add(key);
   const rim = new THREE.DirectionalLight(look.rimColor, look.rim);
   rim.position.set(2.6, 1.4, -2.4);
@@ -888,31 +831,21 @@ export const createGiftScene = ({
   };
 
   let renderer: any = null;
-  let pmrem: any = null;
   const attach = (canvas: any) => {
     renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
       antialias: true,
       premultipliedAlpha: true,
-      preserveDrawingBuffer: false
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(pixelRatio);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = look.exposure;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = studioEnvironment();
-    scene.environment = pmrem.fromScene(envScene, 0.035).texture;
-    scene.environmentIntensity = look.env;
-    pmrem.dispose();
-    envScene.traverse((obj: any) => {
-      obj.geometry?.dispose?.();
-      obj.material?.dispose?.();
-    });
+    renderer.shadowMap.enabled = false;
     return renderer;
   };
 
@@ -931,7 +864,7 @@ export const createGiftScene = ({
 
   idle(0);
 
-  const tilePaper = new THREE.MeshPhysicalMaterial(paperParams);
+  const tilePaper = new THREE.MeshStandardMaterial(paperParams);
 
   return {
     seam,

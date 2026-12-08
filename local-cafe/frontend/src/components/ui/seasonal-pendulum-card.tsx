@@ -16,6 +16,7 @@ export interface SeasonalPendulumCardProps {
   onAction: () => void;
   charmImage: string;
   autoplay?: boolean;
+  paused?: boolean;
   className?: string;
 }
 
@@ -178,6 +179,7 @@ export function SeasonalPendulumCard({
   onAction,
   charmImage,
   autoplay = true,
+  paused = false,
   className = "",
 }: SeasonalPendulumCardProps) {
   const rootRef = React.useRef<HTMLElement>(null);
@@ -205,9 +207,11 @@ export function SeasonalPendulumCard({
     t0: 0,
     reduced: false,
     autoplay,
+    paused,
     hover: null as null | [number, number, number],
   });
   live.current.autoplay = autoplay;
+  live.current.paused = paused;
 
   const geo = React.useCallback((w: number, h: number, reduced: boolean) => {
     const base = Math.max(1.05 * h, Math.min(1.9 * h, 0.92 * w));
@@ -282,10 +286,31 @@ export function SeasonalPendulumCard({
     st.t0 = last;
     let acc = 0;
     let visible = true;
+    const stopLoop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const startLoop = () => {
+      if (!raf && visible && !document.hidden && !st.paused) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    };
+
     const io = new IntersectionObserver((es) => {
       visible = es[0] ? es[0].isIntersecting : true;
+      if (visible) startLoop();
+      else stopLoop();
     });
     io.observe(el);
+
+    const onVisibility = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     if (st.reduced) {
       st.s.a1 = 0;
@@ -293,13 +318,17 @@ export function SeasonalPendulumCard({
     }
 
     const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
+      raf = 0;
+      if (!visible || document.hidden || st.paused) return;
       const dtw = Math.min(0.05, (now - last) / 1000);
       last = now;
       const w = st.w;
       const h = st.h;
       const f = st.fit;
-      if (!w || !h || !f || !visible) return;
+      if (!w || !h || !f) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const { L, p, charm: cs } = geo(w, h, st.reduced);
       const s = st.s;
       const t = (now - st.t0) / 1000;
@@ -381,14 +410,18 @@ export function SeasonalPendulumCard({
         box.style.transform = `translate(${(rx - cs / 2).toFixed(2)}px,${(ry - cs * 0.1).toFixed(2)}px)`;
         ch.style.transform = `rotate(${(-s.a2).toFixed(5)}rad)`;
       }
+      if (visible && !document.hidden && !st.paused) {
+        raf = requestAnimationFrame(frame);
+      }
     };
-    raf = requestAnimationFrame(frame);
+    startLoop();
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop();
       io.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       mq.removeEventListener("change", onMq);
     };
-  }, [geo]);
+  }, [geo, paused]);
 
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const r = rootRef.current!.getBoundingClientRect();

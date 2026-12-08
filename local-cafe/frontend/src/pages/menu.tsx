@@ -36,6 +36,7 @@ import Grainient from "@/components/ui/grainient";
 import GlareHover from "@/components/ui/glare-hover";
 
 const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
+const OffersGiftOverlay = lazy(() => import("@/components/OffersGiftOverlay"));
 import {
   joinOrderRoom,
   joinSessionRoom,
@@ -1067,11 +1068,12 @@ export default function MenuPage() {
     fetchOffers();
   }, [fetchOffers]);
 
-  // Idle-prewarm Promotion chunk, canvas artwork, and paused WebGL scene so tab switching is instant
+  // Idle-prewarm Promotion & Offers JS chunks and offscreen artwork without holding idle WebGL contexts
   useEffect(() => {
     if (promotionPrewarmed) return;
     let cancelled = false;
     const warm = () => {
+      import("@/components/OffersGiftOverlay").catch(() => {});
       import("@/components/PromotionCardView")
         .then((mod) =>
           mod.warmPromotionAssets({
@@ -1970,16 +1972,20 @@ export default function MenuPage() {
                   type="linear"
                   angle={128}
                   bands={1.4}
-                  speed={0.55}
-                  flow={0.85}
+                  speed={0.42}
+                  flow={0.8}
                   scale={1.05}
                   softness={0.95}
                   silk={0.45}
-                  grainAmount={0.045}
+                  grainAmount={0.04}
                   grainSize={1.25}
+                  grainAnimated={false}
                   contrast={0.95}
                   saturation={0.95}
-                  stir={0.85}
+                  interactive={false}
+                  clickSwirl={false}
+                  dpr={1}
+                  paused={hasAnyOverlayOpen}
                   className="w-full h-full"
                 />
                 {/* Soft editorial gradient scrim on left for sharp typography contrast */}
@@ -2124,6 +2130,7 @@ export default function MenuPage() {
                     edgeFade={0}
                     draggable
                     pauseOnHover
+                    paused={hasAnyOverlayOpen}
                     className="font-sans"
                   />
                 </div>
@@ -2392,6 +2399,7 @@ export default function MenuPage() {
                     <SeasonalPendulumCard
                       charmImage={DEFAULT_SEASONAL_DISH}
                       ctaLabel={settings?.discoverButtonLabel?.trim() || "Fine, Show Me"}
+                      paused={hasAnyOverlayOpen}
                       onAction={() => {
                         const targetCategory =
                           (settings?.discoverCategoryId
@@ -2975,19 +2983,20 @@ export default function MenuPage() {
           )}
 
           {/* ==================================================== */}
-          {/* OFFERS & DEALS MODAL                                 */}
+          {/* OFFERS & DEALS MODAL (Slide-up 3D GiftBox Reveal)    */}
           {/* ==================================================== */}
           {showOffers && (
-            <div
-              className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
-              onClick={() => {
-                setShowOffers(false);
-                setActiveNav("home");
-              }}
+            <Suspense
+              fallback={
+                <div className="fixed inset-0 z-[100] bg-[#191410]/72" />
+              }
             >
-              <div
-                className="w-full max-w-md max-h-[85vh] overflow-y-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-6 space-y-4 transform transition-all duration-200"
-                onClick={(e) => e.stopPropagation()}
+              <OffersGiftOverlay
+                open={showOffers}
+                onClose={() => {
+                  setShowOffers(false);
+                  setActiveNav("home");
+                }}
               >
                 {/* Header */}
                 <div className="flex items-center justify-between pb-3 border-b border-[#E5DDD1]">
@@ -3174,33 +3183,31 @@ export default function MenuPage() {
                       setShowOffers(false);
                       setActiveNav("home");
                     }}
-                    className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press"
+                    className="w-full py-3 rounded-full bg-[#29231F] text-white font-medium text-xs hover:bg-black transition-colors btn-smooth-press cursor-pointer"
                   >
                     Close Offers
                   </button>
                 </div>
-              </div>
-            </div>
+              </OffersGiftOverlay>
+            </Suspense>
           )}
 
           {/* ==================================================== */}
           {/* KUSUM KUNJA PROMOTION CARD FULL PAGE                 */}
           {/* ==================================================== */}
-          {(showPromotion || promotionPrewarmed) && (
+          {showPromotion && (
             <Suspense
               fallback={
-                showPromotion ? (
-                  <div
-                    className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-2.5 pb-[calc(76px+env(safe-area-inset-bottom))] text-[#766B61]"
-                    style={{
-                      background:
-                        "radial-gradient(circle at 50% 42%, #FFFDF9 0%, #F8F5EF 58%, #EFE7DA 100%)",
-                    }}
-                  >
-                    <Sparkles size={26} className="text-[#8E6314] animate-pulse" />
-                    <p className="text-xs font-medium text-[#29231F]">Loading Promotion…</p>
-                  </div>
-                ) : null
+                <div
+                  className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-2.5 pb-[calc(76px+env(safe-area-inset-bottom))] text-[#766B61]"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 50% 42%, #FFFDF9 0%, #F8F5EF 58%, #EFE7DA 100%)",
+                  }}
+                >
+                  <Sparkles size={26} className="text-[#8E6314] animate-pulse" />
+                  <p className="text-xs font-medium text-[#29231F]">Loading Promotion…</p>
+                </div>
               }
             >
               <PromotionCardView

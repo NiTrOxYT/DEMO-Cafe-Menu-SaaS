@@ -25,6 +25,7 @@ export interface GrainientProps extends Omit<HTMLAttributes<HTMLDivElement>, 'st
   clickSwirl?: boolean;
   intro?: boolean;
   lightMode?: boolean;
+  paused?: boolean;
   dpr?: number;
   style?: CSSProperties;
 }
@@ -50,6 +51,7 @@ type Settings = {
   clickSwirl: boolean;
   intro: boolean;
   lightMode: boolean;
+  paused: boolean;
   dpr?: number;
 };
 
@@ -329,6 +331,7 @@ const Grainient = ({
   clickSwirl = true,
   intro = true,
   lightMode = false,
+  paused = false,
   dpr,
   className = '',
   style,
@@ -359,6 +362,7 @@ const Grainient = ({
     clickSwirl,
     intro,
     lightMode,
+    paused,
     dpr
   };
   const settingsRef = useRef(settings);
@@ -569,8 +573,8 @@ const Grainient = ({
 
     const frame = (now: number) => {
       raf = 0;
-      if (!visible || document.hidden) return;
       const s = settingsRef.current;
+      if (!visible || document.hidden || s.paused) return;
       const dt = last ? clamp((now - last) / 1000, 0.001, 0.05) : 1 / 60;
       last = now;
       if (!reduce) time += dt * s.speed * 0.16;
@@ -589,7 +593,9 @@ const Grainient = ({
     };
 
     function wake() {
-      if (!raf && visible && !document.hidden) raf = requestAnimationFrame(frame);
+      if (!raf && visible && !document.hidden && !settingsRef.current.paused) {
+        raf = requestAnimationFrame(frame);
+      }
     }
 
     const locate = (event: PointerEvent) => {
@@ -644,9 +650,12 @@ const Grainient = ({
       }
     });
     intersection.observe(container);
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onPointerLeave);
+    const listenPointer = interactive || clickSwirl;
+    if (listenPointer) {
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerdown', onPointerDown, { passive: true });
+      document.documentElement.addEventListener('pointerleave', onPointerLeave);
+    }
     document.addEventListener('visibilitychange', onVisibility);
     resize();
     wakeRef.current = wake;
@@ -656,9 +665,11 @@ const Grainient = ({
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerdown', onPointerDown);
-      document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      if (listenPointer) {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerdown', onPointerDown);
+        document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      }
       document.removeEventListener('visibilitychange', onVisibility);
       gl.deleteTexture(target);
       gl.deleteFramebuffer(buffer);

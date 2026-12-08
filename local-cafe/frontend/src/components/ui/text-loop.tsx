@@ -34,6 +34,7 @@ export interface TextLoopProps {
   scrollBoost?: number;
   outline?: boolean;
   outlineWidth?: number;
+  paused?: boolean;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -167,6 +168,7 @@ export const TextLoop: React.FC<TextLoopProps> = ({
   scrollBoost = 0,
   outline = false,
   outlineWidth = 1.5,
+  paused = false,
   className = '',
   style = {},
 }) => {
@@ -330,7 +332,7 @@ export const TextLoop: React.FC<TextLoopProps> = ({
     };
 
     const start = () => {
-      if (running || reduced) return;
+      if (running || reduced || paused) return;
       running = true;
       gsap.ticker.add(tick);
     };
@@ -435,7 +437,8 @@ export const TextLoop: React.FC<TextLoopProps> = ({
             else stop();
           })
         : null;
-    if (observer) observer.observe(root);
+    if (paused) stop();
+    else if (observer) observer.observe(root);
     else start();
 
     return () => {
@@ -464,6 +467,7 @@ export const TextLoop: React.FC<TextLoopProps> = ({
     mainAngle,
     curviness,
     ribbonWidth,
+    paused,
   ]);
 
   const loopText = unit.repeat(metrics.reps);

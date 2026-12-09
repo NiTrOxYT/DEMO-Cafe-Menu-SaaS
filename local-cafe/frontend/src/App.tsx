@@ -100,6 +100,8 @@ function Router() {
       <Suspense fallback={<RouteLoadingFallback />}>
       <Switch>
       <Route path="/" component={Menu} />
+      <Route path="/pickup" component={Menu} />
+      <Route path="/order-pickup" component={Menu} />
       <Route path="/qr-menu" component={Menu} />
       <Route path="/offers" component={Menu} />
       <Route path="/locations" component={Menu} />

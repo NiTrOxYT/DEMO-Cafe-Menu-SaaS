@@ -94,6 +94,7 @@ export interface Order {
   table_number?: string;
   customer_name?: string;
   customer_phone?: string;
+  pickup_time?: string | null;
   subtotal: number;
   discount?: number;
   promo_code?: string | null;
@@ -515,6 +516,10 @@ export async function createOrder(
   data: {
     tableNumber: string | number;
     tableId?: number;
+    orderType?: "dine_in" | "pickup";
+    customerName?: string;
+    customerPhone?: string;
+    pickupTime?: string;
     items: Array<{ menuItemId?: number; name: string; quantity: number; price: number }>;
     notes?: string;
     subtotal?: number;

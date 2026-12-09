@@ -905,6 +905,7 @@ export default function OrdersPage() {
           order.guest_name,
           order.customer_name,
           order.customer_phone,
+          order.pickup_time,
           ...(order.order_items ?? []).map((item) => item.item_name),
         ].join(" ").toLowerCase();
         if (!searchable.includes(normalizedSearch)) return false;
@@ -1899,12 +1900,28 @@ export default function OrdersPage() {
                             </div>
 
                             {/* Guest identifier & submission time */}
-                            <div className="flex items-center justify-between text-xs text-[#5E544B] tabular-nums">
-                              <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
-                                <Users size={11} />
-                                {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
-                              </span>
-                              <span className="flex flex-col items-end leading-tight text-[11px]">
+                            <div className="flex items-center justify-between gap-2 text-xs text-[#5E544B] tabular-nums">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
+                                  <Users size={11} />
+                                  {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
+                                </span>
+                                {order.customer_phone && (
+                                  <a
+                                    href={`tel:${order.customer_phone}`}
+                                    className="inline-flex items-center gap-1 font-mono font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 text-[11px]"
+                                  >
+                                    {order.customer_phone}
+                                  </a>
+                                )}
+                                {order.pickup_time && (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[11px]">
+                                    <Clock size={10} />
+                                    Pickup: {order.pickup_time}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="flex flex-col items-end leading-tight text-[11px] shrink-0">
                                 <span>{formatOrderDate(order.created_at)}</span>
                                 <span>{formatOrderTime(order.created_at)}</span>
                               </span>

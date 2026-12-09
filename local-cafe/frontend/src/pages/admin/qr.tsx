@@ -827,12 +827,16 @@ export default function QRPage() {
     localStorage.setItem(QR_THEME_KEY, newTheme);
   };
 
+  const [pickupCopied, setPickupCopied] = useState(false);
+
   const getMenuUrl = (table?: string) => {
     let cleanBase = publicBaseUrl.trim();
     if (!cleanBase) cleanBase = window.location.origin;
     if (!cleanBase.endsWith("/")) cleanBase += "/";
     return table ? `${cleanBase}?table=${encodeURIComponent(table)}` : cleanBase;
   };
+
+  const getPickupUrl = () => `${getMenuUrl()}pickup`;
 
   const restaurantName = settings?.restaurantName ?? "Kusum Kunja Café";
   const tagline = settings?.tagline ?? "Artisanal Roastery & Café";
@@ -1069,6 +1073,41 @@ export default function QRPage() {
             >
               Reset to Origin
             </Button>
+          </div>
+          <div className="pt-2 border-t border-border/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground">
+                Google Maps Order &amp; Pickup Link
+              </p>
+              <p className="text-[11px] font-mono text-muted-foreground truncate">
+                {getPickupUrl()}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => {
+                  navigator.clipboard?.writeText(getPickupUrl()).then(() => {
+                    setPickupCopied(true);
+                    window.setTimeout(() => setPickupCopied(false), 1800);
+                  }).catch(() => {});
+                }}
+              >
+                {pickupCopied ? <Check size={13} className="mr-1 text-emerald-600" /> : null}
+                {pickupCopied ? "Copied" : "Copy Pickup Link"}
+              </Button>
+              <a
+                href={getPickupUrl()}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 dark:text-emerald-400 hover:underline"
+              >
+                <ExternalLink size={12} /> Open
+              </a>
+            </div>
           </div>
         </div>
 

@@ -19,7 +19,7 @@ export async function enqueueOrderKotJob(
     await client.query("BEGIN");
 
     const orderRes = await client.query(
-      "SELECT id, daily_order_number, session_id, table_id, table_number, status, notes, created_at FROM orders WHERE id = $1 FOR UPDATE",
+      "SELECT id, daily_order_number, session_id, table_id, table_number, customer_name, customer_phone, pickup_time, status, notes, created_at FROM orders WHERE id = $1 FOR UPDATE",
       [orderId],
     );
     if (orderRes.rows.length === 0) {
@@ -74,10 +74,13 @@ export async function enqueueOrderKotJob(
     const kotNumber = `KOT-${String(seqRes.rows[0].seq).padStart(5, "0")}`;
     const tableNum = String(order.table_number || order.table_id || "1");
     const displayOrderNum = Number(order.daily_order_number || order.id);
-    const orderNotes =
-      order.notes && String(order.notes).trim()
-        ? [{ orderId: displayOrderNum, note: String(order.notes).trim() }]
-        : [];
+    const pickupSummary = order.pickup_time
+      ? `Pickup: ${String(order.pickup_time).trim()}${order.customer_name ? ` | ${String(order.customer_name).trim()}` : ""}${order.customer_phone ? ` (${String(order.customer_phone).trim()})` : ""}`
+      : "";
+    const combinedNote = [pickupSummary, order.notes ? String(order.notes).trim() : ""].filter(Boolean).join(" — ");
+    const orderNotes = combinedNote
+      ? [{ orderId: displayOrderNum, note: combinedNote }]
+      : [];
 
     const itemsSnapshot = unprintedRes.rows.map((r) => ({
       orderItemId: r.order_item_id,
@@ -107,7 +110,7 @@ export async function enqueueOrderKotJob(
       orderNumber: displayOrderNum,
       orderNumbers: [displayOrderNum],
       tableNumber: tableNum,
-      orderType: "DINE-IN",
+      orderType: order.pickup_time ? "PICKUP" : "DINE-IN",
       createdAt: (order.created_at ? new Date(order.created_at) : new Date()).toISOString(),
       items: itemsSnapshot,
       orderNotes,

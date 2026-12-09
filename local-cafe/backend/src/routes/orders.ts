@@ -326,6 +326,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         o.table_number,
         o.customer_name,
         o.customer_phone,
+        o.pickup_time,
         o.subtotal,
         o.discount,
         o.promo_code,
@@ -443,6 +444,7 @@ router.get("/orders/:id", async (req: Request, res: Response) => {
         o.table_number,
         o.customer_name,
         o.customer_phone,
+        o.pickup_time,
         o.subtotal,
         o.discount,
         o.promo_code,
@@ -545,6 +547,7 @@ export function computeCanonicalPayloadHash(payload: {
     price: number | string;
   }>;
   notes?: string | null;
+  pickupTime?: string | null;
   subtotal?: number | string | null;
   discount?: number | string | null;
   promoCode?: string | null;
@@ -583,6 +586,7 @@ export function computeCanonicalPayloadHash(payload: {
     tableNumber: String(payload.tableNumber || "1"),
     items: normalizedItems,
     notes: (payload.notes || "").trim(),
+    ...(payload.pickupTime ? { pickupTime: String(payload.pickupTime).trim() } : {}),
     subtotal: Number(Number(payload.subtotal || 0).toFixed(2)),
     discount: Number(Number(payload.discount || 0).toFixed(2)),
     promoCode: (payload.promoCode || "").trim().toUpperCase(),
@@ -874,6 +878,8 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       notes,
       customerName,
       customerPhone,
+      orderType,
+      pickupTime,
       subtotal,
       discount,
       promoCode,
@@ -885,10 +891,33 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       idempotencyKey: bodyIdempKey,
     } = req.body || {};
 
-    const guestToken = getGuestTokenFromRequest(
-      req,
-      tableNumber ? String(tableNumber).trim() : tableId ? String(tableId).trim() : undefined,
-    );
+    const isPickupOrder = String(orderType || "").trim().toLowerCase() === "pickup";
+    const trimmedCustomerName = typeof customerName === "string" ? customerName.trim().slice(0, 80) : "";
+    const trimmedCustomerPhone = typeof customerPhone === "string" ? customerPhone.trim().slice(0, 32) : "";
+    const trimmedPickupTime = typeof pickupTime === "string" ? pickupTime.trim().slice(0, 64) : "";
+
+    if (isPickupOrder) {
+      const phoneDigits = trimmedCustomerPhone.replace(/\D/g, "");
+      if (trimmedCustomerName.length < 2) {
+        res.status(400).json({ error: "Please enter your name for pickup." });
+        return;
+      }
+      if (phoneDigits.length < 10) {
+        res.status(400).json({ error: "Please enter a valid 10-digit phone number for pickup." });
+        return;
+      }
+      if (trimmedPickupTime.length < 2) {
+        res.status(400).json({ error: "Please select or enter a pickup time." });
+        return;
+      }
+    }
+
+    const guestToken = isPickupOrder
+      ? null
+      : getGuestTokenFromRequest(
+          req,
+          tableNumber ? String(tableNumber).trim() : tableId ? String(tableId).trim() : undefined,
+        );
     const idempotencyKey = ((req.headers["x-idempotency-key"] as string) || bodyIdempKey || "").trim();
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -909,78 +938,86 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     }
     let resolvedSessionId: number | null = null;
     let resolvedGuestMemberId: number | null = null;
-    let resolvedTableNumber = tableNumber ? String(tableNumber).trim() : (tableId ? String(tableId).trim() : null);
+    let resolvedTableNumber = isPickupOrder
+      ? "Pickup"
+      : tableNumber
+      ? String(tableNumber).trim()
+      : tableId
+      ? String(tableId).trim()
+      : null;
 
-    // If explicit sessionId is provided by Admin, allow linking directly
-    if (bodySessionId && isAdmin) {
-      const sessRes = await client.query(
-        `SELECT id, table_number, status FROM table_sessions WHERE id = $1`,
-        [Number(bodySessionId)]
-      );
-      if (sessRes.rows.length === 0) {
-        res.status(404).json({ error: "Specified table session does not exist" });
-        return;
-      }
-      if (sessRes.rows[0].status !== "active") {
-        res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
-        return;
-      }
-      resolvedSessionId = sessRes.rows[0].id;
-      resolvedTableNumber = sessRes.rows[0].table_number;
-    }
-
-    // If guest token is provided, verify active session membership and table binding
-    if (guestToken) {
-      const hash = hashGuestToken(guestToken);
-      const memberRes = await client.query(
-        `SELECT m.id, m.session_id, s.table_number, s.status
-         FROM table_session_members m
-         JOIN table_sessions s ON m.session_id = s.id
-         WHERE m.guest_token_hash = $1`,
-        [hash]
-      );
-
-      if (memberRes.rows.length === 0) {
-        res.status(401).json({ error: "Invalid guest session token" });
-        return;
+    if (!isPickupOrder) {
+      // If explicit sessionId is provided by Admin, allow linking directly
+      if (bodySessionId && isAdmin) {
+        const sessRes = await client.query(
+          `SELECT id, table_number, status FROM table_sessions WHERE id = $1`,
+          [Number(bodySessionId)]
+        );
+        if (sessRes.rows.length === 0) {
+          res.status(404).json({ error: "Specified table session does not exist" });
+          return;
+        }
+        if (sessRes.rows[0].status !== "active") {
+          res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
+          return;
+        }
+        resolvedSessionId = sessRes.rows[0].id;
+        resolvedTableNumber = sessRes.rows[0].table_number;
       }
 
-      const member = memberRes.rows[0];
-      if (member.status !== "active") {
-        res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
-        return;
-      }
-      if (resolvedTableNumber && String(member.table_number) !== String(resolvedTableNumber)) {
-        res.status(403).json({
-          error: "Your session belongs to a different table. Please switch to your own table before ordering.",
-          code: "TABLE_MISMATCH",
-        });
-        return;
-      }
+      // If guest token is provided, verify active session membership and table binding
+      if (guestToken) {
+        const hash = hashGuestToken(guestToken);
+        const memberRes = await client.query(
+          `SELECT m.id, m.session_id, s.table_number, s.status
+           FROM table_session_members m
+           JOIN table_sessions s ON m.session_id = s.id
+           WHERE m.guest_token_hash = $1`,
+          [hash]
+        );
 
-      resolvedSessionId = member.session_id;
-      resolvedGuestMemberId = member.id;
-      resolvedTableNumber = member.table_number;
-    } else if (!isAdmin && resolvedTableNumber) {
-      // Never allow outsiders without a verified guest token to piggyback onto an active table session
-      const activeSessionRes = await client.query(
-        `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
-        [resolvedTableNumber]
-      );
-      if (activeSessionRes.rows.length > 0) {
-        res.status(403).json({
-          error: `Table ${resolvedTableNumber} already has an active dining session. Enter the 4-digit Table Code from your companion's phone to join before ordering.`,
-          code: "SESSION_JOIN_REQUIRED",
-        });
-        return;
-      }
-    } else if (isAdmin && !resolvedSessionId && resolvedTableNumber) {
-      const activeSessionRes = await client.query(
-        `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
-        [resolvedTableNumber]
-      );
-      if (activeSessionRes.rows.length > 0) {
-        resolvedSessionId = activeSessionRes.rows[0].id;
+        if (memberRes.rows.length === 0) {
+          res.status(401).json({ error: "Invalid guest session token" });
+          return;
+        }
+
+        const member = memberRes.rows[0];
+        if (member.status !== "active") {
+          res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
+          return;
+        }
+        if (resolvedTableNumber && String(member.table_number) !== String(resolvedTableNumber)) {
+          res.status(403).json({
+            error: "Your session belongs to a different table. Please switch to your own table before ordering.",
+            code: "TABLE_MISMATCH",
+          });
+          return;
+        }
+
+        resolvedSessionId = member.session_id;
+        resolvedGuestMemberId = member.id;
+        resolvedTableNumber = member.table_number;
+      } else if (!isAdmin && resolvedTableNumber) {
+        // Never allow outsiders without a verified guest token to piggyback onto an active table session
+        const activeSessionRes = await client.query(
+          `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
+          [resolvedTableNumber]
+        );
+        if (activeSessionRes.rows.length > 0) {
+          res.status(403).json({
+            error: `Table ${resolvedTableNumber} already has an active dining session. Enter the 4-digit Table Code from your companion's phone to join before ordering.`,
+            code: "SESSION_JOIN_REQUIRED",
+          });
+          return;
+        }
+      } else if (isAdmin && !resolvedSessionId && resolvedTableNumber) {
+        const activeSessionRes = await client.query(
+          `SELECT id FROM table_sessions WHERE table_number = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
+          [resolvedTableNumber]
+        );
+        if (activeSessionRes.rows.length > 0) {
+          resolvedSessionId = activeSessionRes.rows[0].id;
+        }
       }
     }
 
@@ -1029,6 +1066,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       tableNumber: resolvedTableNumber,
       items,
       notes: notes || null,
+      pickupTime: isPickupOrder ? trimmedPickupTime : null,
       subtotal: calculatedSubtotal,
       discount: appliedDiscount,
       promoCode: appliedPromoCode,
@@ -1053,6 +1091,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
             o.table_number,
             o.customer_name,
             o.customer_phone,
+            o.pickup_time,
             o.subtotal,
             o.discount,
             o.promo_code,
@@ -1148,10 +1187,34 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     }
 
     const { token: plainToken, hash: tokenHash } = generateOrderAccessToken();
+    let createdPickupSession: any = null;
 
     await client.query("BEGIN");
 
-    if (resolvedSessionId) {
+    if (isPickupOrder) {
+      const existingPickups = await client.query(
+        `SELECT table_number FROM table_sessions WHERE status = 'active' AND table_number ILIKE 'Pickup%'`
+      );
+      const usedPickupLabels = new Set(existingPickups.rows.map((r: any) => String(r.table_number).toLowerCase()));
+      let pickupLabel = "Pickup";
+      if (usedPickupLabels.has("pickup")) {
+        let counter = 2;
+        while (usedPickupLabels.has(`pickup #${counter}`)) {
+          counter += 1;
+        }
+        pickupLabel = `Pickup #${counter}`;
+      }
+      resolvedTableNumber = pickupLabel;
+      const joinCode = String(crypto.randomInt(1000, 10000));
+      const newPickupSess = await client.query(
+        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
+         VALUES ($1, 1, 'active', $2, NOW())
+         RETURNING *`,
+        [pickupLabel, joinCode]
+      );
+      createdPickupSession = newPickupSess.rows[0];
+      resolvedSessionId = createdPickupSession.id;
+    } else if (resolvedSessionId) {
       const lockedSessRes = await client.query(
         `SELECT status FROM table_sessions WHERE id = $1 FOR UPDATE`,
         [resolvedSessionId],
@@ -1168,18 +1231,19 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     // 1. Create parent order with idempotency_key and idempotency_payload_hash
     const orderRes = await client.query(
       `INSERT INTO orders (
-        cafe_id, table_id, table_number, customer_name, customer_phone,
+        cafe_id, table_id, table_number, customer_name, customer_phone, pickup_time,
         subtotal, discount, promo_code, offer_id, tax, total, status, is_active, is_paid, is_updated,
         notes, session_id, guest_member_id, order_access_token_hash,
         idempotency_key, idempotency_payload_hash, daily_order_number, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', true, false, false, $12, $13, $14, $15, $16, $17, $18, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'pending', true, false, false, $13, $14, $15, $16, $17, $18, $19, NOW())
       RETURNING *`,
       [
         Number(cafeId) || 1,
-        tableId ? Number(tableId) : (resolvedTableNumber && /^\d+$/.test(resolvedTableNumber) ? Number(resolvedTableNumber) : null),
+        !isPickupOrder && tableId ? Number(tableId) : (!isPickupOrder && resolvedTableNumber && /^\d+$/.test(resolvedTableNumber) ? Number(resolvedTableNumber) : null),
         resolvedTableNumber,
-        customerName || null,
-        customerPhone || null,
+        isPickupOrder ? trimmedCustomerName : (customerName || null),
+        isPickupOrder ? trimmedCustomerPhone : (customerPhone || null),
+        isPickupOrder ? trimmedPickupTime : null,
         calculatedSubtotal,
         appliedDiscount,
         appliedPromoCode,
@@ -1229,6 +1293,16 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     order.order_items = insertedItems;
 
     // Broadcast over Socket.IO to admin kitchen board and table session room
+    if (createdPickupSession) {
+      broadcastSessionCreated({
+        id: createdPickupSession.id,
+        tableNumber: createdPickupSession.table_number,
+        partySize: createdPickupSession.party_size,
+        membersCount: 0,
+        status: createdPickupSession.status,
+        createdAt: createdPickupSession.created_at,
+      });
+    }
     broadcastOrderCreated(order);
 
     // Return order with plain capability token for customer storage
@@ -1264,6 +1338,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
           o.table_number,
           o.customer_name,
           o.customer_phone,
+          o.pickup_time,
           o.subtotal,
           o.discount,
           o.promo_code,

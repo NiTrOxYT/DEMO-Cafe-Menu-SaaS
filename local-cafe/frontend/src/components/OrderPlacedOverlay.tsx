@@ -5,6 +5,8 @@ import { gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
 export interface PlacedOrderSummary {
   orderId: number | string;
   tableNumber?: string | number | null;
+  orderType?: "dine_in" | "pickup";
+  pickupTime?: string | null;
   itemCount: number;
   total: number;
 }
@@ -186,11 +188,16 @@ export function OrderPlacedOverlay({
             <span className="text-[#766B61] font-medium">Order Ticket</span>
             <span className="font-bold text-[#29231F] tabular-nums">#{summary.orderId}</span>
           </div>
-          {summary.tableNumber && (
+          {(summary.orderType === "pickup" || summary.tableNumber) && (
             <div className="flex items-center justify-between text-xs">
-              <span className="text-[#766B61] font-medium">Serving At</span>
+              <span className="text-[#766B61] font-medium">
+                {summary.orderType === "pickup" ? "Order Type" : "Serving At"}
+              </span>
               <span className="inline-flex items-center gap-1 font-semibold text-[#7B4E35]">
-                <Utensils size={11} /> Table {summary.tableNumber}
+                <Utensils size={11} />
+                {summary.orderType === "pickup"
+                  ? `Pickup${summary.pickupTime ? ` • ${summary.pickupTime}` : ""}`
+                  : `Table ${summary.tableNumber}`}
               </span>
             </div>
           )}

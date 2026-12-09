@@ -672,6 +672,7 @@ export async function runMigrations() {
 
       -- 14. Daily resetting order numbers (#1 each day in Asia/Kolkata)
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS daily_order_number INTEGER;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_time TEXT;
       CREATE INDEX IF NOT EXISTS idx_orders_daily_order_number ON orders(daily_order_number);
 
       CREATE TABLE IF NOT EXISTS daily_order_counters (

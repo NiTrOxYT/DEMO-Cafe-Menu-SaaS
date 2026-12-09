@@ -278,14 +278,17 @@ export const TextLoop: React.FC<TextLoopProps> = ({
     const crossTail = crossTailRef.current;
     const crossPaths = cross && crossHead && crossTail && crossLength > 0 ? [crossHead, crossTail] : null;
 
+    const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
     let travel = progressRef.current * length;
     const apply = () => {
-      const offset = wrap(travel, length);
-      progressRef.current = offset / length;
+      const rawOffset = wrap(travel, length);
+      progressRef.current = rawOffset / length;
+      const offset = isCoarsePointer ? Math.round(rawOffset) : rawOffset;
       head.setAttribute('startOffset', String(offset));
       tail.setAttribute('startOffset', String(offset - length));
       if (crossPaths) {
-        const crossOffset = wrap(-travel, crossLength);
+        const rawCross = wrap(-travel, crossLength);
+        const crossOffset = isCoarsePointer ? Math.round(rawCross) : rawCross;
         crossPaths[0].setAttribute('startOffset', String(crossOffset));
         crossPaths[1].setAttribute('startOffset', String(crossOffset - crossLength));
       }
@@ -315,7 +318,6 @@ export const TextLoop: React.FC<TextLoopProps> = ({
     let velocity = 0;
     let center = { x: 0, y: 0 };
     let running = false;
-    const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
     let accum = 0;
 
     const tick = (_: number, deltaMs: number) => {
@@ -332,7 +334,7 @@ export const TextLoop: React.FC<TextLoopProps> = ({
       travel += v * dt;
       if (isCoarsePointer) {
         accum += dt;
-        if (accum < 1 / 30) return;
+        if (accum < 1 / 24) return;
         accum = 0;
       }
       apply();

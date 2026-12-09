@@ -63,6 +63,7 @@ export interface RestaurantSettings {
   discoverButtonLabel?: string | null;
   instagramUrl?: string | null;
   facebookUrl?: string | null;
+  googleReviewUrl?: string | null;
   socialLinks?: SocialLinkItem[];
 }
 

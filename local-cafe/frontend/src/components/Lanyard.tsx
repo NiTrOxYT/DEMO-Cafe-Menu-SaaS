@@ -919,32 +919,39 @@ const Lanyard = ({
     const container = containerRef.current;
     if (!container) return undefined;
 
+    const isCompact = window.innerWidth < 768;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: !isCompact, alpha: true, powerPreference: 'high-performance' });
     } catch {
       return undefined;
     }
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.toneMappingExposure = 1;
+    renderer.toneMappingExposure = isCompact ? 1.18 : 1.06;
     const canvas = renderer.domElement;
     canvas.className = 'lanyard-canvas';
     canvas.setAttribute('aria-hidden', 'true');
     container.appendChild(canvas);
 
-    const anisotropy = Math.min(window.innerWidth < 768 ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(isCompact ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
     const scene = new THREE.Scene();
-    const environment = buildEnvironment(renderer);
-    scene.environment = environment.texture;
+    const environment = isCompact ? null : buildEnvironment(renderer);
+    if (environment) scene.environment = environment.texture;
     const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
-    const ambientLight = new THREE.HemisphereLight(0xfff9f0, 0x5c4434, 0.55);
-    const keyLight = new THREE.DirectionalLight(0xfff8ee, 1.05);
+    const fillAmbient = new THREE.AmbientLight(0xfffaf2, isCompact ? 1.45 : 0.35);
+    const ambientLight = new THREE.HemisphereLight(0xfffbf4, 0xd8c8b4, isCompact ? 1.05 : 0.65);
+    const keyLight = new THREE.DirectionalLight(0xfff8ee, isCompact ? 1.35 : 1.1);
     keyLight.position.set(-2.5, 4, 6);
-    const fillLight = new THREE.DirectionalLight(0xf6ece0, 0.45);
+    const fillLight = new THREE.DirectionalLight(0xf6ece0, isCompact ? 0.85 : 0.48);
     fillLight.position.set(3, -1, 4);
-    scene.add(ambientLight, keyLight, fillLight);
+    scene.add(fillAmbient, ambientLight, keyLight, fillLight);
+    if (isCompact) {
+      const rearLight = new THREE.DirectionalLight(0xfffaf2, 1.15);
+      rearLight.position.set(1.5, 2.5, -6);
+      scene.add(rearLight);
+    }
 
     const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
     const images: { front: HTMLImageElement | null; back: HTMLImageElement | null; strap: HTMLImageElement | null } = {
@@ -979,30 +986,42 @@ const Lanyard = ({
         .replace('#include <opaque_fragment>', `${FOIL_FRAGMENT_BODY}\n#include <opaque_fragment>`);
     };
 
-    const frontMaterial = new THREE.MeshPhysicalMaterial({
-      map: frontTexture,
-      normalMap: grain,
-      normalScale: new THREE.Vector2(0.02, 0.02),
-      envMapIntensity: 0.72
-    });
-    const backMaterial = new THREE.MeshPhysicalMaterial({
-      map: backTexture,
-      normalMap: grain,
-      normalScale: new THREE.Vector2(0.02, 0.02),
-      envMapIntensity: 0.72
-    });
+    const makeFaceMaterial = (map: THREE.CanvasTexture) =>
+      isCompact
+        ? new THREE.MeshStandardMaterial({
+            map,
+            normalMap: grain,
+            normalScale: new THREE.Vector2(0.02, 0.02),
+            emissive: new THREE.Color(0xffffff),
+            emissiveMap: map,
+            emissiveIntensity: 0.42
+          })
+        : new THREE.MeshPhysicalMaterial({
+            map,
+            normalMap: grain,
+            normalScale: new THREE.Vector2(0.02, 0.02),
+            emissive: new THREE.Color(0xffffff),
+            emissiveMap: map,
+            emissiveIntensity: 0.18,
+            envMapIntensity: 0.72
+          });
+    const frontMaterial = makeFaceMaterial(frontTexture);
+    const backMaterial = makeFaceMaterial(backTexture);
     frontMaterial.onBeforeCompile = injectFoil;
     backMaterial.onBeforeCompile = injectFoil;
-    const edgeMaterial = new THREE.MeshPhysicalMaterial();
-    const metalMaterial = new THREE.MeshStandardMaterial({ metalness: 1 });
-    const bandMaterial = new THREE.MeshPhysicalMaterial({
+    const edgeMaterial = isCompact
+      ? new THREE.MeshStandardMaterial()
+      : new THREE.MeshPhysicalMaterial();
+    const metalMaterial = new THREE.MeshStandardMaterial({
+      metalness: isCompact ? 0.28 : 1,
+      emissive: isCompact ? new THREE.Color('#6b4f1d') : new THREE.Color(0x000000),
+      emissiveIntensity: isCompact ? 0.25 : 0
+    });
+    const bandMaterial = new THREE.MeshStandardMaterial({
       map: strapTexture,
       normalMap: weave,
       normalScale: new THREE.Vector2(0.7, 0.7),
       roughness: 0.68,
-      sheen: 1,
-      sheenRoughness: 0.42,
-      sheenColor: new THREE.Color(0.32, 0.32, 0.34),
       side: THREE.DoubleSide
     });
 
@@ -1168,17 +1187,21 @@ const Lanyard = ({
       [frontMaterial, backMaterial].forEach(material => {
         material.roughness = finishLook.roughness;
         material.metalness = finishLook.metalness;
-        material.clearcoat = finishLook.clearcoat;
-        material.clearcoatRoughness = finishLook.clearcoatRoughness;
-        material.anisotropy = finishLook.anisotropy;
+        if (material instanceof THREE.MeshPhysicalMaterial) {
+          material.clearcoat = finishLook.clearcoat;
+          material.clearcoatRoughness = finishLook.clearcoatRoughness;
+          material.anisotropy = finishLook.anisotropy;
+        }
       });
       foilUniforms.foilStrength.value = finishLook.foil;
       foilUniforms.foilAspect.value = layout.height / layout.width;
       edgeMaterial.color.setRGB(card[0] * 0.92, card[1] * 0.92, card[2] * 0.92, THREE.SRGBColorSpace);
       edgeMaterial.roughness = Math.min(finishLook.roughness, 0.35);
       edgeMaterial.metalness = finishLook.metalness;
-      edgeMaterial.clearcoat = 1;
-      edgeMaterial.clearcoatRoughness = 0.08;
+      if (edgeMaterial instanceof THREE.MeshPhysicalMaterial) {
+        edgeMaterial.clearcoat = 1;
+        edgeMaterial.clearcoatRoughness = 0.08;
+      }
       const metalLook = METALS[s.metal] || METALS.silver;
       metalMaterial.color.set(metalLook.color);
       metalMaterial.roughness = metalLook.roughness;
@@ -1474,7 +1497,7 @@ const Lanyard = ({
       [bodyMesh, frontMesh, backMesh, ring, clampMesh, eyelet, band].forEach(mesh => mesh.geometry?.dispose());
       [frontMaterial, backMaterial, edgeMaterial, metalMaterial, bandMaterial].forEach(material => material.dispose());
       [frontTexture, backTexture, strapTexture, grain, weave].forEach(texture => texture.dispose());
-      environment.dispose();
+      environment?.dispose();
       renderer.dispose();
       if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
     };

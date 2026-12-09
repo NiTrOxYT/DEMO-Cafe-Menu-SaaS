@@ -11,7 +11,7 @@ interface PromotionCardTextures {
   strapImage: string;
 }
 
-export type SocialPlatform = "facebook" | "instagram" | "youtube" | "whatsapp" | "x" | "other";
+export type SocialPlatform = "facebook" | "instagram" | "google" | "youtube" | "whatsapp" | "x" | "other";
 
 export interface ResolvedSocialEntry {
   kind: SocialPlatform;
@@ -56,6 +56,7 @@ function detectPlatform(url: string, label?: string): SocialPlatform {
   const s = `${label || ""} ${url}`.toLowerCase();
   if (s.includes("instagram") || s.includes("instagr.am")) return "instagram";
   if (s.includes("facebook") || s.includes("fb.com") || s.includes("fb.me")) return "facebook";
+  if (s.includes("g.page") || s.includes("google.") || s.includes("share.google") || s.includes("maps.app.goo.gl")) return "google";
   if (s.includes("youtube") || s.includes("youtu.be")) return "youtube";
   if (s.includes("whatsapp") || s.includes("wa.me")) return "whatsapp";
   if (s.includes("twitter.com") || s.includes("x.com")) return "x";
@@ -78,6 +79,9 @@ function formatSocialHandle(url: string, kind: SocialPlatform): string {
       }
       return `fb.com/${segments[0]}`;
     }
+    if (kind === "google") {
+      return "Tap below to leave a review";
+    }
     if (segments.length > 0) {
       return `${host}/${segments.slice(0, 2).join("/")}`;
     }
@@ -90,6 +94,7 @@ function formatSocialHandle(url: string, kind: SocialPlatform): string {
 export function buildResolvedSocials(
   facebookUrl?: string | null,
   instagramUrl?: string | null,
+  googleReviewUrl?: string | null,
   socialLinks?: SocialLinkItem[],
 ): ResolvedSocialEntry[] {
   const entries: ResolvedSocialEntry[] = [];
@@ -109,6 +114,15 @@ export function buildResolvedSocials(
       label: "Instagram",
       url,
       handle: formatSocialHandle(url, "instagram"),
+    });
+  }
+  if (googleReviewUrl?.trim()) {
+    const url = googleReviewUrl.trim();
+    entries.push({
+      kind: "google",
+      label: "Rate Us on Google",
+      url,
+      handle: "Tap below to leave a review",
     });
   }
   if (Array.isArray(socialLinks)) {
@@ -228,6 +242,29 @@ function drawBrandBadgeOnCanvas(
     ctx.beginPath();
     ctx.arc(cx + inner * 0.27, cy - inner * 0.27, radius * 0.1, 0, Math.PI * 2);
     ctx.fill();
+  } else if (kind === "google") {
+    // Crisp white badge with authentic 4-color Google 'G' mark
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#E5DDD1";
+    ctx.lineWidth = Math.max(1.5, radius * 0.08);
+    ctx.stroke();
+
+    const s = radius / 18;
+    ctx.save();
+    ctx.translate(cx - 12 * s, cy - 12 * s);
+    ctx.scale(s, s);
+    ctx.fillStyle = "#4285F4";
+    ctx.fill(new Path2D("M21.8 12.23c0-.71-.06-1.4-.18-2.05H12v3.88h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.47Z"));
+    ctx.fillStyle = "#34A853";
+    ctx.fill(new Path2D("M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22Z"));
+    ctx.fillStyle = "#FBBC05";
+    ctx.fill(new Path2D("M6.3 13.75a5.98 5.98 0 0 1 0-3.5V7.61H2.89a10 10 0 0 0 0 8.78l3.41-2.64Z"));
+    ctx.fillStyle = "#EA4335";
+    ctx.fill(new Path2D("M12 5.98c1.5 0 2.84.51 3.9 1.52l2.92-2.92C17.05 2.95 14.74 2 12 2A10 10 0 0 0 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.27 5.7-4.27Z"));
+    ctx.restore();
   } else if (kind === "youtube") {
     const w = radius * 2.1;
     const h = radius * 1.5;
@@ -324,6 +361,16 @@ function BrandBadgeSvg({ kind }: { kind: SocialPlatform }) {
       </svg>
     );
   }
+  if (kind === "google") {
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+        <path fill="#4285F4" d="M21.8 12.23c0-.71-.06-1.4-.18-2.05H12v3.88h5.5a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.47Z" />
+        <path fill="#34A853" d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2H2.89v2.64A10 10 0 0 0 12 22Z" />
+        <path fill="#FBBC05" d="M6.3 13.75a5.98 5.98 0 0 1 0-3.5V7.61H2.89a10 10 0 0 0 0 8.78l3.41-2.64Z" />
+        <path fill="#EA4335" d="M12 5.98c1.5 0 2.84.51 3.9 1.52l2.92-2.92C17.05 2.95 14.74 2 12 2A10 10 0 0 0 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.27 5.7-4.27Z" />
+      </svg>
+    );
+  }
   if (kind === "youtube") {
     return (
       <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
@@ -342,7 +389,7 @@ async function renderFrontArtwork(
 ): Promise<string> {
   const W = 1024;
   const H = 1440;
-  const SCALE = 0.75;
+  const SCALE = 0.85;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(W * SCALE);
   canvas.height = Math.round(H * SCALE);
@@ -351,42 +398,42 @@ async function renderFrontArtwork(
   ctx.scale(SCALE, SCALE);
 
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, "#312620");
-  bg.addColorStop(0.5, "#221A15");
-  bg.addColorStop(1, "#18120E");
+  bg.addColorStop(0, "#FFFFFF");
+  bg.addColorStop(0.55, "#FBF6ED");
+  bg.addColorStop(1, "#F1E5D3");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W / 2, 560, 40, W / 2, 560, 470);
-  glow.addColorStop(0, "rgba(232, 186, 96, 0.2)");
-  glow.addColorStop(0.55, "rgba(168, 110, 77, 0.08)");
-  glow.addColorStop(1, "rgba(24, 18, 14, 0)");
+  const glow = ctx.createRadialGradient(W / 2, 560, 40, W / 2, 560, 500);
+  glow.addColorStop(0, "rgba(232, 186, 96, 0.22)");
+  glow.addColorStop(0.55, "rgba(184, 134, 45, 0.08)");
+  glow.addColorStop(1, "rgba(255, 253, 249, 0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
   const goldGrad = ctx.createLinearGradient(48, 48, W - 48, H - 48);
-  goldGrad.addColorStop(0, "#F3D792");
-  goldGrad.addColorStop(0.5, "#C8953D");
-  goldGrad.addColorStop(1, "#E8BA60");
+  goldGrad.addColorStop(0, "#D4A03E");
+  goldGrad.addColorStop(0.5, "#9C6B19");
+  goldGrad.addColorStop(1, "#C8953D");
 
   ctx.strokeStyle = goldGrad;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 4.5;
   drawRoundedRectPath(ctx, 42, 42, W - 84, H - 84, 52);
   ctx.stroke();
 
-  ctx.strokeStyle = "rgba(232, 186, 96, 0.3)";
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(184, 134, 45, 0.35)";
+  ctx.lineWidth = 1.8;
   drawRoundedRectPath(ctx, 60, 60, W - 120, H - 120, 40);
   ctx.stroke();
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  ctx.fillStyle = "#E8BA60";
+  ctx.fillStyle = "#8E6314";
   ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText("ARTISAN CAFÉ & KITCHEN", W / 2, 240);
 
-  ctx.strokeStyle = "rgba(232, 186, 96, 0.4)";
+  ctx.strokeStyle = "rgba(142, 99, 20, 0.35)";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(W / 2 - 130, 278);
@@ -429,27 +476,27 @@ async function renderFrontArtwork(
   }
   ctx.restore();
 
-  ctx.fillStyle = "#FFFDF9";
-  ctx.font = '700 82px "Playfair Display", Georgia, serif';
-  drawWrappedText(ctx, cafeName, W / 2, 920, W - 160, 86, 2);
+  ctx.fillStyle = "#1E1713";
+  ctx.font = '700 84px "Playfair Display", Georgia, serif';
+  drawWrappedText(ctx, cafeName, W / 2, 920, W - 160, 88, 2);
 
-  ctx.fillStyle = "rgba(255, 253, 249, 0.8)";
-  ctx.font = '400 28px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillStyle = "#4A3B31";
+  ctx.font = '500 29px "Plus Jakarta Sans", system-ui, sans-serif';
   drawWrappedText(
     ctx,
     tagline?.trim() || "Freshly brewed coffee, comfort food & warm hospitality.",
     W / 2,
     1042,
     W - 210,
-    38,
+    40,
     2,
   );
 
-  ctx.fillStyle = "rgba(232, 186, 96, 0.28)";
-  ctx.fillRect(160, 1215, W - 320, 1.5);
+  ctx.fillStyle = "rgba(142, 99, 20, 0.32)";
+  ctx.fillRect(160, 1215, W - 320, 2);
 
-  ctx.fillStyle = "#D4A84D";
-  ctx.font = 'italic 24px "Playfair Display", Georgia, serif';
+  ctx.fillStyle = "#7B4E35";
+  ctx.font = 'italic 700 26px "Playfair Display", Georgia, serif';
   ctx.fillText("Tap card to flip & connect", W / 2, 1288);
 
   return canvasToUrl(canvas);
@@ -462,7 +509,7 @@ async function renderBackArtwork(
 ): Promise<string> {
   const W = 1024;
   const H = 1440;
-  const SCALE = 0.75;
+  const SCALE = 0.85;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(W * SCALE);
   canvas.height = Math.round(H * SCALE);
@@ -471,8 +518,8 @@ async function renderBackArtwork(
   ctx.scale(SCALE, SCALE);
 
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#FFFDF9");
-  bg.addColorStop(1, "#F2EAE0");
+  bg.addColorStop(0, "#FFFFFF");
+  bg.addColorStop(1, "#F6EDE0");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
@@ -552,13 +599,13 @@ async function renderBackArtwork(
       drawBrandBadgeOnCanvas(ctx, entry.kind, 184, y + rowH / 2, badgeR);
 
       ctx.textAlign = "left";
-      ctx.fillStyle = "#29231F";
+      ctx.fillStyle = "#1E1713";
       ctx.font = count === 4
         ? '700 30px "Playfair Display", Georgia, serif'
         : '700 32px "Playfair Display", Georgia, serif';
       drawWrappedText(ctx, entry.label, 246, y + rowH * 0.37, W - 384, 34, 1);
 
-      ctx.fillStyle = "#766B61";
+      ctx.fillStyle = "#4A3B31";
       ctx.font = '500 22px "Plus Jakarta Sans", system-ui, sans-serif';
       drawWrappedText(ctx, entry.handle, 246, y + rowH * 0.68, W - 384, 26, 1);
 
@@ -634,12 +681,18 @@ export interface WarmPromotionOptions {
   logoUrl?: string | null;
   facebookUrl?: string | null;
   instagramUrl?: string | null;
+  googleReviewUrl?: string | null;
   socialLinks?: SocialLinkItem[];
 }
 
 export function warmPromotionAssets(opts: WarmPromotionOptions): Promise<PromotionCardTextures> {
   const restaurantName = opts.restaurantName || "Kusum Kunja Café";
-  const socials = buildResolvedSocials(opts.facebookUrl, opts.instagramUrl, opts.socialLinks);
+  const socials = buildResolvedSocials(
+    opts.facebookUrl,
+    opts.instagramUrl,
+    opts.googleReviewUrl,
+    opts.socialLinks,
+  );
   const socialKey = socials.map((s) => `${s.label}:${s.url}`).join("|");
   const cacheKey = `${opts.logoUrl || ""}|${restaurantName}|${opts.tagline || ""}|${socialKey}`;
 
@@ -675,6 +728,7 @@ export function PromotionCardView({
   logoUrl,
   facebookUrl,
   instagramUrl,
+  googleReviewUrl,
   socialLinks,
 }: {
   open: boolean;
@@ -684,14 +738,15 @@ export function PromotionCardView({
   logoUrl?: string | null;
   facebookUrl?: string | null;
   instagramUrl?: string | null;
+  googleReviewUrl?: string | null;
   socialLinks?: SocialLinkItem[];
 }) {
   const [textures, setTextures] = useState<PromotionCardTextures | null>(null);
   const [isFlippedToBack, setIsFlippedToBack] = useState(false);
 
   const socials = useMemo(
-    () => buildResolvedSocials(facebookUrl, instagramUrl, socialLinks),
-    [facebookUrl, instagramUrl, socialLinks],
+    () => buildResolvedSocials(facebookUrl, instagramUrl, googleReviewUrl, socialLinks),
+    [facebookUrl, instagramUrl, googleReviewUrl, socialLinks],
   );
 
   useEffect(() => {
@@ -711,6 +766,7 @@ export function PromotionCardView({
       logoUrl,
       facebookUrl,
       instagramUrl,
+      googleReviewUrl,
       socialLinks,
     }).then((result) => {
       if (!cancelled) setTextures(result);
@@ -718,7 +774,7 @@ export function PromotionCardView({
     return () => {
       cancelled = true;
     };
-  }, [logoUrl, restaurantName, tagline, facebookUrl, instagramUrl, socialLinks]);
+  }, [logoUrl, restaurantName, tagline, facebookUrl, instagramUrl, googleReviewUrl, socialLinks]);
 
   const showRedirectOptions = isFlippedToBack && socials.length > 0;
 
@@ -761,7 +817,7 @@ export function PromotionCardView({
             backImage={textures.backImage}
             strapImage={textures.strapImage}
             imageFit="cover"
-            cardColor="#221A15"
+            cardColor="#F3E9D8"
             strapColor="#3A2318"
             orientation="portrait"
             finish="glossy"
@@ -808,7 +864,7 @@ export function PromotionCardView({
               className="inline-flex items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] px-4 py-2 text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7B4E35] transition-colors shadow-xs"
             >
               <BrandBadgeSvg kind={item.kind} />
-              <span>Visit {item.label}</span>
+              <span>{item.kind === "google" ? item.label : `Visit ${item.label}`}</span>
               <ExternalLink size={12} className="text-[#766B61]" />
             </a>
           ))}

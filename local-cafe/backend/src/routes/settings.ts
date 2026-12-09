@@ -65,6 +65,7 @@ function serializeSettings(row: any) {
     discoverButtonLabel: row.discover_button_label || null,
     instagramUrl: row.instagram_url || null,
     facebookUrl: row.facebook_url || null,
+    googleReviewUrl: row.google_review_url || null,
     socialLinks: Array.isArray(row.social_links) ? row.social_links : [],
   };
 }
@@ -100,6 +101,7 @@ router.patch("/settings", requirePermission("settings"), async (req: Request, re
       discoverButtonLabel,
       instagramUrl,
       facebookUrl,
+      googleReviewUrl,
       socialLinks,
     } = req.body || {};
 
@@ -202,6 +204,16 @@ router.patch("/settings", requirePermission("settings"), async (req: Request, re
         return;
       }
       updates.push(`facebook_url = $${idx++}`);
+      values.push(checked.value);
+    }
+
+    if (googleReviewUrl !== undefined) {
+      const checked = normalizeExternalUrl(googleReviewUrl);
+      if (!checked.ok) {
+        res.status(400).json({ error: `Invalid googleReviewUrl: ${checked.error}` });
+        return;
+      }
+      updates.push(`google_review_url = $${idx++}`);
       values.push(checked.value);
     }
 

@@ -121,6 +121,7 @@ export default function SettingsPage() {
     discoverButtonLabel: "",
     facebookUrl: "",
     instagramUrl: "",
+    googleReviewUrl: "",
     socialLinks: [] as SocialLinkItem[],
   });
 
@@ -148,6 +149,7 @@ export default function SettingsPage() {
           discoverButtonLabel: data.discoverButtonLabel ?? "",
           facebookUrl: data.facebookUrl ?? "",
           instagramUrl: data.instagramUrl ?? "",
+          googleReviewUrl: data.googleReviewUrl ?? "",
           socialLinks: Array.isArray(data.socialLinks) ? data.socialLinks : [],
         });
       })
@@ -218,6 +220,7 @@ export default function SettingsPage() {
       payload.discoverButtonLabel = form.discoverButtonLabel.trim() || null;
       payload.facebookUrl = form.facebookUrl.trim() || null;
       payload.instagramUrl = form.instagramUrl.trim() || null;
+      payload.googleReviewUrl = form.googleReviewUrl.trim() || null;
       payload.socialLinks = form.socialLinks
         .map((s) => ({ label: s.label.trim(), url: s.url.trim() }))
         .filter((s) => s.label || s.url);
@@ -227,6 +230,7 @@ export default function SettingsPage() {
         ...f,
         facebookUrl: saved.facebookUrl ?? "",
         instagramUrl: saved.instagramUrl ?? "",
+        googleReviewUrl: saved.googleReviewUrl ?? "",
         socialLinks: Array.isArray(saved.socialLinks) ? saved.socialLinks : [],
       }));
       toast({
@@ -538,7 +542,7 @@ export default function SettingsPage() {
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="facebookUrl" className="text-xs">
                 Facebook URL
@@ -564,6 +568,20 @@ export default function SettingsPage() {
                   setForm((f) => ({ ...f, instagramUrl: e.target.value }))
                 }
                 placeholder="https://instagram.com/kusumkunja"
+                className="bg-white"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="googleReviewUrl" className="text-xs">
+                Rate Us on Google URL
+              </Label>
+              <Input
+                id="googleReviewUrl"
+                value={form.googleReviewUrl}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, googleReviewUrl: e.target.value }))
+                }
+                placeholder="https://g.page/r/.../review"
                 className="bg-white"
               />
             </div>

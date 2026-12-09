@@ -122,30 +122,7 @@ function angleFrom(p: Pt, x: Pt): number {
   return Math.atan2(x[0] - p[0], x[1] - p[1]);
 }
 
-function rightOfLine(p: Pt, a: number, w: number, h: number): Pt[] {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  const f = (q: Pt) => (q[0] - p[0]) * c - (q[1] - p[1]) * s;
-  const box: Pt[] = [
-    [0, 0],
-    [w, 0],
-    [w, h],
-    [0, h],
-  ];
-  const out: Pt[] = [];
-  for (let i = 0; i < 4; i++) {
-    const A = box[i];
-    const B = box[(i + 1) % 4];
-    const fa = f(A);
-    const fb = f(B);
-    if (fa >= 0) out.push(A);
-    if ((fa >= 0) !== (fb >= 0)) {
-      const t = fa / (fa - fb);
-      out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
-    }
-  }
-  return out;
-}
+const HALF_CLIP = 1600;
 
 function spanOf(p: Pt, x0: number, y0: number, x1: number, y1: number): [number, number] {
   const as = [
@@ -183,6 +160,7 @@ export function SeasonalPendulumCard({
   className = "",
 }: SeasonalPendulumCardProps) {
   const rootRef = React.useRef<HTMLElement>(null);
+  const clipperRef = React.useRef<HTMLDivElement>(null);
   const faceRRef = React.useRef<HTMLDivElement>(null);
   const shadeRef = React.useRef<HTMLDivElement>(null);
   const ropeRef = React.useRef<SVGLineElement>(null);
@@ -375,17 +353,16 @@ export function SeasonalPendulumCard({
       const rl = L * drop;
       const rx = p[0] + rl * Math.sin(a);
       const ry = p[1] + rl * Math.cos(a);
-      const poly = rightOfLine(p, a, w, h);
+      const cl = clipperRef.current;
       const fr = faceRRef.current;
-      if (fr) {
-        fr.style.clipPath = poly.length
-          ? `polygon(${poly.map((q) => `${q[0].toFixed(2)}px ${q[1].toFixed(2)}px`).join(",")})`
-          : "polygon(0 0,0 0,0 0)";
+      if (cl && fr) {
+        cl.style.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0) rotate(${(-a).toFixed(5)}rad) translate3d(0,${-HALF_CLIP}px,0)`;
+        fr.style.transform = `translate3d(0,${HALF_CLIP}px,0) rotate(${a.toFixed(5)}rad) translate3d(${(-p[0]).toFixed(1)}px,${(-p[1]).toFixed(1)}px,0)`;
       }
       const sh = shadeRef.current;
       if (sh) {
         sh.style.height = `${(L + h * 2).toFixed(0)}px`;
-        sh.style.transform = `translate(${p[0].toFixed(2)}px,${p[1].toFixed(2)}px) rotate(${(-a).toFixed(5)}rad) translateX(-100%)`;
+        sh.style.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0) rotate(${(-a).toFixed(5)}rad) translateX(-100%)`;
       }
       const rope = ropeRef.current;
       const ropeSh = ropeShRef.current;
@@ -398,16 +375,16 @@ export function SeasonalPendulumCard({
           [ropeSh, 6, 9],
           [ropeHi, hx, hy],
         ] as [SVGLineElement, number, number][]) {
-          ln.setAttribute("x1", (p[0] + dx).toFixed(2));
-          ln.setAttribute("y1", (p[1] + dy).toFixed(2));
-          ln.setAttribute("x2", (rx + dx).toFixed(2));
-          ln.setAttribute("y2", (ry + dy).toFixed(2));
+          ln.setAttribute("x1", (p[0] + dx).toFixed(1));
+          ln.setAttribute("y1", (p[1] + dy).toFixed(1));
+          ln.setAttribute("x2", (rx + dx).toFixed(1));
+          ln.setAttribute("y2", (ry + dy).toFixed(1));
         }
       }
       const box = boxRef.current;
       const ch = charmRef.current;
       if (box && ch) {
-        box.style.transform = `translate(${(rx - cs / 2).toFixed(2)}px,${(ry - cs * 0.1).toFixed(2)}px)`;
+        box.style.transform = `translate3d(${(rx - cs / 2).toFixed(1)}px,${(ry - cs * 0.1).toFixed(1)}px,0)`;
         ch.style.transform = `rotate(${(-s.a2).toFixed(5)}rad)`;
       }
       if (visible && !document.hidden && !st.paused) {
@@ -523,14 +500,27 @@ export function SeasonalPendulumCard({
     const fs = fit ? (isCream ? fit.a : fit.q)[idx] : 0;
     const tab = isCream ? -1 : undefined;
 
-    return (
+    const content = (
       <div
         ref={isCream ? undefined : faceRRef}
         aria-hidden={isCream ? true : undefined}
-        className="absolute inset-0 overflow-hidden flex flex-col justify-between p-4 sm:p-6"
-        style={{ background: bg, color: fg, zIndex: isCream ? 0 : 2 }}
+        className={
+          isCream
+            ? "absolute inset-0 overflow-hidden flex flex-col justify-between p-4 sm:p-6"
+            : "absolute left-0 top-0 overflow-hidden flex flex-col justify-between p-4 sm:p-6 origin-top-left will-change-transform pointer-events-auto"
+        }
+        style={
+          isCream
+            ? { background: bg, color: fg, zIndex: 0 }
+            : {
+                background: bg,
+                color: fg,
+                width: size.w ? `${size.w}px` : "100%",
+                height: size.h ? `${size.h}px` : "100%",
+              }
+        }
       >
-        <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: muted }}>
+        <div className="flex items-center justify-between gap-2 text-[clamp(8.5px,2.3vw,10px)] font-bold uppercase tracking-[0.12em] sm:tracking-[0.18em] whitespace-nowrap" style={{ color: muted }}>
           <span>{isCream ? "Wait for it..." : "Seasonal Specials"}</span>
           <span>{isCream ? "Zero regrets" : "Chef ran out of patience"}</span>
         </div>
@@ -549,8 +539,8 @@ export function SeasonalPendulumCard({
           ))}
         </h3>
 
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <p className="text-[11px] font-medium leading-snug max-w-[46%] sm:max-w-[54%]" style={{ color: muted }}>
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 pt-1">
+          <p className="text-[clamp(10px,2.8vw,11.5px)] font-medium leading-snug flex-1 min-w-0 max-w-[52%] sm:max-w-[54%]" style={{ color: muted }}>
             {isCream
               ? "Go on, blame the weather like everyone else."
               : "For people who came \"just to look.\""}
@@ -559,13 +549,28 @@ export function SeasonalPendulumCard({
             type="button"
             tabIndex={tab}
             onClick={onAction}
-            className="shrink-0 px-4 py-2 rounded-full font-semibold text-[11px] inline-flex items-center gap-1.5 shadow-xs transition-transform active:scale-95 cursor-pointer"
+            className="shrink-0 px-[clamp(11px,3.2vw,16px)] py-[clamp(6px,1.9vw,8px)] rounded-full font-semibold text-[clamp(10px,2.8vw,11.5px)] inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs transition-transform active:scale-95 cursor-pointer"
             style={{ background: fg, color: bg }}
           >
             <span>{ctaLabel}</span>
             <ArrowRight size={12} />
           </button>
         </div>
+      </div>
+    );
+
+    if (isCream) return content;
+    return (
+      <div
+        ref={clipperRef}
+        className="pointer-events-none absolute left-0 top-0 overflow-hidden origin-top-left will-change-transform"
+        style={{
+          width: HALF_CLIP * 2,
+          height: HALF_CLIP * 2,
+          zIndex: 2,
+        }}
+      >
+        {content}
       </div>
     );
   };
@@ -575,7 +580,7 @@ export function SeasonalPendulumCard({
       ref={rootRef}
       onPointerMove={onRootMove}
       aria-label="Seasonal Specials"
-      className={`relative overflow-hidden rounded-2xl border border-[#E5DDD1] shadow-md my-2 h-[260px] sm:h-[290px] w-full select-none isolate ${className}`}
+      className={`relative overflow-hidden rounded-2xl border border-[#E5DDD1] shadow-md my-2 h-[clamp(228px,64vw,274px)] sm:h-[290px] w-full select-none isolate ${className}`}
       style={{ background: GREEN_BG, color: GREEN_INK }}
     >
       {renderFace("L")}

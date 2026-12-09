@@ -32,9 +32,9 @@ import { QrOpeningLoader } from "@/components/QrOpeningLoader";
 import GooeyNav from "@/components/GooeyNav";
 import { SeasonalPendulumCard } from "@/components/ui/seasonal-pendulum-card";
 import { TextLoop } from "@/components/ui/text-loop";
-import Grainient from "@/components/ui/grainient";
 import GlareHover from "@/components/ui/glare-hover";
 
+const Grainient = lazy(() => import("@/components/ui/grainient"));
 const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
 const OffersGiftOverlay = lazy(() => import("@/components/OffersGiftOverlay"));
 import {
@@ -49,12 +49,9 @@ import {
   onSocketConnect,
 } from "@/lib/socket";
 import {
-  animateStaggerIn,
   gsap,
   prefersReducedMotion,
   scrollToTarget,
-  ScrollTrigger,
-  setupBatchReveal,
   triggerCartDropAnimation,
   useGSAP,
 } from "@/lib/gsap";
@@ -529,8 +526,8 @@ const FoodCard = memo(function FoodCard({
 
       {/* Right Column: Compact Zomato Square Thumbnail + Floating ADD Button */}
       <div className="shrink-0 flex flex-col items-center justify-start">
-        <div className={`relative w-28 sm:w-32 ${hasSizes && item.available ? "mb-4" : "mb-2.5"}`}>
-          <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E5DDD1]">
+        <div className={`relative w-[clamp(88px,26vw,114px)] sm:w-32 ${hasSizes && item.available ? "mb-4" : "mb-2.5"}`}>
+          <div className="relative w-[clamp(88px,26vw,114px)] h-[clamp(88px,26vw,114px)] sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E5DDD1]">
             <img
               src={imgSrc}
               alt={item.name}
@@ -568,14 +565,14 @@ const FoodCard = memo(function FoodCard({
                 <button
                   type="button"
                   onClick={(e) => onAdd(e.currentTarget)}
-                  className="h-8 min-w-[84px] px-4 rounded-lg bg-[#FFFDF9] border border-[#7B4E35]/45 text-[#7B4E35] font-bold text-xs tracking-wide uppercase shadow-sm hover:bg-[#FAF3E6] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
+                  className="h-8 min-w-[clamp(76px,22vw,88px)] px-3.5 sm:px-4 rounded-lg bg-[#FFFDF9] border border-[#7B4E35]/45 text-[#7B4E35] font-bold text-xs tracking-wide uppercase shadow-sm hover:bg-[#FAF3E6] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
                   aria-label={`Add ${item.name}`}
                 >
                   <span>Add</span>
                   <Plus size={12} strokeWidth={2.5} />
                 </button>
               ) : (
-                <div className="cafe-stepper-in h-8 min-w-[84px] flex items-center justify-between gap-2 bg-[#7B4E35] text-white rounded-lg px-2 shadow-sm">
+                <div className="cafe-stepper-in h-8 min-w-[clamp(76px,22vw,88px)] flex items-center justify-between gap-2 bg-[#7B4E35] text-white rounded-lg px-2 shadow-sm">
                   <button
                     type="button"
                     onClick={onRemove}
@@ -667,7 +664,7 @@ export default function MenuPage() {
   const handleLoaderComplete = useCallback(() => setShowOpeningLoader(false), []);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setMenuReadyFallback(true), 700);
+    const t = window.setTimeout(() => setMenuReadyFallback(true), 1800);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -1025,6 +1022,18 @@ export default function MenuPage() {
   }, [tableNumber]);
 
   const categoryBarRef = useRef<HTMLDivElement>(null);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 768
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    setIsDesktopViewport(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -1068,9 +1077,9 @@ export default function MenuPage() {
     fetchOffers();
   }, [fetchOffers]);
 
-  // Idle-prewarm Promotion & Offers JS chunks and offscreen artwork without holding idle WebGL contexts
+  // Idle-prewarm Promotion & Offers JS chunks and offscreen artwork only after loader reveal completes
   useEffect(() => {
-    if (promotionPrewarmed) return;
+    if (promotionPrewarmed || gateStatus !== "granted" || showOpeningLoader) return;
     let cancelled = false;
     const warm = () => {
       import("@/components/OffersGiftOverlay").catch(() => {});
@@ -1082,6 +1091,7 @@ export default function MenuPage() {
             logoUrl: cafeLogoUrl,
             facebookUrl: settings?.facebookUrl,
             instagramUrl: settings?.instagramUrl,
+            googleReviewUrl: settings?.googleReviewUrl,
             socialLinks: settings?.socialLinks,
           }),
         )
@@ -1108,11 +1118,14 @@ export default function MenuPage() {
     };
   }, [
     promotionPrewarmed,
+    gateStatus,
+    showOpeningLoader,
     restaurantName,
     tagline,
     cafeLogoUrl,
     settings?.facebookUrl,
     settings?.instagramUrl,
+    settings?.googleReviewUrl,
     settings?.socialLinks,
   ]);
 
@@ -1647,53 +1660,9 @@ export default function MenuPage() {
   ], [categoriesWithItems]);
 
   const menuScopeRef = useRef<HTMLDivElement>(null);
-  const heroPlayedRef = useRef(false);
   const searchBarRef = useRef<HTMLDivElement>(null);
   const cartDrawerRef = useRef<HTMLDivElement>(null);
   const floatingCartBarRef = useRef<HTMLDivElement>(null);
-
-  useGSAP(
-    () => {
-      if (gateStatus !== "granted" || heroPlayedRef.current) return;
-      heroPlayedRef.current = true;
-      if (showOpeningLoader) return;
-      animateStaggerIn(".menu-hero-stagger", { y: 12, duration: 0.44, stagger: 0.055 });
-      if (sortedCategories.length > 0) {
-        animateStaggerIn(".menu-cat-pill", { y: 8, duration: 0.34, stagger: 0.025, delay: 0.1 });
-      }
-    },
-    { scope: menuScopeRef, dependencies: [gateStatus, showOpeningLoader, sortedCategories.length > 0] },
-  );
-
-  useGSAP(
-    () => {
-      if (gateStatus !== "granted" || showOpeningLoader) return;
-      const rafId = requestAnimationFrame(() => {
-        setupBatchReveal(".menu-food-card", {
-          y: 12,
-          duration: 0.28,
-          stagger: 0.025,
-          batchMax: 6,
-          start: "top 96%",
-        });
-      });
-      return () => cancelAnimationFrame(rafId);
-    },
-    {
-      scope: menuScopeRef,
-      dependencies: [
-        gateStatus,
-        showOpeningLoader,
-        selectedCategory,
-        vegFilter,
-        searchQuery,
-        menuSort,
-        showAllChefPicks,
-        sortedFiltered.length,
-      ],
-      revertOnUpdate: true,
-    },
-  );
 
   useGSAP(
     () => {
@@ -1756,8 +1725,9 @@ export default function MenuPage() {
     [cart, triggerCartDropAnimation],
   );
 
-  // Freeze background page scroll on mobile/desktop whenever any modal or drawer is open
+  // Freeze background page scroll & loops whenever loader or any modal/drawer is active
   const hasAnyOverlayOpen = Boolean(
+    showOpeningLoader ||
     selectedItem ||
     cartOpen ||
     placedOrderSummary ||
@@ -1821,21 +1791,21 @@ export default function MenuPage() {
           {/* ==================================================== */}
           {/* 1. TOP HEADER (Exact Match to Reference Mockup)       */}
           {/* ==================================================== */}
-          <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 border-b border-[#E5DDD1]">
+          <header className="sticky top-0 z-40 bg-[#F8F5EF]/98 px-[clamp(10px,3vw,16px)] sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 border-b border-[#E5DDD1]">
             {/* Left Café Logo */}
-            <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="flex items-center gap-[clamp(6px,2vw,10px)] min-w-0 flex-1">
               <img
                 src={cafeLogoUrl}
                 alt={`${restaurantName} logo`}
-                className="w-8 h-8 rounded-full object-cover border border-[#ECD7A9] shrink-0"
+                className="w-[clamp(28px,7.5vw,34px)] h-[clamp(28px,7.5vw,34px)] rounded-full object-cover border border-[#ECD7A9] shrink-0"
               />
               <div className="min-w-0">
-                <h1 className="font-serif text-[15px] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight truncate">
+                <h1 className="font-serif text-[clamp(14px,3.9vw,17px)] sm:text-[19px] font-bold text-[#29231F] leading-tight tracking-tight truncate">
                   {restaurantName}
                 </h1>
-                <div className="flex items-center gap-1.5 mt-0.5 flex-nowrap">
+                <div className="flex items-center gap-1 mt-0.5 flex-nowrap">
                   <span
-                    className={`text-[8px] uppercase tracking-[0.22em] text-[#766B61] font-semibold whitespace-nowrap ${hasTable && tableNumber ? "hidden sm:inline" : ""
+                    className={`text-[8px] uppercase tracking-[0.2em] text-[#766B61] font-semibold whitespace-nowrap ${hasTable && tableNumber ? "hidden sm:inline" : ""
                       }`}
                   >
                     CAFÉ & KITCHEN
@@ -1848,7 +1818,7 @@ export default function MenuPage() {
                         setShowNoTableModal(true);
                       }}
                       title="Change table number"
-                      className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="text-[clamp(9px,2.5vw,10.5px)] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-[clamp(6px,1.8vw,8px)] py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Users size={10} className="shrink-0" />
                       <span>T{tableNumber}</span>
@@ -1868,7 +1838,7 @@ export default function MenuPage() {
                     <button
                       type="button"
                       onClick={() => setShowNoTableModal(true)}
-                      className="text-[10px] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-2 py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="text-[clamp(9px,2.5vw,10.5px)] font-bold text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] hover:bg-[#EFE7DA] px-[clamp(6px,1.8vw,8px)] py-0.5 rounded-full inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <span>Select Table</span>
                     </button>
@@ -1878,11 +1848,11 @@ export default function MenuPage() {
             </div>
 
             {/* Right Header Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="flex items-center gap-[clamp(4px,1.4vw,8px)] sm:gap-2.5 shrink-0">
               {/* Search Toggle */}
               <button
                 onClick={() => setSearchOpen(!searchOpen)}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+                className="w-[clamp(32px,8.6vw,38px)] h-[clamp(32px,8.6vw,38px)] sm:w-10 sm:h-10 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
                 aria-label="Search food and drinks"
               >
                 <Search size={15} />
@@ -1892,7 +1862,7 @@ export default function MenuPage() {
               <button
                 data-cafe-cart-fallback-target="true"
                 onClick={() => setCartOpen(true)}
-                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
+                className="relative w-[clamp(32px,8.6vw,38px)] h-[clamp(32px,8.6vw,38px)] sm:w-10 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] btn-smooth-press"
                 aria-label="Shopping Cart"
               >
                 <ShoppingBag size={16} />
@@ -1912,11 +1882,11 @@ export default function MenuPage() {
                     setCartOpen(true);
                   }
                 }}
-                className="relative px-2.5 sm:px-3 h-9 sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press whitespace-nowrap"
+                className="relative px-[clamp(7px,2vw,11px)] sm:px-3 h-[clamp(32px,8.6vw,38px)] sm:h-10 rounded-xl bg-[#FFFDF9] border border-[#E5DDD1] flex items-center gap-1 text-[#29231F] shadow-2xs hover:bg-[#EFE7DA] text-xs font-semibold btn-smooth-press whitespace-nowrap"
                 aria-label="Current Order"
               >
                 <Clock size={14} className="text-[#7B4E35] shrink-0" />
-                <span className="text-[11px] font-semibold text-[#29231F]">Order</span>
+                <span className="text-[clamp(10px,2.8vw,11.5px)] font-semibold text-[#29231F]">Order</span>
                 {activeOrderId && (
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 )}
@@ -1952,70 +1922,72 @@ export default function MenuPage() {
             </div>
           )}
 
-          <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
+          <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-[clamp(10px,3vw,16px)] sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
             {/* ==================================================== */}
             {/* 2. HERO BANNER SECTION                               */}
             {/* ==================================================== */}
             <section
-              className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_12px_32px_-12px_rgba(41,35,31,0.16)] min-h-[325px] sm:min-h-[370px] md:min-h-[415px] flex flex-col justify-between"
+              className="relative overflow-hidden rounded-[22px] md:rounded-[28px] border border-[#DED4C7] bg-[#F7F3EB] shadow-[0_12px_32px_-12px_rgba(41,35,31,0.16)] min-h-[clamp(292px,82vw,356px)] sm:min-h-[370px] md:min-h-[415px] flex flex-col justify-between"
               style={{
                 background:
                   "linear-gradient(128deg, #F8F4EB 0%, #EFE1CA 40%, #E1C198 76%, #C8955E 100%)",
               }}
             >
-              {/* Animated React Bits Grainient Background (desktop only to keep mobile scrolling silky 60fps) */}
+              {/* Animated React Bits Grainient Background (mounted strictly on desktop viewports) */}
               <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                <div className="hidden md:block w-full h-full">
-                  <Grainient
-                    colors={["#F8F4EB", "#EFE1CA", "#E1C198", "#C8955E", "#8A5A3C"]}
-                    type="linear"
-                    angle={128}
-                    bands={1.4}
-                    speed={0.38}
-                    flow={0.75}
-                    scale={1.05}
-                    softness={0.95}
-                    silk={0.45}
-                    grainAmount={0.04}
-                    grainSize={1.25}
-                    grainAnimated={false}
-                    contrast={0.95}
-                    saturation={0.95}
-                    interactive={false}
-                    clickSwirl={false}
-                    dpr={1}
-                    paused={hasAnyOverlayOpen}
-                    className="w-full h-full"
-                  />
-                </div>
+                {isDesktopViewport && (
+                  <Suspense fallback={null}>
+                    <Grainient
+                      colors={["#F8F4EB", "#EFE1CA", "#E1C198", "#C8955E", "#8A5A3C"]}
+                      type="linear"
+                      angle={128}
+                      bands={1.4}
+                      speed={0.38}
+                      flow={0.75}
+                      scale={1.05}
+                      softness={0.95}
+                      silk={0.45}
+                      grainAmount={0.04}
+                      grainSize={1.25}
+                      grainAnimated={false}
+                      contrast={0.95}
+                      saturation={0.95}
+                      interactive={false}
+                      clickSwirl={false}
+                      dpr={1}
+                      paused={hasAnyOverlayOpen}
+                      className="w-full h-full"
+                    />
+                  </Suspense>
+                )}
                 {/* Soft editorial gradient scrim on left for sharp typography contrast */}
                 <div className="absolute inset-0 bg-gradient-to-r from-[#F8F5EF]/88 via-[#F8F5EF]/48 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#191410]/16 via-transparent to-transparent" />
               </div>
 
               {/* Foreground Hero Stage */}
-              <div className="relative z-10 px-5 sm:px-8 pt-5 sm:pt-7 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6">
+              <div className="relative z-10 px-[clamp(14px,4.5vw,22px)] sm:px-8 pt-[clamp(14px,4.5vw,22px)] sm:pt-7 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6">
                 {/* Left Column: Sarcastic Editorial Copy */}
                 <div className="flex-1 min-w-0 max-w-[465px] space-y-2.5 sm:space-y-3.5">
                   {/* Top Row: Eyebrow + Compact Mobile Logo Seal */}
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2.5">
                     <div className="space-y-2 sm:space-y-2.5 flex-1 min-w-0">
-                      <div className="menu-hero-stagger inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#FFFDF9]/82 border border-[#E5DDD1] shadow-2xs">
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#7B4E35]" />
-                        <p className="font-mono text-[9.5px] sm:text-[10.5px] uppercase tracking-[0.18em] font-bold text-[#6E452C] truncate">
+                      <div className="menu-hero-stagger inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFFDF9]/82 border border-[#E5DDD1] shadow-2xs max-w-full">
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#7B4E35] shrink-0" />
+                        <p className="font-mono text-[clamp(8.5px,2.3vw,10px)] sm:text-[10.5px] uppercase tracking-[0.12em] sm:tracking-[0.18em] font-bold text-[#6E452C] whitespace-nowrap">
                           GOOD VIBES ARE OUT OF STOCK
                         </p>
                       </div>
 
                       {/* Main Heading */}
-                      <h2 className="menu-hero-stagger font-serif text-[31px] sm:text-[42px] md:text-[48px] font-bold text-[#191410] leading-[0.98] tracking-[-0.025em]">
+                      <h2 className="menu-hero-stagger font-serif text-[clamp(25px,7.5vw,34px)] sm:text-[42px] md:text-[48px] font-bold text-[#191410] leading-[0.98] tracking-[-0.025em]">
                         Drink Coffee. <br />
                         <span className="italic font-normal text-[#7B4E35]">Tolerate Humans.</span>
                       </h2>
                     </div>
 
                     {/* Mobile Animated Café Seal */}
-                    <div className="menu-hero-stagger sm:hidden relative w-16 h-16 shrink-0">
+                    <div className="menu-hero-stagger sm:hidden relative w-[clamp(52px,15vw,66px)] h-[clamp(52px,15vw,66px)] shrink-0">
                       <div
                         className="pointer-events-none absolute -inset-1.5 rounded-full border border-dashed border-[#8E6314]/40"
                         aria-hidden="true"
@@ -2045,7 +2017,7 @@ export default function MenuPage() {
                   </div>
 
                   {/* Sarcastic Subtitle */}
-                  <p className="menu-hero-stagger text-[12px] sm:text-[13.5px] text-[#3A2F26] font-medium leading-[1.45] sm:leading-relaxed font-sans max-w-[330px] sm:max-w-[360px]">
+                  <p className="menu-hero-stagger text-[clamp(11.5px,3.2vw,13px)] sm:text-[13.5px] text-[#3A2F26] font-medium leading-[1.45] sm:leading-relaxed font-sans max-w-[330px] sm:max-w-[360px]">
                     Strong espresso for questionable mornings, shameless amounts of butter, and zero pressure to be a morning person.
                   </p>
 
@@ -2053,7 +2025,7 @@ export default function MenuPage() {
                   <div className="menu-hero-stagger pt-0.5">
                     <button
                       onClick={() => scrollToTarget("#category-scroller", 72)}
-                      className="px-5 sm:px-6 py-2.5 sm:py-3 rounded-full bg-[#29231F] text-[#FFFDF9] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 hover:bg-[#492C1B] shadow-[0_6px_16px_-6px_rgba(25,20,16,0.45)] transition-colors btn-smooth-press cursor-pointer"
+                      className="px-[clamp(16px,4.8vw,22px)] py-[clamp(9px,2.5vw,12px)] sm:px-6 sm:py-3 rounded-full bg-[#29231F] text-[#FFFDF9] font-semibold text-[clamp(11.5px,3.2vw,13px)] sm:text-sm inline-flex items-center gap-2 hover:bg-[#492C1B] shadow-[0_6px_16px_-6px_rgba(25,20,16,0.45)] transition-colors btn-smooth-press cursor-pointer"
                     >
                       <span>Show Me The Carbs</span>
                       <ArrowRight size={13} />
@@ -2062,8 +2034,8 @@ export default function MenuPage() {
 
                   {/* Editorial Fine-Print */}
                   <div className="menu-hero-stagger pt-0.5 flex items-center gap-2 text-[#5D4B3E]">
-                    <span className="w-5 h-[1.5px] bg-[#A86E4D] shrink-0" />
-                    <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.03em] font-medium">
+                    <span className="w-4 sm:w-5 h-[1.5px] bg-[#A86E4D] shrink-0" />
+                    <p className="font-mono text-[clamp(9.5px,2.6vw,10.8px)] sm:text-[11px] tracking-[0.02em] font-medium whitespace-nowrap">
                       Calories don&apos;t count before noon. (Or after.)
                     </p>
                   </div>
@@ -2109,7 +2081,7 @@ export default function MenuPage() {
               </div>
 
               {/* Sarcastic TextLoop Wave Ticker */}
-              <div className="relative z-10 w-full h-[46px] sm:h-[62px] md:h-[78px] overflow-hidden -mt-1 sm:-mt-2">
+              <div className="relative z-10 w-full h-[clamp(42px,11.5vw,56px)] sm:h-[62px] md:h-[78px] overflow-hidden -mt-1 sm:-mt-2">
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[138%] sm:w-full">
                   <TextLoop
                     text="CAFFEINE BEFORE PERSONALITY ✦ YOUR DIET STARTS TOMORROW ✦ PRETENDING TO ANSWER EMAILS"
@@ -2194,7 +2166,7 @@ export default function MenuPage() {
                 {/* Dietary Filter Buttons (Veg / Non-Veg) */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   {showDietaryFilter ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
                       {[
                         { id: "all", label: "All" },
                         { id: "veg", label: "Veg", icon: Leaf },
@@ -2206,7 +2178,7 @@ export default function MenuPage() {
                           <button
                             key={f.id}
                             onClick={() => setVegFilter(f.id as "all" | "veg" | "nonveg")}
-                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 btn-smooth-press ${isSelected
+                            className={`px-[clamp(9px,2.6vw,14px)] py-1.5 rounded-full text-[clamp(11px,2.9vw,12px)] font-semibold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap btn-smooth-press ${isSelected
                               ? "bg-[#7B4E35] text-white shadow-2xs"
                               : "bg-[#FFFDF9] text-[#766B61] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
                               }`}
@@ -2220,12 +2192,12 @@ export default function MenuPage() {
                   ) : (
                     <div />
                   )}
-                  <label className="flex items-center gap-2 text-xs font-medium text-[#766B61]">
+                  <label className="flex items-center gap-1.5 sm:gap-2 text-[clamp(11px,2.9vw,12px)] font-medium text-[#766B61]">
                     <span>Sort</span>
                     <select
                       value={menuSort}
                       onChange={(event) => setMenuSort(event.target.value as MenuSort)}
-                      className="rounded-full border border-[#E5DDD1] bg-[#FFFDF9] px-3 py-1.5 text-xs font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
+                      className="rounded-full border border-[#E5DDD1] bg-[#FFFDF9] px-2.5 sm:px-3 py-1.5 text-[clamp(11px,2.9vw,12px)] font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
                       aria-label="Sort menu items"
                     >
                       <option value="recommended">Recommended</option>
@@ -2988,7 +2960,12 @@ export default function MenuPage() {
           {showOffers && (
             <Suspense
               fallback={
-                <div className="fixed inset-0 z-[100] bg-[#191410]/72" />
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#191410]/72">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] px-4 py-2 text-xs font-semibold text-[#29231F] shadow-lg">
+                    <Sparkles size={15} className="text-[#8E6314] animate-pulse" />
+                    Opening offers…
+                  </div>
+                </div>
               }
             >
               <OffersGiftOverlay
@@ -3221,6 +3198,7 @@ export default function MenuPage() {
                 logoUrl={cafeLogoUrl}
                 facebookUrl={settings?.facebookUrl}
                 instagramUrl={settings?.instagramUrl}
+                googleReviewUrl={settings?.googleReviewUrl}
                 socialLinks={settings?.socialLinks}
               />
             </Suspense>

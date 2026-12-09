@@ -44,7 +44,7 @@ export default function OffersGiftOverlay({
     window.addEventListener("keydown", onKeyDown);
 
     // Fallback safety timer in case WebGL warm-up takes longer than expected
-    const readyTimer = window.setTimeout(() => setBoxReady(true), 350);
+    const readyTimer = window.setTimeout(() => setBoxReady(true), 150);
 
     return () => {
       window.removeEventListener("keydown", onKeyDown);

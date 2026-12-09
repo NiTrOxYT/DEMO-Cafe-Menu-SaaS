@@ -73,7 +73,9 @@ const random = ((seed: any) => () => {
   return (seed - 1) / 2147483646;
 })(23);
 
-const paperTexture = () => {
+let cachedPaperCanvas: HTMLCanvasElement | null = null;
+const getPaperCanvas = () => {
+  if (cachedPaperCanvas) return cachedPaperCanvas;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -95,14 +97,21 @@ const paperTexture = () => {
     }
   }
   ctx.putImageData(image, 0, 0);
-  const texture = new THREE.CanvasTexture(canvas);
+  cachedPaperCanvas = canvas;
+  return canvas;
+};
+
+const paperTexture = () => {
+  const texture = new THREE.CanvasTexture(getPaperCanvas());
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(3, 3);
   return texture;
 };
 
-const shadowTexture = () => {
+let cachedShadowCanvas: HTMLCanvasElement | null = null;
+const getShadowCanvas = () => {
+  if (cachedShadowCanvas) return cachedShadowCanvas;
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -115,8 +124,11 @@ const shadowTexture = () => {
   }
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-  return new THREE.CanvasTexture(canvas);
+  cachedShadowCanvas = canvas;
+  return canvas;
 };
+
+const shadowTexture = () => new THREE.CanvasTexture(getShadowCanvas());
 
 export const RIB_T = 0.024;
 
@@ -224,7 +236,7 @@ const sampleArc = (out: any, center: any, r: any, axis: any, startDir: any, step
 export const LID_R = 0.036;
 export const BODY_R = 0.03;
 
-export const armRest = (j: any) => {
+export const armRest = (j: any, compact = false) => {
   const dir = new THREE.Vector3(Math.sin((j * Math.PI) / 2), 0, Math.cos((j * Math.PI) / 2));
   const up = new THREE.Vector3(0, 1, 0);
   const down = new THREE.Vector3(0, -1, 0);
@@ -236,16 +248,17 @@ export const armRest = (j: any) => {
   const lidArm: any = [];
   const top = LID_TOP + L;
   const cross = j % 2 ? RIB_T * 0.85 : 0;
-  const steps = 26;
+  const steps = compact ? 16 : 26;
+  const arcSteps = compact ? 6 : 9;
   for (let i = 0; i < steps; i += 1) {
     const d = (lidHalf - r) * (i / steps);
     const k = Math.min(1, Math.max(0, (d - 0.05) / 0.09));
     const y = top + cross * (1 - k * k * (3 - 2 * k));
     lidArm.push({ p: at(d, y), n: up.clone(), t: dir.clone() });
   }
-  sampleArc(lidArm, at(lidHalf - r, LID_TOP - r), r + L, axis, up, 9);
-  sampleSegment(lidArm, at(lidHalf + L, LID_TOP - r), at(lidHalf + L, LID_BOTTOM + r), dir, 6);
-  sampleArc(lidArm, at(lidHalf - r, LID_BOTTOM + r), r + L, axis, dir, 9);
+  sampleArc(lidArm, at(lidHalf - r, LID_TOP - r), r + L, axis, up, arcSteps);
+  sampleSegment(lidArm, at(lidHalf + L, LID_TOP - r), at(lidHalf + L, LID_BOTTOM + r), dir, compact ? 4 : 6);
+  sampleArc(lidArm, at(lidHalf - r, LID_BOTTOM + r), r + L, axis, dir, arcSteps);
   lidArm.push({ p: at(lidHalf - r, LID_BOTTOM - L), n: down.clone(), t: dir.clone().negate() });
   lidArm.push({ p: at(lidHalf - r - 0.012, LID_BOTTOM - L), n: down.clone(), t: dir.clone().negate() });
   for (let i = 1; i < lidArm.length; i += 1) {
@@ -263,8 +276,8 @@ export const armRest = (j: any) => {
   const half = BOX.w / 2;
   const rb = BODY_R;
   const wallArm: any = [];
-  sampleSegment(wallArm, at(half + L, LID_BOTTOM + 0.05), at(half + L, -BOX.h / 2 + rb), dir, 26);
-  sampleArc(wallArm, at(half - rb, -BOX.h / 2 + rb), rb + L, axis, dir, 9);
+  sampleSegment(wallArm, at(half + L, LID_BOTTOM + 0.05), at(half + L, -BOX.h / 2 + rb), dir, compact ? 16 : 26);
+  sampleArc(wallArm, at(half - rb, -BOX.h / 2 + rb), rb + L, axis, dir, arcSteps);
   wallArm.push({ p: at(half - rb, -BOX.h / 2 - L), n: down.clone(), t: dir.clone().negate() });
   wallArm.push({ p: at(half - rb - 0.02, -BOX.h / 2 - L), n: down.clone(), t: dir.clone().negate() });
   return { lidArm, wallArm, dir, axis };
@@ -274,7 +287,7 @@ const BOW_RY = 0.034;
 const BOW_RZ = 0.062;
 export const BOW_Y = LID_TOP + BOX.lift + RIB_T * 1.85 + BOW_RY + RIB_T * 0.6;
 
-const loopSamples = (sign: any) => {
+const loopSamples = (sign: any, compact = false) => {
   const pts = [
     [0.0, 0.0],
     [0.06, 0.055],
@@ -298,7 +311,7 @@ const loopSamples = (sign: any) => {
     .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.22));
   const plane = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
   const out: any = [];
-  const n = 84;
+  const n = compact ? 48 : 84;
   for (let i = 0; i < n; i += 1) {
     const t = i / n;
     const p = curve.getPointAt(t).applyQuaternion(q);
@@ -314,9 +327,9 @@ const loopSamples = (sign: any) => {
   return { samples: out, centroid };
 };
 
-const knotSamples = () => {
+const knotSamples = (compact = false) => {
   const out: any = [];
-  const n = 40;
+  const n = compact ? 24 : 40;
   for (let i = 0; i < n; i += 1) {
     const a = (i / n) * TAU;
     const p = new THREE.Vector3(0, BOW_Y + Math.sin(a) * BOW_RY, Math.cos(a) * BOW_RZ);
@@ -397,7 +410,7 @@ const roundedSquare = (size: number, r: number) => {
   return shape;
 };
 
-const openBoxGeometry = (size: number, height: number, radius: number, wall: number) => {
+const openBoxGeometry = (size: number, height: number, radius: number, wall: number, compact = false) => {
   const bevel = 0.003;
   const outer = roundedSquare(size - bevel * 2, radius);
   const inner = roundedSquare(size - wall * 2 + bevel * 2, Math.max(0.004, radius - wall));
@@ -407,8 +420,8 @@ const openBoxGeometry = (size: number, height: number, radius: number, wall: num
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 10
+    bevelSegments: compact ? 1 : 2,
+    curveSegments: compact ? 6 : 10
   });
   ring.rotateX(-Math.PI / 2);
   ring.translate(0, -height / 2 + bevel, 0);
@@ -613,6 +626,7 @@ export const createGiftScene = ({
     look.core = theme === 'light' ? glow.map(v => v * 0.85) : glow.map(v => v + (1 - v) * 0.8);
     look.rimColor = mixHex(ribbonColor, 1, 0.45);
   }
+  const isCompact = typeof window !== 'undefined' && window.innerWidth < 768;
   const scene = new THREE.Scene();
   const root = new THREE.Group();
   scene.add(root);
@@ -639,12 +653,12 @@ export const createGiftScene = ({
     metalness: 0.12
   });
 
-  const body = new THREE.Mesh(openBoxGeometry(BOX.w, BOX.h, BODY_R, 0.026), bodyPaper);
+  const body = new THREE.Mesh(openBoxGeometry(BOX.w, BOX.h, BODY_R, 0.026, isCompact), bodyPaper);
   gift.add(body);
   const lid = new THREE.Group();
   lid.position.y = LID_CENTER;
   gift.add(lid);
-  const lidMesh = new THREE.Mesh(new RoundedBoxGeometry(BOX.lidW, BOX.lidH, BOX.lidW, 3, LID_R), lidPaper);
+  const lidMesh = new THREE.Mesh(new RoundedBoxGeometry(BOX.lidW, BOX.lidH, BOX.lidW, isCompact ? 2 : 3, LID_R), lidPaper);
   lid.add(lidMesh);
   const lidAnchor = new THREE.Group();
   lidAnchor.position.y = -LID_CENTER;
@@ -659,7 +673,7 @@ export const createGiftScene = ({
     return u < 0 ? 0.35 : 1 - 0.6 * Math.exp(-u / 0.03);
   };
   const arms = [0, 1, 2, 3].map((j: any) => {
-    const rest = armRest(j);
+    const rest = armRest(j, isCompact);
     const lidGeometry = ribbonGeometry(rest.lidArm, BOX.ribbon, { ao: lidArmAO });
     const wallGeometry = ribbonGeometry(rest.wallArm, BOX.ribbon, { ao: wallArmAO });
     const lidMeshArm = new THREE.Mesh(lidGeometry, ribbonMat);
@@ -678,7 +692,7 @@ export const createGiftScene = ({
   bow.add(bowSpin);
   const _to = new THREE.Vector3();
   const loops = [-1, 1].map((sign: any) => {
-    const { samples, centroid } = loopSamples(sign);
+    const { samples, centroid } = loopSamples(sign, isCompact);
     const ao = (p: any, n: any, s: any) => {
       _to.subVectors(p, centroid).normalize();
       const inner = Math.max(0, -n.dot(_to));
@@ -689,7 +703,7 @@ export const createGiftScene = ({
     return mesh;
   });
   const knot = new THREE.Mesh(
-    ribbonGeometry(knotSamples(), 0.13, { closed: true, ao: (p: any, n: any) => 1 - 0.35 * Math.max(0, -n.y) }),
+    ribbonGeometry(knotSamples(isCompact), 0.13, { closed: true, ao: (p: any, n: any) => 1 - 0.35 * Math.max(0, -n.y) }),
     ribbonMat
   );
   bowSpin.add(knot);
@@ -835,7 +849,7 @@ export const createGiftScene = ({
     renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: true,
+      antialias: !isCompact,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance'

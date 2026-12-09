@@ -303,6 +303,11 @@
 }
 
 html,
+body {
+  overflow-x: clip;
+}
+
+html,
 body,
 #root {
   background: #FAF8F5;

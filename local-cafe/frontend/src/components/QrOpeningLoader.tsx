@@ -101,182 +101,209 @@ export function QrOpeningLoader({
       splashTl
         .to(
           logoWrapRef.current,
-          { scale: 1, opacity: 1, duration: 0.42, ease: "back.out(1.3)" },
+          { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.25)" },
           0.02
         )
         .to(
           ringEl,
-          { strokeDashoffset: 0, duration: 0.62, ease: "power2.out" },
-          0.05
+          { strokeDashoffset: 0, duration: 0.72, ease: "power2.out" },
+          0.06
         )
         .fromTo(
           haloRef.current,
-          { scale: 0.85, opacity: 0.5 },
-          { scale: 1.28, opacity: 0, duration: 0.68, ease: "power2.out" },
-          0.08
+          { scale: 0.85, opacity: 0.48 },
+          { scale: 1.26, opacity: 0, duration: 0.68, ease: "power2.out" },
+          0.1
         )
         .to(
           titleRef.current,
-          { yPercent: 0, opacity: 1, duration: 0.42, ease: "power3.out" },
-          0.18
+          { yPercent: 0, opacity: 1, duration: 0.44, ease: "power3.out" },
+          0.26
         )
         .to(
           ruleRef.current,
-          { scaleX: 1, duration: 0.36, ease: "power2.out" },
-          0.32
+          { scaleX: 1, duration: 0.34, ease: "power2.out" },
+          0.46
         )
         .to(
           subRef.current,
           { y: 0, opacity: 1, duration: 0.32, ease: "power2.out" },
-          0.38
-        );
+          0.54
+        )
+        .to({}, { duration: 0.25 });
     },
     { scope: scopeRef }
   );
 
-  // Act 2: Wise-style swipe-up reveal right after splash completes & menu is ready.
+  // Act 2: Wait for fonts & layout settle behind the loader, then glide curtains open.
   useEffect(() => {
     if (!splashDone || !isGateReady || startedOpeningRef.current) return;
-    startedOpeningRef.current = true;
 
-    const root = scopeRef.current;
-    if (!root || prefersReducedMotion()) {
-      gsap.to(root, {
-        opacity: 0,
-        duration: 0.24,
-        ease: "power2.out",
-        onComplete,
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let activeTl: gsap.core.Timeline | null = null;
+    const targetEl = revealTargetRef?.current ?? null;
+
+    const launchSwipe = () => {
+      if (cancelled || startedOpeningRef.current) return;
+      startedOpeningRef.current = true;
+
+      const root = scopeRef.current;
+      if (!root || prefersReducedMotion()) {
+        gsap.to(root, {
+          opacity: 0,
+          duration: 0.24,
+          ease: "power2.out",
+          onComplete,
+        });
+        return;
+      }
+
+      if (targetEl) {
+        gsap.set(targetEl, {
+          y: 16,
+          willChange: "transform",
+          force3D: true,
+        });
+      }
+
+      const tl = gsap.timeline({
+        defaults: { force3D: true },
+        onComplete: () => {
+          if (targetEl) {
+            gsap.set(targetEl, { clearProps: "transform,willChange" });
+          }
+          onComplete();
+        },
       });
-      return;
-    }
+      activeTl = tl;
 
-    const targetEl = revealTargetRef?.current;
-    if (targetEl) {
-      gsap.set(targetEl, {
-        y: 36,
-        willChange: "transform",
-        force3D: true,
-      });
-    }
+      if (targetEl) {
+        tl.to(
+          targetEl,
+          {
+            y: 0,
+            duration: 0.54,
+            ease: "power3.out",
+          },
+          0.04
+        );
+      }
 
-    const tl = gsap.timeline({
-      defaults: { force3D: true },
-      onComplete: () => {
-        if (targetEl) {
-          gsap.set(targetEl, { clearProps: "transform,willChange" });
-        }
-        onComplete();
-      },
-    });
+      tl.fromTo(
+        darkHoodRef.current,
+        { y: 12, opacity: 1 },
+        { y: -16, opacity: 0.95, duration: 0.22, ease: "power2.out" },
+        0
+      );
 
-    if (targetEl) {
       tl.to(
-        targetEl,
+        medallionRef.current,
         {
           y: 0,
-          duration: 1.06,
-          ease: "power3.out",
+          scale: 1,
+          duration: 0.26,
+          ease: "back.out(1.2)",
         },
         0.02
       );
-    }
 
-    tl.fromTo(
-      darkHoodRef.current,
-      { y: 12, opacity: 1 },
-      { y: -16, opacity: 0.95, duration: 0.26, ease: "power2.out" },
-      0
-    );
+      tl.to(
+        arrowRef.current,
+        {
+          y: -2,
+          opacity: 1,
+          duration: 0.2,
+          ease: "power2.out",
+        },
+        0.02
+      ).to(
+        arrowRef.current,
+        {
+          y: 0,
+          duration: 0.16,
+          ease: "power2.inOut",
+        },
+        0.22
+      );
 
-    tl.to(
-      medallionRef.current,
-      {
-        y: 0,
-        scale: 1,
-        duration: 0.34,
-        ease: "back.out(1.25)",
-      },
-      0.02
-    );
+      tl.to(
+        centerShutterRef.current,
+        {
+          y: -140,
+          yPercent: -86,
+          duration: 0.56,
+          ease: "power3.inOut",
+        },
+        0
+      );
 
-    tl.to(
-      arrowRef.current,
-      {
-        y: -2,
-        opacity: 1,
-        duration: 0.28,
-        ease: "power2.out",
-      },
-      0.04
-    ).to(
-      arrowRef.current,
-      {
-        y: 0,
-        duration: 0.22,
-        ease: "power2.inOut",
-      },
-      0.32
-    );
+      tl.to(
+        darkHoodRef.current,
+        {
+          y: 0,
+          opacity: 0,
+          duration: 0.2,
+          ease: "power2.out",
+        },
+        0.2
+      );
 
-    tl.to(
-      centerShutterRef.current,
-      {
-        y: -140,
-        yPercent: -86,
-        duration: 0.82,
-        ease: "power3.inOut",
-      },
-      0
-    );
+      tl.to(
+        brandRef.current,
+        {
+          opacity: 0,
+          y: -16,
+          scale: 0.94,
+          duration: 0.18,
+          ease: "power2.in",
+        },
+        0.12
+      );
 
-    tl.to(
-      darkHoodRef.current,
-      {
-        y: 0,
-        opacity: 0,
-        duration: 0.24,
-        ease: "power2.out",
-      },
-      0.28
-    );
+      tl.to(
+        leftCurtainRef.current,
+        {
+          xPercent: -102,
+          duration: 0.42,
+          ease: "expo.inOut",
+        },
+        0.38
+      );
 
-    tl.to(
-      brandRef.current,
-      {
-        opacity: 0,
-        y: -16,
-        scale: 0.94,
-        duration: 0.2,
-        ease: "power2.in",
-      },
-      0.24
-    );
+      tl.to(
+        rightCurtainRef.current,
+        {
+          xPercent: 102,
+          duration: 0.42,
+          ease: "expo.inOut",
+        },
+        0.38
+      );
+    };
 
-    tl.to(
-      leftCurtainRef.current,
-      {
-        xPercent: -102,
-        duration: 0.48,
-        ease: "expo.inOut",
-      },
-      0.68
-    );
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    const waitFonts = fonts?.ready
+      ? Promise.race([fonts.ready.catch(() => {}), new Promise<void>((r) => window.setTimeout(r, 350))])
+      : Promise.resolve();
 
-    tl.to(
-      rightCurtainRef.current,
-      {
-        xPercent: 102,
-        duration: 0.48,
-        ease: "expo.inOut",
-      },
-      0.68
-    );
+    void waitFonts.then(() => {
+      if (cancelled) return;
+      raf1 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        raf2 = window.requestAnimationFrame(launchSwipe);
+      });
+    });
 
     return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
       if (targetEl) {
         gsap.set(targetEl, { clearProps: "transform,willChange" });
       }
-      tl.kill();
+      activeTl?.kill();
     };
   }, [splashDone, isGateReady, onComplete, revealTargetRef]);
 
@@ -438,7 +465,7 @@ export function QrOpeningLoader({
           <div className="overflow-hidden mt-3.5">
             <h1
               ref={titleRef}
-              className="text-3xl sm:text-4xl font-semibold tracking-tight"
+              className="text-[clamp(24px,7.2vw,32px)] sm:text-4xl font-semibold tracking-tight"
               style={{
                 fontFamily: "var(--font-serif, 'Playfair Display', Georgia, serif)",
                 color: "#F8F5EF",

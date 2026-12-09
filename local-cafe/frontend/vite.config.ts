@@ -14,6 +14,15 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "wouter"],
+          "vendor-gsap": ["gsap", "@gsap/react"],
+          "vendor-three": ["three"],
+        },
+      },
+    },
   },
   server: {
     port: 3000,

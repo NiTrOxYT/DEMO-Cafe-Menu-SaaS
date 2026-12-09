@@ -72,17 +72,17 @@
   flex-wrap: nowrap;
 }
 
-@media (max-width: 440px) {
+@media (max-width: 480px) {
   .gooey-nav--customer.gooey-nav--sm {
     --gn-pad: 4px;
-    --gn-gap: 2px;
-    --gn-font: 12px;
-    --gn-x: 10px;
+    --gn-gap: clamp(1px, 0.5vw, 2px);
+    --gn-font: clamp(10.5px, 3vw, 12.5px);
+    --gn-x: clamp(7px, 2.3vw, 12px);
     --gn-y: 8px;
   }
 
   .gooey-nav--customer .gooey-nav__link {
-    gap: 5px;
+    gap: clamp(3px, 1vw, 5px);
   }
 }
 

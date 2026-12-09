@@ -1,23 +1,32 @@
-import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import NotFound from "@/pages/not-found";
 import Menu from "@/pages/menu";
-import AnalyticsPage from "./pages/admin/analytics";
-import AdminLogin from "@/pages/admin/login";
-import AdminDashboard from "@/pages/admin/dashboard";
 import { AdminRouteGuard } from "@/components/AdminRouteGuard";
-import OrdersPage from "@/pages/admin/orders";
-import SettingsPage from "@/pages/admin/settings";
-import QRPage from "@/pages/admin/qr";
-import InventoryPage from "@/pages/admin/inventory";
-import RawMaterialsDashboard from "@/pages/admin/raw-materials";
-import RewardsPage from "@/pages/rewards";
-import CurrentOrder from "@/pages/current-order";
-import RewardsDashboard from "@/pages/rewards-dashboard";
-import BillPage from "@/pages/bill";
+
+const NotFound = lazy(() => import("@/pages/not-found"));
+const AnalyticsPage = lazy(() => import("./pages/admin/analytics"));
+const AdminLogin = lazy(() => import("@/pages/admin/login"));
+const AdminDashboard = lazy(() => import("@/pages/admin/dashboard"));
+const OrdersPage = lazy(() => import("@/pages/admin/orders"));
+const SettingsPage = lazy(() => import("@/pages/admin/settings"));
+const QRPage = lazy(() => import("@/pages/admin/qr"));
+const InventoryPage = lazy(() => import("@/pages/admin/inventory"));
+const RawMaterialsDashboard = lazy(() => import("@/pages/admin/raw-materials"));
+const RewardsPage = lazy(() => import("@/pages/rewards"));
+const CurrentOrder = lazy(() => import("@/pages/current-order"));
+const RewardsDashboard = lazy(() => import("@/pages/rewards-dashboard"));
+const BillPage = lazy(() => import("@/pages/bill"));
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-[100dvh] bg-[#F8F5EF] text-[#29231F] flex items-center justify-center p-6">
+      <div className="w-7 h-7 rounded-full border-2 border-[#7B4E35] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -88,6 +97,7 @@ function Router() {
   return (
     <>
       <RoutePwaMetaSync />
+      <Suspense fallback={<RouteLoadingFallback />}>
       <Switch>
       <Route path="/" component={Menu} />
       <Route path="/qr-menu" component={Menu} />
@@ -152,6 +162,7 @@ function Router() {
       <Route path="/bill" component={BillPage} />
       <Route component={NotFound} />
     </Switch>
+    </Suspense>
     </>
   );
 }

@@ -223,6 +223,7 @@ export default function OrdersPage() {
   const [tableFilter, setTableFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [recordLimit, setRecordLimit] = useState<50 | 100 | 200 | "all">(50);
   const [showFilters, setShowFilters] = useState(false);
   const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
@@ -912,8 +913,13 @@ export default function OrdersPage() {
     });
   }, [orders, activeSessions, filter, dateRange, dateFrom, dateTo, tableFilter, paymentFilter, searchQuery]);
 
+  const displayedOrders = useMemo(() => {
+    if (recordLimit === "all") return filteredOrders;
+    return filteredOrders.slice(0, recordLimit);
+  }, [filteredOrders, recordLimit]);
+
   const visibleTableGroups = useMemo(() => {
-    const visibleOrderIds = new Set(filteredOrders.map((order) => order.id));
+    const visibleOrderIds = new Set(displayedOrders.map((order) => order.id));
     const hasAdvancedFilters = dateRange !== "all"
       || tableFilter !== "all"
       || paymentFilter !== "all"
@@ -928,7 +934,7 @@ export default function OrdersPage() {
         if (filter === "active" && !hasAdvancedFilters) return group.isCurrentActive;
         return group.visibleOrders!.length > 0;
       });
-  }, [tableGroups, filteredOrders, filter, dateRange, tableFilter, paymentFilter, searchQuery]);
+  }, [tableGroups, displayedOrders, filter, dateRange, tableFilter, paymentFilter, searchQuery]);
 
   function exportFilteredOrders() {
     const headers = [
@@ -1176,6 +1182,7 @@ export default function OrdersPage() {
                       setTableFilter("all");
                       setPaymentFilter("all");
                       setSearchQuery("");
+                      setRecordLimit(50);
                     }}
                     className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
                   >
@@ -1185,9 +1192,32 @@ export default function OrdersPage() {
                 )}
               </div>
 
-              <p className="text-xs text-[#5E544B] tabular-nums" aria-live="polite">
-                Showing {filteredOrders.length} matching {filteredOrders.length === 1 ? "order" : "orders"}. Export uses these filters.
-              </p>
+              <div className="flex items-center gap-3 flex-wrap justify-end">
+                <p className="text-xs text-[#5E544B] tabular-nums" aria-live="polite">
+                  Showing {displayedOrders.length} of {filteredOrders.length} matching {filteredOrders.length === 1 ? "order" : "orders"}. Export uses filters.
+                </p>
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-0.5"
+                  role="group"
+                  aria-label="Records to show"
+                >
+                  <span className="px-2 text-[11px] font-medium text-muted-foreground">Show</span>
+                  {([50, 100, 200, "all"] as const).map((opt) => (
+                    <button
+                      key={String(opt)}
+                      type="button"
+                      onClick={() => setRecordLimit(opt)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        recordLimit === opt
+                          ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {opt === "all" ? "All" : opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {showFilters && (

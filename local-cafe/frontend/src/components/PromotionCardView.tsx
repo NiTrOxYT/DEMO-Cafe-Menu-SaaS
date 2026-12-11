@@ -844,13 +844,13 @@ export function PromotionCardView({
         )}
       </div>
 
-      {/* Interactive Footer: Redirect Buttons Appear When Card Flips to Back */}
-      <div className="relative z-10 flex flex-col items-center gap-2 px-4 pb-2.5">
+      {/* Interactive Footer Overlay: Pinned over bottom margin so toggling social links never resizes/shrinks the 3D Lanyard stage */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(76px+env(safe-area-inset-bottom)+10px)] z-10 flex flex-col items-center gap-2 px-4">
         <div
-          className={`flex flex-wrap items-center justify-center gap-2 transition-all duration-250 ease-out motion-reduce:transition-none ${
+          className={`flex flex-wrap items-center justify-center gap-2 transition-[opacity,transform] duration-250 ease-out motion-reduce:transition-none ${
             showRedirectOptions
-              ? "opacity-100 translate-y-0 pointer-events-auto"
-              : "opacity-0 translate-y-2 pointer-events-none h-0 overflow-hidden"
+              ? "opacity-100 translate-y-0"
+              : "opacity-0 translate-y-2"
           }`}
           aria-hidden={!showRedirectOptions}
         >
@@ -861,7 +861,9 @@ export function PromotionCardView({
               target="_blank"
               rel="noopener noreferrer"
               tabIndex={open && showRedirectOptions ? 0 : -1}
-              className="inline-flex items-center gap-2 rounded-full bg-[#FFFDF9] border border-[#E5DDD1] px-4 py-2 text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7B4E35] transition-colors shadow-xs"
+              className={`inline-flex items-center gap-2 rounded-full bg-[#FFFDF9]/95 border border-[#E5DDD1] px-4 py-2 text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7B4E35] transition-colors shadow-xs ${
+                showRedirectOptions ? "pointer-events-auto" : "pointer-events-none"
+              }`}
             >
               <BrandBadgeSvg kind={item.kind} />
               <span>{item.kind === "google" ? item.label : `Visit ${item.label}`}</span>

@@ -7,6 +7,7 @@ import {
   deleteServerBackupFile,
   getBackupSummary,
   listServerBackups,
+  pruneServerBackups,
   readServerBackupFile,
   restoreBackupArchive,
 } from "../lib/backup.js";
@@ -22,6 +23,7 @@ const uploadBackupFile = multer({
 // GET /api/backups/summary - Live counts & storage sizes + server backup history
 router.get("/summary", async (_req: Request, res: Response) => {
   try {
+    await pruneServerBackups(1);
     const [summary, backups] = await Promise.all([getBackupSummary(), listServerBackups()]);
     res.json({ summary, serverBackups: backups });
   } catch (err: any) {
@@ -42,10 +44,10 @@ router.get("/export", async (_req: Request, res: Response) => {
   }
 });
 
-// POST /api/backups/server - Save a snapshot in the server backup volume
+// POST /api/backups/server - Save a snapshot in the server backup volume (keeps only latest)
 router.post("/server", async (_req: Request, res: Response) => {
   try {
-    const created = await createServerBackup(14);
+    const created = await createServerBackup(1);
     res.status(201).json(created);
   } catch (err: any) {
     res.status(500).json({ error: "Failed to create server backup", details: err.message });

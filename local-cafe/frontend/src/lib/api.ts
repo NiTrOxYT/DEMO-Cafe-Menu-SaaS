@@ -1,5 +1,5 @@
 // Local Cafe Express API Client
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, type QueryClient } from "@tanstack/react-query";
 
 export interface Category {
   id: number;
@@ -280,6 +280,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
   const customerToken = getCustomerAccessToken();
   const res = await fetch(url, {
+    cache: "no-store",
     ...options,
     credentials: "include",
     headers: {
@@ -330,6 +331,7 @@ export type AdminPermissionKey =
   | "offers"
   | "raw_materials"
   | "analytics"
+  | "expenses"
   | "qr"
   | "printers"
   | "backups"
@@ -629,6 +631,27 @@ export async function updateOrderStatus(id: number, status: string): Promise<Ord
   });
 }
 
+export async function editOrder(
+  id: number,
+  data: {
+    items: Array<{
+      id?: number;
+      menuItemId?: number | null;
+      name: string;
+      quantity: number;
+      price: number;
+      variations?: any;
+      specialInstructions?: string | null;
+    }>;
+    notes?: string | null;
+  },
+): Promise<Order> {
+  return request(`/api/orders/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
 export async function deleteOrder(id: number): Promise<any> {
   return request(`/api/orders/${id}`, { method: "DELETE" });
 }
@@ -772,6 +795,87 @@ export async function getAnalytics(range = "all"): Promise<any> {
 }
 
 // ==========================================
+// EXPENSE MANAGEMENT
+// ==========================================
+
+export const EXPENSE_CATEGORIES = [
+  "Raw Materials & Milk",
+  "Rent & Utilities",
+  "Staff & Payroll",
+  "Packaging & Supplies",
+  "Equipment & Maintenance",
+  "Marketing & Offers",
+  "Software & Hosting",
+  "Other",
+] as const;
+
+export interface BusinessExpense {
+  id: number;
+  title: string;
+  category: string;
+  amount: number;
+  expenseDate: string; // YYYY-MM-DD (IST)
+  notes: string;
+  createdBy: string | null;
+  createdAt?: string;
+}
+
+export interface ExpensesResponse {
+  expenses: BusinessExpense[];
+  totalExpenses: number;
+}
+
+export const getExpensesQueryKey = (params?: {
+  startDate?: string;
+  endDate?: string;
+  category?: string;
+}) => ["admin", "expenses", params ?? {}] as const;
+
+export async function listExpenses(params?: {
+  startDate?: string;
+  endDate?: string;
+  category?: string;
+}): Promise<ExpensesResponse> {
+  const qs = new URLSearchParams();
+  if (params?.startDate) qs.set("startDate", params.startDate);
+  if (params?.endDate) qs.set("endDate", params.endDate);
+  if (params?.category && params.category !== "all") qs.set("category", params.category);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<ExpensesResponse>(`/api/expenses${suffix}`);
+}
+
+export async function createExpense(payload: {
+  title: string;
+  category: string;
+  amount: number;
+  expenseDate: string;
+  notes?: string;
+}): Promise<{ expense: BusinessExpense }> {
+  return request<{ expense: BusinessExpense }>("/api/expenses", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteExpense(id: number): Promise<{ success: boolean; id: number }> {
+  return request<{ success: boolean; id: number }>(`/api/expenses/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function useListExpenses(params?: {
+  startDate?: string;
+  endDate?: string;
+  category?: string;
+}) {
+  return useQuery({
+    queryKey: getExpensesQueryKey(params),
+    queryFn: () => listExpenses(params),
+    staleTime: 15_000,
+  });
+}
+
+// ==========================================
 // STORAGE / FILE UPLOAD
 // ==========================================
 
@@ -858,8 +962,111 @@ export function useListOrders(options?: { query?: any }) {
   return useQuery<Order[]>({
     queryKey: getListOrdersQueryKey(),
     queryFn: () => getAdminOrders(),
-    staleTime: 0,
+    staleTime: 15_000,
     ...options?.query,
+  });
+}
+
+export function applyOrderStatusPatchInCache(
+  queryClient: QueryClient,
+  patch: {
+    id: number;
+    status: string;
+    is_active?: boolean;
+    is_paid?: boolean;
+    autoKot?: {
+      kotNumber?: string;
+      jobId?: number;
+      status?: string;
+      errorMessage?: string | null;
+    } | null;
+  },
+): Order[] | undefined {
+  const key = getListOrdersQueryKey();
+  const prev = queryClient.getQueryData<Order[]>(key);
+  queryClient.setQueryData<Order[]>(key, (current) => {
+    if (!Array.isArray(current)) return current;
+    return current.map((o) => {
+      if (o.id !== patch.id) return o;
+      const nextIsActive =
+        patch.is_active !== undefined
+          ? patch.is_active
+          : patch.status !== "cancelled" && patch.status !== "completed";
+      const nextIsPaid =
+        patch.is_paid !== undefined
+          ? patch.is_paid
+          : patch.status === "completed"
+          ? true
+          : o.is_paid;
+      return {
+        ...o,
+        status: patch.status,
+        is_active: nextIsActive,
+        is_paid: nextIsPaid,
+        ...(patch.status === "preparing" ? { is_updated: false, latest_added_items: [] } : {}),
+        ...(patch.autoKot
+          ? {
+              kot_job_id: patch.autoKot.jobId ?? o.kot_job_id,
+              kot_print_status: patch.autoKot.status ?? o.kot_print_status,
+              kot_print_error: patch.autoKot.errorMessage ?? null,
+            }
+          : {}),
+      };
+    });
+  });
+  return prev;
+}
+
+export function upsertOrderInCache(queryClient: QueryClient, order: Partial<Order> & { id: number }): void {
+  const key = getListOrdersQueryKey();
+  queryClient.setQueryData<Order[]>(key, (current) => {
+    if (!Array.isArray(current)) return current;
+    const idx = current.findIndex((o) => o.id === order.id);
+    if (idx === -1) {
+      return [order as Order, ...current];
+    }
+    const next = [...current];
+    next[idx] = { ...next[idx], ...order };
+    return next;
+  });
+}
+
+export function removeOrderFromCache(queryClient: QueryClient, orderId: number): Order[] | undefined {
+  const key = getListOrdersQueryKey();
+  const prev = queryClient.getQueryData<Order[]>(key);
+  queryClient.setQueryData<Order[]>(key, (current) =>
+    Array.isArray(current) ? current.filter((o) => o.id !== orderId) : current,
+  );
+  return prev;
+}
+
+export function applyPrintJobUpdateInCache(
+  queryClient: QueryClient,
+  job: { id?: number; status?: string; error_message?: string | null; print_type?: string; order_id?: number | null; session_id?: number | null },
+): void {
+  if (!job || !job.id) return;
+  const key = getListOrdersQueryKey();
+  queryClient.setQueryData<Order[]>(key, (current) => {
+    if (!Array.isArray(current)) return current;
+    return current.map((o) => {
+      if (job.print_type === "KOT" && (o.kot_job_id === job.id || (job.order_id && o.id === job.order_id))) {
+        return {
+          ...o,
+          kot_job_id: job.id,
+          kot_print_status: job.status || o.kot_print_status,
+          kot_print_error: job.error_message ?? null,
+        };
+      }
+      if (job.print_type === "INVOICE" && (o.bill_job_id === job.id || (job.session_id && o.session_id === job.session_id))) {
+        return {
+          ...o,
+          bill_job_id: job.id,
+          bill_print_status: job.status || o.bill_print_status,
+          bill_print_error: job.error_message ?? null,
+        };
+      }
+      return o;
+    });
   });
 }
 

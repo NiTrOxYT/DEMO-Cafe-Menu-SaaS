@@ -12,6 +12,7 @@ export const ADMIN_PERMISSIONS = [
   "offers",
   "raw_materials",
   "analytics",
+  "expenses",
   "qr",
   "printers",
   "backups",
@@ -107,6 +108,17 @@ export function clearAdminCookie(res: Response) {
   res.clearCookie(COOKIE_NAME, { path: "/" });
 }
 
+const ADMIN_AUTH_CACHE_TTL_MS = 30_000;
+const adminAuthCache = new Map<number, { admin: AuthenticatedAdmin; expiresAt: number }>();
+
+export function invalidateAdminAuthCache(userId?: number): void {
+  if (typeof userId === "number" && Number.isInteger(userId)) {
+    adminAuthCache.delete(userId);
+    return;
+  }
+  adminAuthCache.clear();
+}
+
 export async function resolveAdminFromRequest(
   req: Request,
 ): Promise<AuthenticatedAdmin | null> {
@@ -121,6 +133,14 @@ export async function resolveAdminFromRequest(
   const payload = verifyAdminToken(token);
   if (!payload || payload.role !== "admin") return null;
 
+  const now = Date.now();
+  const cached = adminAuthCache.get(payload.id);
+  if (cached && cached.expiresAt > now) {
+    (req as any).admin = cached.admin;
+    (req as any)._resolvedAdminLoaded = true;
+    return cached.admin;
+  }
+
   const result = await query(
     `SELECT u.id, u.email, COALESCE(NULLIF(u.full_name, ''), u.email) AS name, u.is_active,
             u.role_id, r.name AS role_name, r.permissions, r.is_system
@@ -130,9 +150,15 @@ export async function resolveAdminFromRequest(
     [payload.id],
   );
 
-  if (result.rows.length === 0) return null;
+  if (result.rows.length === 0) {
+    adminAuthCache.delete(payload.id);
+    return null;
+  }
   const row = result.rows[0];
-  if (row.is_active === false) return null;
+  if (row.is_active === false) {
+    adminAuthCache.delete(payload.id);
+    return null;
+  }
 
   const isSystemAdmin = row.is_system === true || row.role_id == null;
   const admin: AuthenticatedAdmin = {
@@ -146,6 +172,7 @@ export async function resolveAdminFromRequest(
     permissions: isSystemAdmin ? [...ADMIN_PERMISSIONS] : normalizePermissions(row.permissions),
   };
 
+  adminAuthCache.set(payload.id, { admin, expiresAt: now + ADMIN_AUTH_CACHE_TTL_MS });
   (req as any).admin = admin;
   (req as any)._resolvedAdminLoaded = true;
   return admin;

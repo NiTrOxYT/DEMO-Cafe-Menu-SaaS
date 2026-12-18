@@ -31,6 +31,7 @@ export const BACKUP_TABLES = [
   "invoice_records",
   "print_jobs",
   "print_agents",
+  "business_expenses",
 ] as const;
 
 export interface BackupSnapshot {
@@ -184,17 +185,32 @@ export async function listServerBackups() {
   return files;
 }
 
-export async function createServerBackup(keepCount = 14) {
+export async function pruneServerBackups(keepCount = 1): Promise<number> {
+  const dir = await ensureWritableBackupDir();
+  const safeKeep = Math.max(1, Math.floor(keepCount));
+  const all = await listServerBackups();
+  let removed = 0;
+  for (const old of all.slice(safeKeep)) {
+    try {
+      await fs.unlink(path.join(dir, old.filename));
+      removed++;
+    } catch {
+      // ignore missing/busy files
+    }
+  }
+  return removed;
+}
+
+export async function createServerBackup(keepCount = 1) {
   const dir = await ensureWritableBackupDir();
   const { filename, buffer, summary } = await buildBackupArchive();
   const target = path.join(dir, filename);
-  await fs.writeFile(target, buffer);
+  const tmpTarget = path.join(dir, `.${filename}.tmp`);
+  await fs.writeFile(tmpTarget, buffer);
+  await fs.rename(tmpTarget, target);
 
-  // Prune older server snapshots beyond keepCount
-  const all = await listServerBackups();
-  for (const old of all.slice(keepCount)) {
-    await fs.unlink(path.join(dir, old.filename)).catch(() => {});
-  }
+  // Prune older server snapshots beyond keepCount (default: always keep only the latest backup)
+  await pruneServerBackups(keepCount);
 
   return { filename, ...summary, createdAt: new Date().toISOString() };
 }
@@ -368,10 +384,11 @@ export function startServerBackupScheduler(): void {
 
   const ensureRecentBackup = async () => {
     try {
+      await pruneServerBackups(1);
       const existing = await listServerBackups();
       const latestMs = existing[0] ? new Date(existing[0].createdAt).getTime() : 0;
       if (Date.now() - latestMs >= SIX_HOURS_MS) {
-        await createServerBackup(14);
+        await createServerBackup(1);
       }
     } catch {
       // Non-fatal in background

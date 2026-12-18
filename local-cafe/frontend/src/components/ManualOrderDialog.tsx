@@ -547,7 +547,7 @@ export function ManualOrderDialog({
                 className={`h-8 px-2.5 text-xs ${showExtraDetails ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9]" : ""}`}
               >
                 <UserPlus size={13} className="mr-1" />
-                Note / Guest
+                Guest Info
               </Button>
             </div>
           ) : (
@@ -592,7 +592,7 @@ export function ManualOrderDialog({
                     className={`h-8 px-2.5 text-xs ${showExtraDetails ? "bg-[#FAF3E6] text-[#8E6314] border-[#ECD7A9]" : ""}`}
                   >
                     <UserPlus size={13} className="mr-1" />
-                    Note / Guest
+                    Guest Info
                   </Button>
                 </div>
               </div>
@@ -606,7 +606,7 @@ export function ManualOrderDialog({
           )}
 
           {showExtraDetails && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <input
                 type="text"
                 value={customerName}
@@ -619,13 +619,6 @@ export function ManualOrderDialog({
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder="Phone (optional)"
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
-              />
-              <input
-                type="text"
-                value={orderNotes}
-                onChange={(e) => setOrderNotes(e.target.value)}
-                placeholder="Kitchen / parcel note"
                 className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
               />
             </div>
@@ -973,6 +966,30 @@ export function ManualOrderDialog({
                     </span>
                   </div>
                 )}
+              </div>
+
+              {/* Kitchen / KOT Remarks */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="manual-order-remarks"
+                    className="text-[11px] font-semibold text-foreground"
+                  >
+                    Remarks
+                  </label>
+                  <span className="text-[10px] font-medium text-[#8E6314]">
+                    Prints on KOT Ticket
+                  </span>
+                </div>
+                <input
+                  id="manual-order-remarks"
+                  type="text"
+                  maxLength={250}
+                  value={orderNotes}
+                  onChange={(e) => setOrderNotes(e.target.value)}
+                  placeholder="Add remarks (e.g. Less spicy, No onion, Parcel)..."
+                  className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-[#8E6314]"
+                />
               </div>
 
               {/* Action 1: Create Order (without KOT) or Create Order & Print KOT */}

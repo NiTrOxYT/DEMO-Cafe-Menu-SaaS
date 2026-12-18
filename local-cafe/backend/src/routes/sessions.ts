@@ -506,8 +506,46 @@ router.get("/sessions/:id/orders", async (req: Request, res: Response) => {
 router.get("/sessions/active", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
 
-    // Fix doubled bill: Aggregate members and orders in separate subqueries to prevent Cartesian product
+    // Scope all aggregations strictly to active sessions so historical rows are never scanned
     const result = await query(`
+      WITH active_sessions AS (
+        SELECT id, table_number, party_size, status, join_code, is_paid, created_at
+        FROM table_sessions
+        WHERE status = 'active'
+      ),
+      members_agg AS (
+        SELECT m.session_id, COUNT(*) AS members_count
+        FROM table_session_members m
+        JOIN active_sessions a ON a.id = m.session_id
+        GROUP BY m.session_id
+      ),
+      orders_agg AS (
+        SELECT
+          o.session_id,
+          COUNT(*) FILTER (WHERE o.status != 'cancelled') AS orders_count,
+          COUNT(*) AS any_orders_count,
+          COALESCE(SUM(o.total) FILTER (WHERE o.status != 'cancelled'), 0) AS total_amount,
+          COUNT(*) FILTER (WHERE o.status NOT IN ('served', 'cancelled', 'completed')) AS unserved_orders_count
+        FROM orders o
+        JOIN active_sessions a ON a.id = o.session_id
+        GROUP BY o.session_id
+      ),
+      unprinted_agg AS (
+        SELECT ord.session_id, COUNT(oi.id) AS unprinted_items_count
+        FROM orders ord
+        JOIN active_sessions a ON a.id = ord.session_id
+        JOIN order_items oi ON oi.order_id = ord.id
+        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
+        WHERE ord.status != 'cancelled' AND koi.order_item_id IS NULL
+        GROUP BY ord.session_id
+      ),
+      kots_agg AS (
+        SELECT kr.session_id, COUNT(*) AS kots_count
+        FROM kot_records kr
+        JOIN active_sessions a ON a.id = kr.session_id
+        WHERE kr.is_reprint = FALSE
+        GROUP BY kr.session_id
+      )
       SELECT 
         s.id,
         s.table_number,
@@ -524,38 +562,12 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
         COALESCE(k.unprinted_items_count, 0) AS unprinted_items_count,
         COALESCE(kr.kots_count, 0) AS kots_count,
         inv.invoice_number AS latest_invoice_number
-      FROM table_sessions s
-      LEFT JOIN (
-        SELECT session_id, COUNT(*) AS members_count
-        FROM table_session_members
-        GROUP BY session_id
-      ) m ON s.id = m.session_id
-      LEFT JOIN (
-        SELECT 
-          session_id, 
-          COUNT(*) FILTER (WHERE status != 'cancelled') AS orders_count, 
-          COUNT(*) AS any_orders_count,
-          COALESCE(SUM(total) FILTER (WHERE status != 'cancelled'), 0) AS total_amount,
-          COUNT(*) FILTER (WHERE status NOT IN ('served', 'cancelled', 'completed')) AS unserved_orders_count
-        FROM orders
-        GROUP BY session_id
-      ) o ON s.id = o.session_id
-      LEFT JOIN (
-        SELECT ord.session_id, COUNT(oi.id) AS unprinted_items_count
-        FROM order_items oi
-        JOIN orders ord ON oi.order_id = ord.id
-        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
-        WHERE ord.status != 'cancelled' AND koi.order_item_id IS NULL
-        GROUP BY ord.session_id
-      ) k ON s.id = k.session_id
-      LEFT JOIN (
-        SELECT session_id, COUNT(*) AS kots_count
-        FROM kot_records
-        WHERE is_reprint = FALSE
-        GROUP BY session_id
-      ) kr ON s.id = kr.session_id
+      FROM active_sessions s
+      LEFT JOIN members_agg m ON s.id = m.session_id
+      LEFT JOIN orders_agg o ON s.id = o.session_id
+      LEFT JOIN unprinted_agg k ON s.id = k.session_id
+      LEFT JOIN kots_agg kr ON s.id = kr.session_id
       LEFT JOIN invoice_records inv ON s.id = inv.session_id AND inv.is_superseded = FALSE
-      WHERE s.status = 'active'
       ORDER BY s.table_number ASC, s.created_at DESC
     `);
 

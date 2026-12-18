@@ -1,5 +1,5 @@
-import { Order, Category, MenuItem, RangeKey, AnalyticsResult } from "./types";
-import { getComparisonWindows, getIndiaDateParts, getOrderDate, isSameDay, makeIndiaDate } from "./date-utils";
+import { Order, Category, MenuItem, RangeKey, CustomDateRange, AnalyticsResult } from "./types";
+import { getComparisonWindows, getIndiaDateParts, getOrderDate, isSameDay, makeIndiaDate, parseIndiaDateString } from "./date-utils";
 import {
   buildOrderNetRevenueMap,
   calculatePaymentModes,
@@ -20,13 +20,17 @@ export function calculateAnalytics(
   orders: Order[],
   categories: Category[],
   menuItems: MenuItem[],
-  range: RangeKey
+  range: RangeKey,
+  customRange?: CustomDateRange
 ): AnalyticsResult {
   const now = new Date();
   const { year, month, day } = getIndiaDateParts(now);
   const yesterday = makeIndiaDate(year, month, day - 1, false);
 
-  const { currentStart, currentEnd, prevStart, prevEnd, hasComparison } = getComparisonWindows(range);
+  const { currentStart, currentEnd, prevStart, prevEnd, hasComparison } = getComparisonWindows(
+    range,
+    customRange
+  );
 
   // Compute net revenue per order across full dataset so cross-day session discounts allocate accurately
   const netRevenueMap = buildOrderNetRevenueMap(orders);
@@ -178,7 +182,7 @@ export function calculateAnalytics(
   const peakHour =
     [...hourlyDemandRaw].sort((a, b) => b.orders - a.orders)[0]?.hour || "No peak";
 
-  const dayTrend = generateDayTrend(scopedOrders, range, netRevenueMap);
+  const dayTrend = generateDayTrend(scopedOrders, range, netRevenueMap, customRange);
   const statusMix = Object.entries(statusStats).map(([name, value]) => ({
     name: name.charAt(0).toUpperCase() + name.slice(1),
     key: name,
@@ -229,4 +233,63 @@ export function calculateAnalytics(
   validateAnalytics(result);
 
   return result;
+}
+
+export interface ScopedExpenseRecord {
+  id: number;
+  title: string;
+  category: string;
+  amount: number;
+  expenseDate: string;
+  notes: string;
+  createdBy: string | null;
+  createdAt?: string;
+}
+
+/** Scope business expenses to the same IST date window used for gross revenue. */
+export function calculateScopedExpenses<T extends ScopedExpenseRecord>(
+  expenses: T[],
+  range: RangeKey,
+  customRange?: CustomDateRange,
+): {
+  scopedExpenses: T[];
+  totalExpenses: number;
+  categoryBreakdown: { category: string; amount: number; count: number; percent: number }[];
+} {
+  const { currentStart, currentEnd } = getComparisonWindows(range, customRange);
+
+  const scopedExpenses = expenses.filter((expense) => {
+    const parts = parseIndiaDateString(expense.expenseDate);
+    if (!parts) return false;
+    // Compare using midday IST so YYYY-MM-DD falls cleanly within [start..end] boundaries
+    const midday = new Date(
+      `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}T12:00:00+05:30`,
+    );
+    if (currentStart && midday < currentStart) return false;
+    if (currentEnd && midday > currentEnd) return false;
+    return true;
+  });
+
+  const totalExpenses =
+    Math.round(scopedExpenses.reduce((sum, item) => sum + Number(item.amount || 0), 0) * 100) / 100;
+
+  const map = new Map<string, { amount: number; count: number }>();
+  for (const item of scopedExpenses) {
+    const key = item.category || "Other";
+    const cur = map.get(key) || { amount: 0, count: 0 };
+    cur.amount += Number(item.amount || 0);
+    cur.count += 1;
+    map.set(key, cur);
+  }
+
+  const categoryBreakdown = Array.from(map.entries())
+    .map(([category, stat]) => ({
+      category,
+      amount: Math.round(stat.amount * 100) / 100,
+      count: stat.count,
+      percent: totalExpenses > 0 ? Math.round((stat.amount / totalExpenses) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  return { scopedExpenses, totalExpenses, categoryBreakdown };
 }

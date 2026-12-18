@@ -1,8 +1,14 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { calculateDaySellTotal } from "@/lib/analytics/revenue";
 import { animateStaggerIn, gsap, prefersReducedMotion, useGSAP } from "@/lib/gsap";
 import {
   useListOrders,
+  getListOrdersQueryKey,
+  applyOrderStatusPatchInCache,
+  upsertOrderInCache,
+  removeOrderFromCache,
+  applyPrintJobUpdateInCache,
   getOrderDisplayNumber,
   isLiveSessionOrder,
   updateOrderStatus as apiUpdateOrderStatus,
@@ -61,6 +67,7 @@ import {
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
 import { ManualOrderDialog, ManualOrderTargetSession } from "@/components/ManualOrderDialog";
+import { EditOrderDialog } from "@/components/EditOrderDialog";
 import { PartialPaymentModal } from "@/components/PartialPaymentModal";
 import { Button } from "@/components/ui/button";
 import {
@@ -126,21 +133,25 @@ function formatINR(n: number) {
   return `₹${Math.round(n)}`;
 }
 
+const ORDER_DATE_FMT = new Intl.DateTimeFormat("en-IN", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "Asia/Kolkata",
+});
+
+const ORDER_TIME_FMT = new Intl.DateTimeFormat("en-IN", {
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "Asia/Kolkata",
+});
+
 function formatOrderDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "Asia/Kolkata",
-  });
+  return ORDER_DATE_FMT.format(new Date(dateStr));
 }
 
 function formatOrderTime(dateStr: string) {
-  return new Date(dateStr).toLocaleTimeString("en-IN", {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "Asia/Kolkata",
-  });
+  return ORDER_TIME_FMT.format(new Date(dateStr));
 }
 
 // Audio helper centralized in @/lib/orderSound (plays /sound/order.mp3)
@@ -160,14 +171,12 @@ type OrderDateRange = "all" | "today" | "yesterday" | "7days" | "30days" | "cust
 
 function getIndiaDateKey(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
+  const ms = date.getTime();
+  if (!Number.isFinite(ms)) return "";
+  const ist = new Date(ms + 19_800_000);
+  return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    ist.getUTCDate(),
+  ).padStart(2, "0")}`;
 }
 
 function shiftDateKey(dateKey: string, days: number) {
@@ -180,12 +189,15 @@ function csvCell(value: unknown) {
   return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
-export default function OrdersPage() {
+export default function OrdersPage({ isActive = true }: { isActive?: boolean } = {}) {
+  const queryClient = useQueryClient();
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const {
     data: orders = [],
     isLoading,
     refetch: refetchOrders,
-  } = useListOrders({ query: { refetchInterval: 15000 } });
+  } = useListOrders({ query: { refetchInterval: isActive ? 45000 : false } });
   const [activeSessions, setActiveSessions] = useState<ActiveTableSessionSummary[]>([]);
   const [payingSessionId, setPayingSessionId] = useState<number | null>(null);
   const [payAction, setPayAction] = useState<"close" | "print" | null>(null);
@@ -233,13 +245,14 @@ export default function OrdersPage() {
   const prevExpandedGroupKeyRef = useRef<string | null>(null);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [manualOrderTarget, setManualOrderTarget] = useState<ManualOrderTargetSession | null>(null);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const { toast } = useToast();
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
   useGSAP(
     () => {
       if (isLoading) return;
-      animateStaggerIn(".orders-stat-card", { y: 10, duration: 0.34, stagger: 0.035 });
+      animateStaggerIn(".orders-stat-card", { y: 8, duration: 0.24, stagger: 0.025 });
     },
     { scope: ordersScopeRef, dependencies: [isLoading] },
   );
@@ -351,48 +364,46 @@ export default function OrdersPage() {
     { scope: ordersScopeRef, dependencies: [expandedGroupKey] },
   );
 
-  useGSAP(
-    () => {
-      if (isLoading) return;
-      animateStaggerIn(".orders-session-card", { y: 10, duration: 0.3, stagger: 0.035 });
-    },
-    {
-      scope: ordersScopeRef,
-      dependencies: [
-        isLoading,
-        filter,
-        dateRange,
-        tableFilter,
-        paymentFilter,
-        searchQuery,
-        orders.length,
-        activeSessions.length,
-      ],
-      revertOnUpdate: true,
-    },
-  );
+  const refreshTimerRef = useRef<number | null>(null);
+  const pendingRefreshRef = useRef<{ orders: boolean; sessions: boolean }>({
+    orders: false,
+    sessions: false,
+  });
 
-  function fetchOrders() {
-    void refetchOrders();
-  }
+  const fetchOrders = useCallback((cancelInFlight = false) => {
+    void refetchOrders({ cancelRefetch: cancelInFlight });
+  }, [refetchOrders]);
 
-  async function fetchSessions() {
+  const fetchSessions = useCallback(async () => {
     try {
       const sessions = await getActiveSessions();
       setActiveSessions(sessions);
     } catch (err) {
       console.error("Failed to load active sessions:", err);
     }
-  }
+  }, []);
 
-  async function fetchPrinterStatus() {
+  const scheduleRefresh = useCallback((ordersNeeded: boolean, sessionsNeeded: boolean) => {
+    pendingRefreshRef.current.orders = pendingRefreshRef.current.orders || ordersNeeded;
+    pendingRefreshRef.current.sessions = pendingRefreshRef.current.sessions || sessionsNeeded;
+    if (refreshTimerRef.current !== null) return;
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      const next = pendingRefreshRef.current;
+      pendingRefreshRef.current = { orders: false, sessions: false };
+      if (next.orders) fetchOrders(true);
+      if (next.sessions) void fetchSessions();
+    }, 120);
+  }, [fetchOrders, fetchSessions]);
+
+  const fetchPrinterStatus = useCallback(async () => {
     try {
       const status = await getPrinterStatus();
       setPrinterStatus(status);
     } catch {
       // Leave prior status or null if unreachable
     }
-  }
+  }, []);
 
   function initiateCloseSession(session: ActiveTableSessionSummary, tableOrders: Order[]) {
     const unresolved = tableOrders.filter((o) =>
@@ -560,83 +571,118 @@ export default function OrdersPage() {
     }
   }
 
+  const lastActiveSyncRef = useRef(0);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const now = Date.now();
+    if (now - lastActiveSyncRef.current > 10_000) {
+      lastActiveSyncRef.current = now;
+      void fetchSessions();
+      void fetchPrinterStatus();
+    }
+    const statusPoll = setInterval(fetchPrinterStatus, 20000);
+    return () => clearInterval(statusPoll);
+  }, [isActive, fetchSessions, fetchPrinterStatus]);
+
   useEffect(() => {
     initOrderNotificationSound();
-    fetchOrders();
-    fetchSessions();
-    fetchPrinterStatus();
-
-    const statusPoll = setInterval(fetchPrinterStatus, 20000);
 
     // Join admin realtime updates room
     joinAdminRoom();
 
     // Listen to Socket.IO order events
     const unsubCreated = onOrderCreated((newOrder) => {
-      playOrderNotificationSound();
-      toast({
-        title: "⚡ New Order Received!",
-        description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${getOrderDisplayNumber(newOrder)}`,
-      });
-      fetchOrders();
-      fetchSessions();
+      if (isActiveRef.current) {
+        playOrderNotificationSound();
+        toast({
+          title: "⚡ New Order Received!",
+          description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${getOrderDisplayNumber(newOrder)}`,
+        });
+      }
+      if (newOrder?.id) {
+        upsertOrderInCache(queryClient, newOrder);
+      }
+      if (isActiveRef.current) {
+        scheduleRefresh(false, true);
+      }
     });
 
     const unsubUpdated = onOrderUpdated((updatedOrder) => {
-      playOrderNotificationSound();
-      toast({
-        title: "⚡ Order Updated!",
-        description: `Items added to Table ${updatedOrder.table_number || updatedOrder.table_id || 1} (Order #${getOrderDisplayNumber(updatedOrder)})`,
-      });
-      fetchOrders();
-      fetchSessions();
+      if (isActiveRef.current) {
+        playOrderNotificationSound();
+        toast({
+          title: "⚡ Order Updated!",
+          description: `Items added to Table ${updatedOrder.table_number || updatedOrder.table_id || 1} (Order #${getOrderDisplayNumber(updatedOrder)})`,
+        });
+      }
+      if (updatedOrder?.id) {
+        upsertOrderInCache(queryClient, updatedOrder);
+      }
+      if (isActiveRef.current) {
+        scheduleRefresh(false, true);
+      }
     });
 
-    const unsubStatus = onOrderStatusChanged(() => {
-      fetchOrders();
-      fetchSessions();
+    const unsubStatus = onOrderStatusChanged((data) => {
+      if (data?.id) {
+        applyOrderStatusPatchInCache(queryClient, data);
+      }
+      if (isActiveRef.current) {
+        scheduleRefresh(false, true);
+      }
     });
 
-    const unsubDeleted = onOrderDeleted(() => {
-      fetchOrders();
-      fetchSessions();
+    const unsubDeleted = onOrderDeleted((data) => {
+      if (data?.id) {
+        removeOrderFromCache(queryClient, data.id);
+      }
+      if (isActiveRef.current) {
+        scheduleRefresh(false, true);
+      }
     });
 
     // Listen to Socket.IO table session events
     const unsubSessionCreated = onSessionCreated(() => {
-      fetchSessions();
+      if (isActiveRef.current) scheduleRefresh(false, true);
     });
 
     const unsubSessionUpdated = onSessionUpdated(() => {
-      fetchSessions();
+      if (isActiveRef.current) scheduleRefresh(false, true);
     });
 
     const unsubSessionFinished = onSessionFinished(() => {
-      fetchSessions();
-      fetchOrders();
+      if (isActiveRef.current) scheduleRefresh(true, true);
     });
 
     const unsubSessionPresence = onSessionPresenceChanged(({ sessionId, autoCloseAt }) => {
       setActiveSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, autoCloseAt } : s)),
       );
-      if (autoCloseAt) setCountdownNowMs(Date.now());
+      if (autoCloseAt && isActiveRef.current) setCountdownNowMs(Date.now());
     });
 
-    const unsubPrintJob = onPrintJobUpdated(() => {
-      fetchPrinterStatus();
-      fetchSessions();
-      fetchOrders();
+    const unsubPrintJob = onPrintJobUpdated((job) => {
+      applyPrintJobUpdateInCache(queryClient, job);
+      if (isActiveRef.current) {
+        fetchPrinterStatus();
+        scheduleRefresh(job?.status === "PRINTED", true);
+      }
     });
 
     const unsubReconnect = onSocketConnect(() => {
       joinAdminRoom();
-      fetchOrders();
-      fetchSessions();
+      if (isActiveRef.current) {
+        fetchOrders(true);
+        void fetchSessions();
+      }
     });
 
     return () => {
-      clearInterval(statusPoll);
+      if (refreshTimerRef.current !== null) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       unsubCreated();
       unsubUpdated();
       unsubStatus();
@@ -648,12 +694,25 @@ export default function OrdersPage() {
       unsubPrintJob();
       unsubReconnect();
     };
-  }, []);
+  }, [queryClient, fetchOrders, fetchSessions, scheduleRefresh]);
 
   async function updateOrderStatus(id: number, status: string) {
+    const previousOrders = applyOrderStatusPatchInCache(queryClient, { id, status });
     try {
       setUpdatingOrderId(id);
       const updated = await apiUpdateOrderStatus(id, status);
+      if (updated?.id) {
+        upsertOrderInCache(queryClient, {
+          ...updated,
+          ...(updated.autoKot
+            ? {
+                kot_job_id: updated.autoKot.jobId,
+                kot_print_status: updated.autoKot.status,
+                kot_print_error: updated.autoKot.errorMessage ?? null,
+              }
+            : {}),
+        });
+      }
       const displayNum = getOrderDisplayNumber(updated || orders.find((o) => o.id === id) || { id });
       if (status === "accepted" && updated?.autoKot) {
         const kot = updated.autoKot;
@@ -673,11 +732,18 @@ export default function OrdersPage() {
             title: `Order #${displayNum} Accepted — KOT Queued`,
             description: "Windows print agent/printer offline — KOT queued for printing.",
           });
+        } else {
+          toast({
+            title: `Order #${displayNum} Accepted — KOT Printing`,
+            description: `${kot.kotNumber || "KOT"} sent to thermal printer.`,
+          });
         }
       }
-      fetchOrders();
-      fetchSessions();
+      scheduleRefresh(status === "accepted", true);
     } catch (err: any) {
+      if (previousOrders) {
+        queryClient.setQueryData(getListOrdersQueryKey(), previousOrders);
+      }
       toast({
         variant: "destructive",
         title: "Status update failed",
@@ -718,11 +784,14 @@ export default function OrdersPage() {
 
   async function deleteOrder(id: number) {
     if (!window.confirm("Are you sure you want to delete this order?")) return;
+    const previousOrders = removeOrderFromCache(queryClient, id);
     try {
       await apiDeleteOrder(id);
-      fetchOrders();
-      fetchSessions();
+      scheduleRefresh(false, true);
     } catch (err: any) {
+      if (previousOrders) {
+        queryClient.setQueryData(getListOrdersQueryKey(), previousOrders);
+      }
       toast({
         variant: "destructive",
         title: "Delete failed",
@@ -969,6 +1038,41 @@ export default function OrdersPage() {
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   }
 
+  const orderHeaderStats = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: orders.length,
+      active: activeSessions.length,
+    };
+    const activeSessionIds = new Set(activeSessions.map((s) => s.id));
+    let inProgressOrdersCount = 0;
+    let servedReadyForBillCount = 0;
+
+    for (const o of orders) {
+      counts[o.status] = (counts[o.status] ?? 0) + 1;
+      if (isLiveSessionOrder(o, activeSessionIds)) {
+        if (["pending", "accepted", "preparing", "ready"].includes(o.status)) {
+          inProgressOrdersCount++;
+        } else if (o.status === "served" && !o.bill_generated) {
+          servedReadyForBillCount++;
+        }
+      }
+    }
+
+    const todayDateKey = getIndiaDateKey(new Date());
+    const todaySell = calculateDaySellTotal(
+      orders as any[],
+      (o) => getIndiaDateKey(o.created_at || "") === todayDateKey,
+    );
+
+    return {
+      counts,
+      activeSessionIds,
+      inProgressOrdersCount,
+      servedReadyForBillCount,
+      todaySell,
+    };
+  }, [orders, activeSessions]);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -977,32 +1081,13 @@ export default function OrdersPage() {
     );
   }
 
-  // Active count strictly reflects the number of currently active table sessions
-  const counts: Record<string, number> = {
-    all: orders.length,
-    active: activeSessions.length,
-  };
-  orders.forEach((o) => {
-    counts[o.status] = (counts[o.status] ?? 0) + 1;
-  });
-
-  const activeSessionIds = new Set(activeSessions.map((s) => s.id));
-
-  const inProgressOrdersCount = orders.filter(
-    (o) =>
-      isLiveSessionOrder(o, activeSessionIds) &&
-      ["pending", "accepted", "preparing", "ready"].includes(o.status),
-  ).length;
-
-  const servedReadyForBillCount = orders.filter(
-    (o) => isLiveSessionOrder(o, activeSessionIds) && o.status === "served" && !o.bill_generated,
-  ).length;
-
-  const todayDateKey = getIndiaDateKey(new Date());
-  const todaySell = calculateDaySellTotal(
-    orders as any[],
-    (o) => getIndiaDateKey(o.created_at || "") === todayDateKey,
-  );
+  const {
+    counts,
+    activeSessionIds,
+    inProgressOrdersCount,
+    servedReadyForBillCount,
+    todaySell,
+  } = orderHeaderStats;
 
   return (
     <div ref={ordersScopeRef} className="space-y-6">
@@ -1555,11 +1640,11 @@ export default function OrdersPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-sans text-[15px] font-bold tracking-[-0.01em] text-foreground truncate">
+                      <span className="font-sans text-[17px] font-bold tracking-[-0.015em] text-foreground truncate">
                         {sessionTitle}
                       </span>
                       {unservedCount > 0 ? (
-                        <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
+                        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
                           {unservedCount} active
                         </span>
                       ) : activeSession ? (
@@ -1572,19 +1657,19 @@ export default function OrdersPage() {
                             {autoCloseLabel === "Closing..." ? autoCloseLabel : `Closes in ${autoCloseLabel}`}
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-800 border border-teal-500/25">
+                          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-800 border border-teal-500/25">
                             {validSessionOrders.length > 0 ? "Ready" : "Open"}
                           </span>
                         )
                       ) : (
-                        <span className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                        <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
                           {group.statusLabel || "Past"}
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="font-sans text-[15px] font-bold tabular-nums text-foreground">
+                      <span className="font-sans text-[17px] font-extrabold tabular-nums text-[#7B4E35]">
                         {formatINR(tableTotal)}
                       </span>
                       <ChevronDown
@@ -1596,7 +1681,7 @@ export default function OrdersPage() {
                   </div>
 
                   {!isExpanded && (
-                    <div className="border-t border-border/60 pt-2 space-y-1">
+                    <div className="border-t border-border/60 pt-2 space-y-1.5">
                       {compactItems.length === 0 ? (
                         <p className="text-xs text-muted-foreground italic">
                           No orders placed yet — tap for options
@@ -1606,15 +1691,15 @@ export default function OrdersPage() {
                           {visibleCompactItems.map((item) => (
                             <div
                               key={item.id}
-                              className="flex items-center justify-between gap-2 text-xs leading-snug"
+                              className="flex items-center justify-between gap-2 text-[13px] leading-snug"
                             >
-                              <span className="text-foreground/90 truncate">
-                                <span className="font-semibold text-[#8E6314] tabular-nums mr-1">
+                              <span className="text-foreground font-medium truncate">
+                                <span className="font-extrabold text-[#7B4E35] tabular-nums mr-1.5">
                                   {item.quantity}×
                                 </span>
                                 {item.item_name}
                               </span>
-                              <span className="text-[#5E544B] font-medium tabular-nums shrink-0">
+                              <span className="text-xs text-[#5E544B] font-semibold tabular-nums shrink-0">
                                 {formatINR(item.price * item.quantity)}
                               </span>
                             </div>
@@ -1681,7 +1766,7 @@ export default function OrdersPage() {
                         </form>
                       ) : (
                         <div className="flex items-center gap-1.5">
-                          <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
+                          <span className="font-sans text-xl lg:text-[23px] font-extrabold tracking-[-0.02em] text-foreground">
                             {sessionTitle}
                           </span>
                           {canRenameSession && activeSession && (
@@ -1699,8 +1784,8 @@ export default function OrdersPage() {
                       )}
                       {activeSession ? (
                         <>
-                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
-                            <Users size={12} />
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
+                            <Users size={11} />
                             {activeSession.membersCount}/{activeSession.partySize} Guests
                           </span>
                           {activeSession.joinCode && (
@@ -1708,7 +1793,7 @@ export default function OrdersPage() {
                               PIN {activeSession.joinCode}
                             </span>
                           )}
-                          <span className="text-xs font-medium text-[#5E544B] tabular-nums">
+                          <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
                             Session #{activeSession.id}
                           </span>
                           {autoCloseLabel && (
@@ -1722,18 +1807,23 @@ export default function OrdersPage() {
                           )}
                         </>
                       ) : (
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
                           {group.statusLabel || "Past Session"} {group.sessionId ? `(#${group.sessionId})` : ""}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2.5 text-xs text-[#5E544B] tabular-nums">
-                      <span>
+                    <div className="flex items-baseline gap-2.5 tabular-nums">
+                      <span className="text-[11px] font-medium text-muted-foreground">
                         {validSessionOrders.length} {validSessionOrders.length === 1 ? "order" : "orders"} placed
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-foreground">
-                        Total Bill: {formatINR(tableTotal)}
+                      <span className="text-muted-foreground/50" aria-hidden="true">·</span>
+                      <span className="inline-flex items-baseline gap-1.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Total Bill
+                        </span>
+                        <span className="text-base lg:text-lg font-extrabold text-[#7B4E35]">
+                          {formatINR(tableTotal)}
+                        </span>
                       </span>
                     </div>
                   </div>
@@ -1881,7 +1971,7 @@ export default function OrdersPage() {
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
+                                <span className="text-[15px] font-extrabold tracking-tight tabular-nums text-foreground">
                                   Order #{getOrderDisplayNumber(order)}
                                 </span>
                                 <span
@@ -1890,13 +1980,26 @@ export default function OrdersPage() {
                                   {cfg.icon} {cfg.label}
                                 </span>
                               </div>
-                              <button
-                                onClick={() => deleteOrder(order.id)}
-                                title="Delete order"
-                                className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
-                              >
-                                <Trash2 size={13} />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                {order.status !== "cancelled" && !order.is_paid && !order.session_is_paid && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingOrder(order)}
+                                    title="Edit order"
+                                    className="text-muted-foreground/70 hover:text-[#8E6314] transition-colors p-1 rounded-md hover:bg-[#FAF3E6]"
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => deleteOrder(order.id)}
+                                  title="Delete order"
+                                  className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
                             </div>
 
                             {/* Guest identifier & submission time */}
@@ -1921,7 +2024,7 @@ export default function OrdersPage() {
                                   </span>
                                 )}
                               </div>
-                              <span className="flex flex-col items-end leading-tight text-[11px] shrink-0">
+                              <span className="flex flex-col items-end leading-tight text-[10.5px] text-muted-foreground shrink-0">
                                 <span>{formatOrderDate(order.created_at)}</span>
                                 <span>{formatOrderTime(order.created_at)}</span>
                               </span>
@@ -1929,22 +2032,22 @@ export default function OrdersPage() {
                           </div>
 
                           {/* Order Items */}
-                          <div className="space-y-1 border-t border-border pt-2 text-xs">
+                          <div className="space-y-1.5 border-t border-border pt-2.5">
                             {order.order_items && order.order_items.length > 0 ? (
                               order.order_items.map((item) => (
                                 <div
                                   key={item.id}
-                                  className="flex justify-between items-center text-muted-foreground"
+                                  className="flex justify-between items-baseline gap-2.5"
                                 >
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="w-4 h-4 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-[9px]">
-                                      {item.quantity}
+                                  <div className="flex items-baseline gap-2 min-w-0">
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[#FAF3E6] border border-[#ECD7A9] text-[#7B4E35] font-extrabold text-[11.5px] tabular-nums shrink-0 leading-none">
+                                      {item.quantity}×
                                     </span>
-                                    <span className="text-foreground font-medium text-xs">
+                                    <span className="text-foreground font-semibold text-[13.5px] sm:text-sm leading-snug">
                                       {item.item_name}
                                     </span>
                                   </div>
-                                  <span className="text-foreground font-semibold text-xs">
+                                  <span className="text-[#5E544B] font-semibold text-xs sm:text-[13px] tabular-nums shrink-0">
                                     ₹{item.price * item.quantity}
                                   </span>
                                 </div>
@@ -1961,24 +2064,24 @@ export default function OrdersPage() {
                           )}
 
                           {/* Order Footer with Individual Status Progression Button */}
-                          <div className="flex items-center justify-between border-t border-border pt-2">
+                          <div className="flex items-center justify-between border-t border-border pt-2.5">
                             <div>
                               {Number(order.discount) > 0 ? (
                                 <div>
-                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                  <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground tabular-nums">
                                     <span>Subtotal: {formatINR(order.subtotal)}</span>
                                     <span className="text-emerald-600 font-semibold">
                                       ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
                                     </span>
                                   </div>
-                                  <p className="text-sm font-bold text-foreground">
+                                  <p className="text-base sm:text-[17px] font-extrabold tabular-nums text-foreground">
                                     {formatINR(order.total)}
                                   </p>
                                 </div>
                               ) : (
                                 <div>
-                                  <p className="text-xs text-muted-foreground">Subtotal</p>
-                                  <p className="text-sm font-bold text-foreground">
+                                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Subtotal</p>
+                                  <p className="text-base sm:text-[17px] font-extrabold tabular-nums text-foreground">
                                     {formatINR(order.total)}
                                   </p>
                                 </div>
@@ -2268,6 +2371,18 @@ export default function OrdersPage() {
             tableNumber,
           })
         }
+      />
+
+      <EditOrderDialog
+        order={editingOrder}
+        open={Boolean(editingOrder)}
+        onOpenChange={(open) => {
+          if (!open) setEditingOrder(null);
+        }}
+        onSaved={(updated) => {
+          upsertOrderInCache(queryClient, updated);
+          void fetchSessions();
+        }}
       />
 
       {/* Payment Method & Generate Bill Dialog */}

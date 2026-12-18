@@ -646,7 +646,7 @@ export async function runMigrations() {
       VALUES (
         'Owner',
         'Full unrestricted access to every admin panel, users, and backups',
-        ARRAY['overview','menu','orders','offers','raw_materials','analytics','qr','printers','backups','settings','users'],
+        ARRAY['overview','menu','orders','offers','raw_materials','analytics','expenses','qr','printers','backups','settings','users'],
         TRUE
       )
       ON CONFLICT (name) DO UPDATE SET
@@ -658,7 +658,7 @@ export async function runMigrations() {
       SELECT v.name, v.description, v.permissions, FALSE
       FROM (
         VALUES
-          ('Manager', 'Manage daily operations, menu, stock, analytics, and printers', ARRAY['overview','menu','orders','offers','raw_materials','analytics','qr','printers','settings']),
+          ('Manager', 'Manage daily operations, menu, stock, analytics, expenses, and printers', ARRAY['overview','menu','orders','offers','raw_materials','analytics','expenses','qr','printers','settings']),
           ('Cashier', 'Take and settle orders, sessions, and print customer bills', ARRAY['overview','orders']),
           ('Kitchen Staff', 'Monitor incoming orders and track raw material inventory', ARRAY['orders','raw_materials'])
       ) AS v(name, description, permissions)
@@ -703,6 +703,29 @@ export async function runMigrations() {
       GROUP BY 1
       ON CONFLICT (order_date) DO UPDATE
         SET last_number = GREATEST(daily_order_counters.last_number, EXCLUDED.last_number);
+
+      -- 15. Performance indexes eliminating full-table & lateral scans on orders, sessions, KOTs & print jobs
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_order_type_id ON print_jobs(order_id, print_type, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_kot_type_id ON print_jobs(kot_id, print_type, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_print_jobs_session_type_id ON print_jobs(session_id, print_type, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_invoice_records_session_superseded_created ON invoice_records(session_id, created_at DESC) WHERE is_superseded = FALSE;
+      CREATE INDEX IF NOT EXISTS idx_orders_session_status ON orders(session_id, status);
+      CREATE INDEX IF NOT EXISTS idx_orders_created_id_desc ON orders(created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_print_agents_active_heartbeat ON print_agents(is_active, last_heartbeat_at DESC);
+
+      -- 16. Business Expense Management
+      CREATE TABLE IF NOT EXISTS business_expenses (
+        id SERIAL PRIMARY KEY,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Other',
+        amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+        expense_date DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
+        notes TEXT DEFAULT '',
+        created_by TEXT,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_business_expenses_date ON business_expenses(expense_date DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_business_expenses_category ON business_expenses(category);
     `);
 
     console.log("[Migration] Schema migration completed successfully with zero copied production rows.");

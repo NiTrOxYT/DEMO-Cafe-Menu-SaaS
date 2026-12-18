@@ -19,7 +19,6 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { getSettings, RestaurantSettings } from "@/lib/api";
 import QRCode from "qrcode";
-import jsPDF from "jspdf";
 
 const QR_BASE_URL_KEY = "local_cafe_qr_base_url";
 const QR_THEME_KEY = "local_cafe_qr_botanical_theme";
@@ -918,6 +917,7 @@ export default function QRPage() {
   const downloadMultiCardSheetPDF = async () => {
     try {
       setGeneratingPdf(true);
+      const { default: jsPDF } = await import("jspdf");
       const doc = new jsPDF({
         orientation: "portrait",
         unit: "mm",

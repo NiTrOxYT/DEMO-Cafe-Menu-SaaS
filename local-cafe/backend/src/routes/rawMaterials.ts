@@ -1192,12 +1192,33 @@ export async function reverseOrderRawMaterials(
     return;
   }
 
-  // Fetch all recipe_consumption movements recorded for this order
+  // Compute net recipe consumption minus prior reversals via CTE so FOR UPDATE OF r works cleanly
   const movRes = await client.query(
-    `SELECT rmm.raw_material_id, rmm.base_quantity, r.name, r.base_unit, r.current_stock
-     FROM raw_material_movements rmm
-     JOIN raw_materials r ON rmm.raw_material_id = r.id
-     WHERE rmm.order_id = $1 AND rmm.movement_type = 'recipe_consumption'
+    `WITH net_consumption AS (
+       SELECT
+         rmm.raw_material_id,
+         SUM(
+           CASE
+             WHEN rmm.movement_type = 'recipe_consumption' THEN rmm.base_quantity
+             WHEN rmm.movement_type = 'order_reversal' THEN -rmm.base_quantity
+             ELSE 0
+           END
+         ) AS base_quantity
+       FROM raw_material_movements rmm
+       WHERE rmm.order_id = $1
+         AND rmm.movement_type IN ('recipe_consumption', 'order_reversal')
+       GROUP BY rmm.raw_material_id
+       HAVING SUM(
+         CASE
+           WHEN rmm.movement_type = 'recipe_consumption' THEN rmm.base_quantity
+           WHEN rmm.movement_type = 'order_reversal' THEN -rmm.base_quantity
+           ELSE 0
+         END
+       ) > 0.0001
+     )
+     SELECT nc.raw_material_id, nc.base_quantity, r.name, r.base_unit, r.current_stock
+     FROM net_consumption nc
+     JOIN raw_materials r ON r.id = nc.raw_material_id
      FOR UPDATE OF r`,
     [orderId]
   );

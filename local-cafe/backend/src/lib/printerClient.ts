@@ -192,29 +192,34 @@ export async function isAnyPrinterOnlineNow(): Promise<boolean> {
   return Boolean(legacy.serviceOnline && legacy.printer?.online);
 }
 
-export async function dispatchPrintJob(jobRow: {
-  id: number;
-  print_type: "KOT" | "INVOICE" | "TEST" | "CALIBRATION";
-  idempotency_key: string;
-  escpos_payload: string;
-  preview_text: string | null;
-  printer_name: string | null;
-  session_id: number | null;
-  kot_id: number | null;
-  invoice_id: number | null;
-  metadata?: Record<string, any>;
-}): Promise<{
+export async function dispatchPrintJob(
+  jobRow: {
+    id: number;
+    print_type: "KOT" | "INVOICE" | "TEST" | "CALIBRATION";
+    idempotency_key: string;
+    escpos_payload: string;
+    preview_text: string | null;
+    printer_name: string | null;
+    session_id: number | null;
+    kot_id: number | null;
+    invoice_id: number | null;
+    metadata?: Record<string, any>;
+  },
+  options: { waitForSettlement?: boolean } = {}
+): Promise<{
   status: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN";
   printerName?: string | null;
   errorMessage?: string | null;
   retryCount?: number;
   printedAt?: string | null;
 }> {
+  const waitForSettlement = options.waitForSettlement !== false;
+
   // When an outbound Windows Print Agent is registered (recommended for cloud-hosted Docker + café PC),
-  // wake the agent poller and briefly await real spooler confirmation if a live printer is connected.
+  // wake the agent poller and optionally await real spooler confirmation if a live printer is connected.
   if (process.env.DISABLE_LEGACY_PRINTER_PUSH === "true" || (await hasRegisteredOutboundAgents())) {
-    const liveOnline = await hasLiveOnlineOutboundAgent();
-    const waitPromise = liveOnline ? waitForJobSettlement(jobRow.id, 4500) : null;
+    const liveOnline = waitForSettlement ? await hasLiveOnlineOutboundAgent() : false;
+    const waitPromise = waitForSettlement && liveOnline ? waitForJobSettlement(jobRow.id, 4500) : null;
     notifyPrintAgentJobReady();
     if (waitPromise) {
       const settled = await waitPromise;
@@ -228,6 +233,54 @@ export async function dispatchPrintJob(jobRow: {
         };
       }
     }
+    return {
+      status: "PENDING",
+      printerName: jobRow.printer_name,
+      errorMessage: null,
+    };
+  }
+
+  if (!waitForSettlement) {
+    setImmediate(() => {
+      serviceFetch(
+        "/print",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            jobId: jobRow.id,
+            idempotencyKey: jobRow.idempotency_key,
+            printType: jobRow.print_type,
+            printerName: jobRow.printer_name || undefined,
+            escposBase64: jobRow.escpos_payload,
+            previewText: jobRow.preview_text,
+            metadata: jobRow.metadata || {},
+            immediate: true,
+          }),
+        },
+        12000
+      )
+        .then(async (res) => {
+          const body = (await res.json().catch(() => ({}))) as { job?: any; error?: string };
+          if (!res.ok && !body.job) {
+            await applyJobStatusToDb(jobRow.id, {
+              status: "FAILED",
+              errorMessage: body.error || `Printer service HTTP ${res.status}`,
+            });
+            return;
+          }
+          const svcJob = body.job;
+          await applyJobStatusToDb(jobRow.id, {
+            status: svcJob?.status || "PENDING",
+            printerName: svcJob?.printerName || jobRow.printer_name,
+            errorMessage: svcJob?.errorMessage || null,
+            retryCount: svcJob?.retryCount ?? 0,
+            printedAt: svcJob?.printedAt || null,
+          });
+        })
+        .catch(() => {
+          // Leave PENDING for polling/recovery without failing the caller's HTTP response
+        });
+    });
     return {
       status: "PENDING",
       printerName: jobRow.printer_name,

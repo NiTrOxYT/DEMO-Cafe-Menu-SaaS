@@ -313,12 +313,103 @@ export async function reverseOrderInventory(
   await reverseOrderRawMaterials(client, orderId, performedBy);
 }
 
-// GET /api/orders (Admin only - returns all orders with child order_items)
+// GET /api/orders (Admin only - returns orders with child order_items; supports optional ?days=N or ?limit=N)
 router.get("/orders", requirePermission("orders", "overview"), async (req: Request, res: Response) => {
   try {
+    const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : null;
+    const rawDays = req.query.days !== undefined ? parseInt(String(req.query.days), 10) : null;
+    const activeOnly = req.query.activeOnly === "true";
+
+    const filterClauses: string[] = [];
+    const params: any[] = [];
+    if (activeOnly) {
+      filterClauses.push("(s.status = 'active' OR o.is_active = true)");
+    } else if (rawDays && Number.isFinite(rawDays) && rawDays > 0) {
+      params.push(rawDays);
+      filterClauses.push(`(o.created_at >= NOW() - ($${params.length}::int * INTERVAL '1 day') OR s.status = 'active' OR o.is_active = true)`);
+    }
+
+    const whereClause = filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
+    let limitClause = "";
+    if (rawLimit && Number.isFinite(rawLimit) && rawLimit > 0) {
+      params.push(Math.min(rawLimit, 5000));
+      limitClause = `LIMIT $${params.length}`;
+    }
 
     const ordersRes = await query(`
-      SELECT 
+      WITH target_orders AS (
+        SELECT o.*
+        FROM orders o
+        LEFT JOIN table_sessions s ON o.session_id = s.id
+        ${whereClause}
+        ORDER BY o.created_at DESC, o.id DESC
+        ${limitClause}
+      ),
+      order_kot_map AS (
+        SELECT DISTINCT oi.order_id, koi.kot_id
+        FROM order_items oi
+        JOIN target_orders t ON t.id = oi.order_id
+        JOIN kot_order_items koi ON koi.order_item_id = oi.id
+      ),
+      latest_kot_jobs AS (
+        SELECT DISTINCT ON (pj.ord_id)
+          pj.ord_id AS order_id,
+          pj.id AS kot_job_id,
+          pj.status AS kot_print_status,
+          pj.error_message AS kot_print_error
+        FROM (
+          SELECT p.id, p.status, p.error_message, p.order_id AS ord_id
+          FROM print_jobs p
+          JOIN target_orders t ON t.id = p.order_id
+          WHERE p.print_type = 'KOT'
+          UNION ALL
+          SELECT p.id, p.status, p.error_message, okm.order_id AS ord_id
+          FROM print_jobs p
+          JOIN order_kot_map okm ON okm.kot_id = p.kot_id
+          WHERE p.print_type = 'KOT'
+        ) pj
+        ORDER BY pj.ord_id, pj.id DESC
+      ),
+      latest_bill_jobs AS (
+        SELECT DISTINCT ON (pj.session_id)
+          pj.session_id,
+          pj.id AS bill_job_id,
+          pj.status AS bill_print_status,
+          pj.error_message AS bill_print_error
+        FROM print_jobs pj
+        JOIN invoice_records ir2 ON ir2.id = pj.invoice_id
+        WHERE pj.print_type = 'INVOICE'
+          AND pj.session_id IS NOT NULL
+          AND ir2.is_superseded = FALSE
+        ORDER BY pj.session_id, pj.id DESC
+      ),
+      order_items_agg AS (
+        SELECT
+          oi.order_id,
+          json_agg(
+            json_build_object(
+              'id', oi.id,
+              'order_id', oi.order_id,
+              'menu_item_id', oi.menu_item_id,
+              'item_name', oi.item_name,
+              'quantity', oi.quantity,
+              'price', oi.price,
+              'variations', oi.variations,
+              'special_instructions', oi.special_instructions,
+              'kot_id', koi.kot_id,
+              'kot_status', kr.status,
+              'kot_number', kr.kot_number,
+              'created_at', oi.created_at
+            )
+            ORDER BY oi.id ASC
+          ) AS order_items
+        FROM order_items oi
+        JOIN target_orders t ON t.id = oi.order_id
+        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
+        LEFT JOIN kot_records kr ON koi.kot_id = kr.id
+        GROUP BY oi.order_id
+      )
+      SELECT
         o.id,
         o.daily_order_number,
         o.cafe_id,
@@ -350,13 +441,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         COALESCE(s.upi_amount, 0) AS session_upi_amount,
         COALESCE(s.cash_amount, 0) AS session_cash_amount,
         COALESCE(s.manual_discount, 0) AS session_manual_discount,
-        EXISTS (
-          SELECT 1
-          FROM invoice_records ir
-          WHERE ir.session_id = o.session_id
-            AND ir.is_superseded = FALSE
-            AND ir.created_at >= o.created_at
-        ) AS bill_generated,
+        (ir.id IS NOT NULL AND ir.created_at >= o.created_at) AS bill_generated,
         lkj.kot_job_id,
         lkj.kot_print_status,
         lkj.kot_print_error,
@@ -364,63 +449,16 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         lbj.bill_print_status,
         lbj.bill_print_error,
         o.created_at,
-        COALESCE(
-          json_agg(
-            json_build_object(
-              'id', oi.id,
-              'order_id', oi.order_id,
-              'menu_item_id', oi.menu_item_id,
-              'item_name', oi.item_name,
-              'quantity', oi.quantity,
-              'price', oi.price,
-              'variations', oi.variations,
-              'special_instructions', oi.special_instructions,
-              'kot_id', koi.kot_id,
-              'kot_status', kr.status,
-              'kot_number', kr.kot_number,
-              'created_at', oi.created_at
-            )
-          ) FILTER (WHERE oi.id IS NOT NULL),
-          '[]'
-        ) AS order_items
-      FROM orders o
+        COALESCE(oia.order_items, '[]'::json) AS order_items
+      FROM target_orders o
       LEFT JOIN table_session_members m ON o.guest_member_id = m.id
       LEFT JOIN table_sessions s ON o.session_id = s.id
-      LEFT JOIN order_items oi ON o.id = oi.order_id
-      LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
-      LEFT JOIN kot_records kr ON koi.kot_id = kr.id
-      LEFT JOIN LATERAL (
-        SELECT pj.id AS kot_job_id, pj.status AS kot_print_status, pj.error_message AS kot_print_error
-        FROM print_jobs pj
-        WHERE pj.print_type = 'KOT'
-          AND (
-            pj.order_id = o.id
-            OR pj.kot_id IN (
-              SELECT DISTINCT koi2.kot_id
-              FROM order_items oi2
-              JOIN kot_order_items koi2 ON koi2.order_item_id = oi2.id
-              WHERE oi2.order_id = o.id
-            )
-          )
-        ORDER BY pj.id DESC
-        LIMIT 1
-      ) lkj ON TRUE
-      LEFT JOIN LATERAL (
-        SELECT pj.id AS bill_job_id, pj.status AS bill_print_status, pj.error_message AS bill_print_error
-        FROM print_jobs pj
-        JOIN invoice_records ir2 ON ir2.id = pj.invoice_id
-        WHERE pj.session_id = o.session_id
-          AND pj.print_type = 'INVOICE'
-          AND ir2.is_superseded = FALSE
-        ORDER BY pj.id DESC
-        LIMIT 1
-      ) lbj ON TRUE
-      GROUP BY
-        o.id, m.guest_name, s.status, s.is_paid, s.payment_method, s.upi_amount, s.cash_amount, s.manual_discount,
-        lkj.kot_job_id, lkj.kot_print_status, lkj.kot_print_error,
-        lbj.bill_job_id, lbj.bill_print_status, lbj.bill_print_error
-      ORDER BY o.created_at DESC
-    `);
+      LEFT JOIN invoice_records ir ON ir.session_id = o.session_id AND ir.is_superseded = FALSE
+      LEFT JOIN latest_kot_jobs lkj ON lkj.order_id = o.id
+      LEFT JOIN latest_bill_jobs lbj ON lbj.session_id = o.session_id
+      LEFT JOIN order_items_agg oia ON oia.order_id = o.id
+      ORDER BY o.created_at DESC, o.id DESC
+    `, params);
 
     res.json(ordersRes.rows);
   } catch (err: any) {
@@ -597,6 +635,131 @@ export function computeCanonicalPayloadHash(payload: {
   return crypto.createHash("sha256").update(JSON.stringify(canonicalObj)).digest("hex");
 }
 
+async function insertOrderItemsBatch(
+  client: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
+  orderId: number,
+  items: Array<{
+    menuItemId?: number | null;
+    menu_item_id?: number | null;
+    name?: string | null;
+    item_name?: string | null;
+    quantity?: number | string;
+    price?: number | string;
+    variations?: any;
+    addons?: any;
+    specialInstructions?: string | null;
+    special_instructions?: string | null;
+  }>,
+): Promise<any[]> {
+  if (items.length === 0) return [];
+  const orderIds: number[] = [];
+  const menuItemIds: (number | null)[] = [];
+  const itemNames: string[] = [];
+  const quantities: number[] = [];
+  const prices: number[] = [];
+  const variationsArr: (string | null)[] = [];
+  const instructionsArr: (string | null)[] = [];
+
+  for (const item of items) {
+    orderIds.push(orderId);
+    menuItemIds.push(item.menuItemId || item.menu_item_id || null);
+    itemNames.push(String(item.name || item.item_name || "Item"));
+    quantities.push(Number(item.quantity) || 1);
+    prices.push(Number(item.price) || 0);
+    const variationsVal = item.variations ?? item.addons ?? null;
+    variationsArr.push(variationsVal ? JSON.stringify(variationsVal) : null);
+    instructionsArr.push(item.specialInstructions || item.special_instructions || null);
+  }
+
+  const res = await client.query(
+    `INSERT INTO order_items (
+      order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
+    )
+    SELECT u_order_id, u_menu_item_id, u_item_name, u_quantity, u_price, u_variations, u_instructions, NOW()
+    FROM unnest(
+      $1::int[],
+      $2::int[],
+      $3::text[],
+      $4::int[],
+      $5::numeric[],
+      $6::jsonb[],
+      $7::text[]
+    ) AS t(u_order_id, u_menu_item_id, u_item_name, u_quantity, u_price, u_variations, u_instructions)
+    RETURNING *`,
+    [orderIds, menuItemIds, itemNames, quantities, prices, variationsArr, instructionsArr],
+  );
+  return res.rows;
+}
+
+async function resolveVerifiedOrderItems(
+  client: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
+  rawItems: any[],
+  options: { preserveExistingNames?: boolean } = {},
+) {
+  const normalizedInputItems = rawItems
+    .map((item: any) => ({
+      id: Number(item.id || 0) || null,
+      menuItemId: Number(item.menuItemId || item.menu_item_id || 0) || null,
+      name: String(item.name || item.item_name || "").trim(),
+      quantity: Math.max(1, Math.min(99, parseInt(String(item.quantity || 1), 10) || 1)),
+      price: Math.max(0, Number(item.price || 0)),
+      variations: item.variations ?? item.addons ?? null,
+      specialInstructions: item.specialInstructions || item.special_instructions || null,
+    }))
+    .filter((it) => it.menuItemId || it.name);
+
+  if (normalizedInputItems.length === 0) return [];
+
+  const menuIds = normalizedInputItems
+    .map((i) => i.menuItemId)
+    .filter((id): id is number => Boolean(id));
+  const menuRowsById = new Map<number, any>();
+  if (menuIds.length > 0) {
+    const mRes = await client.query(
+      `SELECT id, name, price, available, COALESCE(sizes, '[]'::jsonb) AS sizes
+       FROM menu_items WHERE id = ANY($1)`,
+      [menuIds],
+    );
+    for (const r of mRes.rows) menuRowsById.set(r.id, r);
+  }
+
+  return normalizedInputItems.map((it) => {
+    const dbItem = it.menuItemId ? menuRowsById.get(it.menuItemId) : null;
+    if (!dbItem) return it;
+
+    let resolvedPrice = Number(dbItem.price || 0);
+    let matchedSizeLabel: string | null = null;
+    const sizes = Array.isArray(dbItem.sizes) ? dbItem.sizes : [];
+    if (sizes.length > 0 && it.variations) {
+      const sizeLabel =
+        typeof it.variations === "string"
+          ? it.variations
+          : Array.isArray(it.variations)
+          ? String(it.variations[0] || "")
+          : String(it.variations.size || "");
+      const matchedSize = sizes.find(
+        (s: any) => String(s?.label || "").toLowerCase() === sizeLabel.toLowerCase(),
+      );
+      if (matchedSize) {
+        resolvedPrice = Number(matchedSize.price || 0);
+        matchedSizeLabel = String(matchedSize.label || "");
+      }
+    }
+    const resolvedName =
+      options.preserveExistingNames && it.name
+        ? it.name
+        : matchedSizeLabel
+        ? `${dbItem.name} (${matchedSizeLabel})`
+        : dbItem.name;
+
+    return {
+      ...it,
+      name: resolvedName,
+      price: resolvedPrice > 0 || it.price <= 0 ? resolvedPrice : it.price,
+    };
+  });
+}
+
 // POST /api/orders/manual - Staff/Admin creates a counter/walk-in/table order from selected menu items and creates KOT / prepares session for bill
 router.post("/orders/manual", requirePermission("orders"), async (req: Request, res: Response) => {
   const client = await pool.connect();
@@ -617,59 +780,11 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
       return;
     }
 
-    const normalizedInputItems = items
-      .map((item: any) => ({
-        menuItemId: Number(item.menuItemId || item.menu_item_id || 0) || null,
-        name: String(item.name || item.item_name || "").trim(),
-        quantity: Math.max(1, Math.min(99, parseInt(String(item.quantity || 1), 10) || 1)),
-        price: Math.max(0, Number(item.price || 0)),
-        variations: item.variations ?? null,
-        specialInstructions: item.specialInstructions || item.special_instructions || null,
-      }))
-      .filter((it) => it.menuItemId || it.name);
-
-    if (normalizedInputItems.length === 0) {
+    const verifiedItems = await resolveVerifiedOrderItems(client, items);
+    if (verifiedItems.length === 0) {
       res.status(400).json({ error: "Select at least one valid menu item." });
       return;
     }
-
-    const menuIds = normalizedInputItems
-      .map((i) => i.menuItemId)
-      .filter((id): id is number => Boolean(id));
-    const menuRowsById = new Map<number, any>();
-    if (menuIds.length > 0) {
-      const mRes = await client.query(
-        `SELECT id, name, price, available, COALESCE(sizes, '[]'::jsonb) AS sizes
-         FROM menu_items WHERE id = ANY($1)`,
-        [menuIds],
-      );
-      for (const r of mRes.rows) menuRowsById.set(r.id, r);
-    }
-
-    const verifiedItems = normalizedInputItems.map((it) => {
-      const dbItem = it.menuItemId ? menuRowsById.get(it.menuItemId) : null;
-      if (!dbItem) return it;
-
-      let resolvedPrice = Number(dbItem.price || 0);
-      const sizes = Array.isArray(dbItem.sizes) ? dbItem.sizes : [];
-      if (sizes.length > 0 && it.variations) {
-        const sizeLabel =
-          typeof it.variations === "string"
-            ? it.variations
-            : Array.isArray(it.variations)
-            ? String(it.variations[0] || "")
-            : String(it.variations.size || "");
-        const matchedSize = sizes.find(
-          (s: any) => String(s?.label || "").toLowerCase() === sizeLabel.toLowerCase(),
-        );
-        if (matchedSize) resolvedPrice = Number(matchedSize.price || 0);
-      }
-      return {
-        ...it,
-        name: dbItem.name,
-        price: resolvedPrice > 0 || it.price <= 0 ? resolvedPrice : it.price,
-      };
-    });
 
     const calculatedSubtotal = verifiedItems.reduce(
       (sum, item) => sum + Number(item.price) * Number(item.quantity),
@@ -784,25 +899,7 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
     );
     insertedOrder = orderRes.rows[0];
 
-    const insertedItems: any[] = [];
-    for (const item of verifiedItems) {
-      const itemRes = await client.query(
-        `INSERT INTO order_items (
-          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-        RETURNING *`,
-        [
-          insertedOrder.id,
-          item.menuItemId || null,
-          item.name,
-          item.quantity,
-          item.price,
-          item.variations ? JSON.stringify(item.variations) : null,
-          item.specialInstructions || null,
-        ],
-      );
-      insertedItems.push(itemRes.rows[0]);
-    }
+    const insertedItems = await insertOrderItemsBatch(client, insertedOrder.id, verifiedItems);
 
     await deductOrderInventory(client, insertedOrder.id, verifiedItems, appliedOfferId);
 
@@ -833,7 +930,7 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
 
     if (enqueueKot) {
       try {
-        const kotRes = await enqueueOrderKotJob(insertedOrder.id, { auto: false });
+        const kotRes = await enqueueOrderKotJob(insertedOrder.id, { auto: false, waitForPrint: false });
         if (!kotRes.skipped) {
           autoKot = {
             kotNumber: kotRes.kot.kot_number,
@@ -1263,27 +1360,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     const order = orderRes.rows[0];
 
     // 2. Insert line items
-    const insertedItems: any[] = [];
-    for (const item of items) {
-      const variationsVal = item.variations ?? item.addons ?? null;
-      const instructionsVal = item.specialInstructions || item.special_instructions || null;
-      const itemRes = await client.query(
-        `INSERT INTO order_items (
-          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-        RETURNING *`,
-        [
-          order.id,
-          item.menuItemId || item.menu_item_id || null,
-          item.name || item.item_name || "Item",
-          Number(item.quantity) || 1,
-          Number(item.price) || 0,
-          variationsVal ? JSON.stringify(variationsVal) : null,
-          instructionsVal,
-        ]
-      );
-      insertedItems.push(itemRes.rows[0]);
-    }
+    const insertedItems = await insertOrderItemsBatch(client, order.id, items);
 
     // 3. Deduct stock for tracked menu items (validates sufficient stock, applies transactionally)
     await deductOrderInventory(client, order.id, items, appliedOfferId);
@@ -1480,34 +1557,14 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
     // 1. Insert newly appended items
     let appendedCost = 0;
     const latestDescriptions: string[] = [];
-    const insertedItems: any[] = [];
 
     for (const item of items) {
       const qty = Number(item.quantity) || 1;
       const price = Number(item.price) || 0;
       appendedCost += (qty * price);
       latestDescriptions.push(`${qty}x ${item.name || item.item_name}`);
-
-      const variationsVal = item.variations ?? item.addons ?? null;
-      const instructionsVal = item.specialInstructions || item.special_instructions || null;
-
-      const itemRes = await client.query(
-        `INSERT INTO order_items (
-          order_id, menu_item_id, item_name, quantity, price, variations, special_instructions, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-        RETURNING *`,
-        [
-          orderId,
-          item.menuItemId || item.menu_item_id || null,
-          item.name || item.item_name || "Item",
-          qty,
-          price,
-          variationsVal ? JSON.stringify(variationsVal) : null,
-          instructionsVal,
-        ]
-      );
-      insertedItems.push(itemRes.rows[0]);
     }
+    await insertOrderItemsBatch(client, orderId, items);
 
     // 2. Update order totals and status
     const updatedSubtotal = Number(existingOrder.subtotal) + appendedCost;
@@ -1635,6 +1692,230 @@ router.post("/orders/:id/cancel", async (req: Request, res: Response) => {
   }
 });
 
+// PATCH /api/orders/:id (Admin edits items, quantities, or remarks on an unpaid, non-cancelled order)
+router.patch("/orders/:id", requirePermission("orders"), async (req: Request, res: Response) => {
+  const id = parseInt(String(req.params.id), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid order ID" });
+    return;
+  }
+
+  const { items, notes } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    res.status(400).json({ error: "Order must keep at least one item." });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const orderRes = await client.query(
+      `SELECT o.*, s.is_paid AS session_is_paid
+       FROM orders o
+       LEFT JOIN table_sessions s ON s.id = o.session_id
+       WHERE o.id = $1
+       FOR UPDATE OF o`,
+      [id],
+    );
+    if (orderRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+
+    const existingOrder = orderRes.rows[0];
+    if (existingOrder.status === "cancelled") {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Cancelled orders cannot be edited." });
+      return;
+    }
+    if (existingOrder.is_paid || existingOrder.session_is_paid) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Paid orders cannot be edited." });
+      return;
+    }
+
+    const verifiedItems = await resolveVerifiedOrderItems(client, items, { preserveExistingNames: true });
+    if (verifiedItems.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Order must include at least one valid item." });
+      return;
+    }
+
+    const existingItemsRes = await client.query(
+      `SELECT oi.id, oi.quantity, oi.price, oi.item_name, koi.kot_id
+       FROM order_items oi
+       LEFT JOIN kot_order_items koi ON koi.order_item_id = oi.id
+       WHERE oi.order_id = $1`,
+      [id],
+    );
+    const existingById = new Map<number, any>(
+      existingItemsRes.rows.map((r: any) => [Number(r.id), r]),
+    );
+
+    const adminEmail = (req as any).admin?.email || "admin";
+    await reverseOrderInventory(client, id, adminEmail);
+    await reverseOrderRawMaterials(client, id, adminEmail);
+
+    const retainedIds = new Set<number>();
+    const newItemsToInsert: any[] = [];
+    const kotUnlinkIds: number[] = [];
+
+    for (const item of verifiedItems) {
+      const existingRow = item.id ? existingById.get(item.id) : null;
+      if (existingRow) {
+        retainedIds.add(existingRow.id);
+        const qtyChanged = Number(existingRow.quantity) !== Number(item.quantity);
+        const priceChanged = Number(existingRow.price) !== Number(item.price);
+        if (qtyChanged || priceChanged || item.specialInstructions !== undefined) {
+          await client.query(
+            `UPDATE order_items
+             SET quantity = $1, price = $2, special_instructions = $3
+             WHERE id = $4 AND order_id = $5`,
+            [
+              item.quantity,
+              item.price,
+              item.specialInstructions ?? null,
+              existingRow.id,
+              id,
+            ],
+          );
+        }
+        if (existingRow.kot_id && Number(item.quantity) > Number(existingRow.quantity)) {
+          kotUnlinkIds.push(existingRow.id);
+        }
+      } else {
+        newItemsToInsert.push(item);
+      }
+    }
+
+    const removedIds = existingItemsRes.rows
+      .map((r: any) => Number(r.id))
+      .filter((rowId: number) => !retainedIds.has(rowId));
+
+    if (removedIds.length > 0) {
+      await client.query(
+        `DELETE FROM order_items WHERE order_id = $1 AND id = ANY($2::int[])`,
+        [id, removedIds],
+      );
+    }
+
+    if (kotUnlinkIds.length > 0) {
+      await client.query(
+        `DELETE FROM kot_order_items WHERE order_item_id = ANY($1::int[])`,
+        [kotUnlinkIds],
+      );
+    }
+
+    if (newItemsToInsert.length > 0) {
+      await insertOrderItemsBatch(client, id, newItemsToInsert);
+    }
+
+    const calculatedSubtotal = verifiedItems.reduce(
+      (sum, item) => sum + Number(item.price) * Number(item.quantity),
+      0,
+    );
+    const autoEval = await calculateBestEligibleOffer(calculatedSubtotal, verifiedItems);
+    let appliedDiscount =
+      autoEval.bestOffer && autoEval.discountAmount > 0 ? autoEval.discountAmount : 0;
+    let appliedOfferId = autoEval.bestOffer?.id || null;
+    let appliedPromoCode = autoEval.bestOffer?.code || null;
+
+    if (!appliedOfferId && existingOrder.promo_code && Number(existingOrder.discount || 0) > 0) {
+      appliedPromoCode = existingOrder.promo_code;
+      appliedOfferId = existingOrder.offer_id || null;
+      appliedDiscount = Math.min(calculatedSubtotal, Number(existingOrder.discount || 0));
+    }
+
+    const existingTax = Number(existingOrder.tax || 0);
+    const calculatedTotal = Math.max(
+      0,
+      Math.round((calculatedSubtotal - appliedDiscount + existingTax) * 100) / 100,
+    );
+
+    const nextNotes =
+      notes !== undefined
+        ? String(notes || "").trim() || null
+        : existingOrder.notes;
+    const hadAnyKot = existingItemsRes.rows.some((r: any) => Boolean(r.kot_id));
+    const latestDescriptions = verifiedItems.map((it) => `${it.quantity}x ${it.name}`);
+
+    const updateRes = await client.query(
+      `UPDATE orders
+       SET subtotal = $1,
+           discount = $2,
+           offer_id = $3,
+           promo_code = $4,
+           total = $5,
+           notes = $6,
+           updated = true,
+           is_updated = $7,
+           latest_added_items = $8
+       WHERE id = $9
+       RETURNING *`,
+      [
+        calculatedSubtotal,
+        appliedDiscount,
+        appliedOfferId,
+        appliedPromoCode,
+        calculatedTotal,
+        nextNotes,
+        hadAnyKot || existingOrder.status !== "pending",
+        JSON.stringify(latestDescriptions),
+        id,
+      ],
+    );
+
+    await deductOrderInventory(client, id, verifiedItems, appliedOfferId);
+
+    if (existingOrder.session_id) {
+      await client.query(
+        `UPDATE invoice_records
+         SET is_superseded = TRUE, updated_at = NOW()
+         WHERE session_id = $1 AND is_superseded = FALSE AND payment_status = 'unpaid'`,
+        [existingOrder.session_id],
+      );
+    }
+
+    const allItemsRes = await client.query(
+      `SELECT
+         oi.*,
+         koi.kot_id,
+         kr.status AS kot_status,
+         kr.kot_number
+       FROM order_items oi
+       LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
+       LEFT JOIN kot_records kr ON koi.kot_id = kr.id
+       WHERE oi.order_id = $1
+       ORDER BY oi.id ASC`,
+      [id],
+    );
+
+    await client.query("COMMIT");
+
+    const fullOrder = updateRes.rows[0];
+    fullOrder.order_items = allItemsRes.rows;
+    delete fullOrder.order_access_token_hash;
+
+    broadcastOrderUpdated(fullOrder);
+    res.json(fullOrder);
+  } catch (err: any) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (
+      err.code === "INSUFFICIENT_STOCK" ||
+      err.code === "INSUFFICIENT_RAW_MATERIAL_STOCK" ||
+      err.status === 400
+    ) {
+      res.status(400).json({ error: err.message, code: err.code || "INSUFFICIENT_STOCK" });
+      return;
+    }
+    res.status(500).json({ error: "Failed to edit order", details: err.message });
+  } finally {
+    client.release();
+  }
+});
+
 // PATCH /api/orders/:id/status (Staff/Admin only controls order status)
 router.patch("/orders/:id/status", requirePermission("orders"), async (req: Request, res: Response) => {
   try {
@@ -1657,17 +1938,24 @@ router.patch("/orders/:id/status", requirePermission("orders"), async (req: Requ
     try {
       await client.query("BEGIN");
 
+      const lockedOrderRes = await client.query(
+        "SELECT id, status, inventory_deducted, raw_materials_deducted FROM orders WHERE id = $1 FOR UPDATE",
+        [id]
+      );
+      if (lockedOrderRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        res.status(404).json({ error: "Order not found" });
+        return;
+      }
+      const lockedOrder = lockedOrderRes.rows[0];
+
       // If status is transitioning to cancelled, reverse any deducted inventory
       if (status === "cancelled") {
         const adminEmail = (req as any).admin?.email || "admin";
         await reverseOrderInventory(client, id, adminEmail);
-      } else if (status === "confirmed" || status === "preparing" || status === "completed") {
+      } else if (status === "accepted" || status === "preparing" || status === "completed") {
         // If order was previously cancelled, re-deduct on reinstatement
-        const orderCheck = await client.query(
-          "SELECT id, inventory_deducted, raw_materials_deducted FROM orders WHERE id = $1 FOR UPDATE",
-          [id]
-        );
-        if (orderCheck.rows.length > 0 && (!orderCheck.rows[0].inventory_deducted || !orderCheck.rows[0].raw_materials_deducted)) {
+        if (!lockedOrder.inventory_deducted || !lockedOrder.raw_materials_deducted) {
           const itemsRes = await client.query(
             "SELECT menu_item_id, item_name, quantity, price FROM order_items WHERE order_id = $1",
             [id]
@@ -1729,7 +2017,7 @@ router.patch("/orders/:id/status", requirePermission("orders"), async (req: Requ
             "SELECT auto_print_kot FROM restaurant_settings LIMIT 1"
           );
           if (settingsRes.rows[0]?.auto_print_kot !== false) {
-            const kotRes = await enqueueOrderKotJob(id, { auto: true });
+            const kotRes = await enqueueOrderKotJob(id, { auto: true, waitForPrint: false });
             if (!kotRes.skipped) {
               const printerOnline = await isAnyPrinterOnlineNow();
               autoKot = {

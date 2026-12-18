@@ -22,6 +22,7 @@ import {
   hasRegisteredOutboundAgents,
   hasLiveOnlineOutboundAgent,
   isAnyPrinterOnlineNow,
+  notifyPrintAgentJobReady,
   waitForJobSettlement,
 } from "../lib/printerClient.js";
 
@@ -519,7 +520,7 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
 router.post("/orders/:id/kot", requirePermission("printers", "orders"), async (req: Request, res: Response) => {
   const orderId = parseInt(String(req.params.id), 10);
   try {
-    const result = await enqueueOrderKotJob(orderId, { auto: false });
+    const result = await enqueueOrderKotJob(orderId, { auto: false, waitForPrint: true });
     if (result.skipped) {
       res.status(409).json({ error: "KOT already queued or no unprinted items.", code: result.reason });
       return;
@@ -804,11 +805,16 @@ router.post("/sessions/:id/kot", requirePermission("printers", "orders"), async 
     createdKot = kotInsert.rows[0];
 
     // Map each order_item_id -> kot_id (PK constraint guarantees no item can belong to two original KOTs)
-    for (const row of unprintedRes.rows) {
+    if (unprintedRes.rows.length > 0) {
       await client.query(
         `INSERT INTO kot_order_items (order_item_id, kot_id, order_id, created_at)
-         VALUES ($1, $2, $3, NOW())`,
-        [row.order_item_id, createdKot.id, row.order_id]
+         SELECT u_item_id, $2, u_order_id, NOW()
+         FROM unnest($1::int[], $3::int[]) AS t(u_item_id, u_order_id)`,
+        [
+          unprintedRes.rows.map((r) => Number(r.order_item_id)),
+          createdKot.id,
+          unprintedRes.rows.map((r) => Number(r.order_id)),
+        ]
       );
     }
 
@@ -1460,6 +1466,7 @@ router.post("/print-jobs/:id/retry", requirePermission("printers", "orders"), as
     if (await hasRegisteredOutboundAgents()) {
       const liveOnline = await hasLiveOnlineOutboundAgent();
       const waitPromise = liveOnline ? waitForJobSettlement(jobId, 4500) : null;
+      notifyPrintAgentJobReady();
       const refreshed = await applyJobStatusToDb(jobId, {
         status: "PENDING",
         printerName: job.printer_name || null,

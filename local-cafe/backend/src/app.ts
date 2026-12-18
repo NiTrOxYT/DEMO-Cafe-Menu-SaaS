@@ -8,6 +8,7 @@ import menuRoutes from "./routes/menu.js";
 import ordersRoutes from "./routes/orders.js";
 import rewardsRoutes from "./routes/rewards.js";
 import analyticsRoutes from "./routes/analytics.js";
+import expensesRoutes from "./routes/expenses.js";
 import settingsRoutes from "./routes/settings.js";
 import storageRoutes from "./routes/storage.js";
 import healthRoutes from "./routes/health.js";
@@ -73,6 +74,13 @@ export function createApp() {
     }),
   );
 
+  // Prevent stale proxy/browser caching on dynamic API endpoints
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    next();
+  });
+
   // CSRF origin check on authenticated mutating requests
   app.use("/api", csrfOriginGuard);
 
@@ -91,6 +99,7 @@ export function createApp() {
   app.use("/api", printingRoutes);
   app.use("/api/rewards", rewardsRoutes);
   app.use("/api", analyticsRoutes);
+  app.use("/api", expensesRoutes);
   app.use("/api", settingsRoutes);
   app.use("/api/storage", storageRoutes);
   app.use("/api/backups", backupsRoutes);

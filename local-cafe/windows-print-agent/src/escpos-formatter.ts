@@ -388,10 +388,10 @@ export function formatKitchenTicket(
 
   if (notes.length > 0) {
     b.hr("-");
-    b.bold(true).line("ORDER NOTES:").bold(false);
+    b.bold(true).line("REMARKS / NOTES:").bold(false);
     for (const note of notes) {
       for (const nl of wrapLines(note, Math.max(10, w - 2), enc)) {
-        b.line(`  ${nl}`);
+        b.bold(true).line(`  ${nl}`).bold(false);
       }
     }
   }

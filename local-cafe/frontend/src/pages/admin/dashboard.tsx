@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { lazy, memo, Suspense, useEffect, useMemo, useState, useRef } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -7,7 +7,7 @@ import {
   calculateDaySellTotal,
   isCancelledOrder,
 } from "@/lib/analytics/revenue";
-import { getIndiaDateParts, isSameDay as isSameCafeDay, makeIndiaDate } from "@/lib/analytics/date-utils";
+import { formatDateKey, getIndiaDateParts, makeIndiaDate } from "@/lib/analytics/date-utils";
 import {
   joinAdminRoom,
   onOrderCreated,
@@ -34,6 +34,9 @@ import {
   useDeleteCategory,
   useListOrders,
   useGetSettings,
+  applyOrderStatusPatchInCache,
+  upsertOrderInCache,
+  removeOrderFromCache,
 } from "@/lib/api";
 import { useUpload } from "@/lib/storage";
 import {
@@ -68,6 +71,7 @@ import {
   Printer,
   Archive,
   ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -113,16 +117,44 @@ import {
   hasUserPermission,
 } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
-import OrdersPage from "./orders";
-import OffersPage from "./offers";
-import QRPage from "./qr";
-import AnalyticsPage from "./analytics";
-import SettingsPage from "./settings";
-import BackupsPage from "./backups";
-import UsersAndRolesPage from "./users";
-import RawMaterialsDashboard from "./raw-materials";
-import { PrinterManagementPanel } from "@/components/PrinterManagementPanel";
+const TAB_LOADERS: Partial<Record<NavTab, () => Promise<unknown>>> = {
+  orders: () => import("./orders"),
+  offers: () => import("./offers"),
+  raw_materials: () => import("./raw-materials"),
+  analytics: () => import("./analytics"),
+  expenses: () => import("./expenses"),
+  qr: () => import("./qr"),
+  printers: () => import("@/components/PrinterManagementPanel"),
+  backups: () => import("./backups"),
+  users: () => import("./users"),
+  settings: () => import("./settings"),
+};
+
+const OrdersPage = memo(lazy(() => import("./orders")));
+const OffersPage = memo(lazy(() => import("./offers")));
+const QRPage = memo(lazy(() => import("./qr")));
+const AnalyticsPage = memo(lazy(() => import("./analytics")));
+const ExpensesPage = memo(lazy(() => import("./expenses")));
+const SettingsPage = memo(lazy(() => import("./settings")));
+const BackupsPage = memo(lazy(() => import("./backups")));
+const UsersAndRolesPage = memo(lazy(() => import("./users")));
+const RawMaterialsDashboard = memo(lazy(() => import("./raw-materials")));
+const PrinterManagementPanel = memo(
+  lazy(() =>
+    import("@/components/PrinterManagementPanel").then((m) => ({
+      default: m.PrinterManagementPanel,
+    })),
+  ),
+);
 import { CsvImportDialog } from "@/components/CsvImportDialog";
+
+function TabLoadingFallback() {
+  return (
+    <div className="flex items-center justify-center h-64">
+      <Loader2 className="h-7 w-7 animate-spin text-primary" />
+    </div>
+  );
+}
 
 const menuItemSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -267,7 +299,7 @@ function ImageUploadField({
   );
 }
 
-type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "qr" | "printers" | "backups" | "users" | "settings";
+type NavTab = "overview" | "menu" | "orders" | "offers" | "raw_materials" | "analytics" | "expenses" | "qr" | "printers" | "backups" | "users" | "settings";
 
 export default function AdminDashboard() {
   const [, setLocation] = useLocation();
@@ -275,7 +307,22 @@ export default function AdminDashboard() {
   const { toast } = useToast();
   const { data: settings } = useGetSettings();
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [visitedTabs, setVisitedTabs] = useState<Set<NavTab>>(() => new Set());
+  const activeTabRef = useRef<NavTab>("overview");
+  activeTabRef.current = activeTab;
+
+  const switchTab = (tab: NavTab) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+    setActiveTab(tab);
+  };
   const [menuImportOpen, setMenuImportOpen] = useState(false);
+  const [menuLimit, setMenuLimit] = useState<20 | 50 | 100>(20);
+  const [menuPage, setMenuPage] = useState(1);
   const [itemDialogOpen, setItemDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [itemSizes, setItemSizes] = useState<{ label: string; price: string }[]>([]);
@@ -301,11 +348,11 @@ export default function AdminDashboard() {
   const { data: orders = [], refetch: refetchOrders } = useListOrders({
     query: q({
       enabled: Boolean(me && canViewOrders),
-      refetchInterval: 15000,
+      refetchInterval: activeTab === "overview" ? 45000 : false,
     }),
   });
   const fetchOrders = () => {
-    void refetchOrders();
+    void refetchOrders({ cancelRefetch: true });
   };
   const { data: summary, isLoading: summaryLoading } = useGetMenuSummary({
     query: q({ enabled: Boolean(me && canViewSummary) }),
@@ -320,6 +367,72 @@ export default function AdminDashboard() {
     includeWalkinOnly: true,
     query: q({ enabled: Boolean(me && canViewSummary) }),
   });
+
+  const sortedMenuItems = useMemo(
+    () =>
+      [...(items ?? [])].sort(
+        (a, b) => a.categoryId - b.categoryId || a.sortOrder - b.sortOrder,
+      ),
+    [items],
+  );
+  const totalMenuPages = Math.max(1, Math.ceil(sortedMenuItems.length / menuLimit));
+  const safeMenuPage = Math.min(menuPage, totalMenuPages);
+  const paginatedMenuItems = useMemo(() => {
+    const start = (safeMenuPage - 1) * menuLimit;
+    return sortedMenuItems.slice(start, start + menuLimit);
+  }, [sortedMenuItems, safeMenuPage, menuLimit]);
+  const overviewStats = useMemo(() => {
+    const now = new Date();
+    const { year: istYear, month: istMonth, day: istDay } = getIndiaDateParts(now);
+    const yesterday = makeIndiaDate(istYear, istMonth, istDay - 1, false);
+    const todayKey = formatDateKey(now);
+    const yesterdayKey = formatDateKey(yesterday);
+
+    let pendingOrders = 0;
+    let activeOrders = 0;
+    const todayOrders: any[] = [];
+    const validOrders: any[] = [];
+
+    for (const o of orders as any[]) {
+      if (isLiveSessionOrder(o)) {
+        if (o.status === "pending") pendingOrders++;
+        if (!["completed", "cancelled"].includes(o.status || "")) activeOrders++;
+      }
+      if (!isCancelledOrder(o)) {
+        validOrders.push(o);
+        if (formatDateKey(new Date(o.created_at)) === todayKey) {
+          todayOrders.push(o);
+        }
+      }
+    }
+
+    const todaySell = calculateDaySellTotal(
+      validOrders,
+      (o) => formatDateKey(new Date(o.created_at || "")) === todayKey,
+    );
+    const yesterdaySell = calculateDaySellTotal(
+      validOrders,
+      (o) => formatDateKey(new Date(o.created_at || "")) === yesterdayKey,
+    );
+    const revenueDelta =
+      yesterdaySell > 0
+        ? ((todaySell - yesterdaySell) / yesterdaySell) * 100
+        : todaySell > 0
+          ? 100
+          : 0;
+    const avgOrderToday = todayOrders.length ? todaySell / todayOrders.length : 0;
+
+    return {
+      pendingOrders,
+      activeOrders,
+      todayOrders,
+      todaySell,
+      yesterdaySell,
+      revenueDelta,
+      avgOrderToday,
+    };
+  }, [orders]);
+
   // const [orders, setOrders] = useState<any[]>([]);
 
   const logoutMutation = useLogout();
@@ -362,13 +475,54 @@ export default function AdminDashboard() {
       const targets = Array.from(adminMainRef.current.children);
       if (targets.length === 0) return;
       animateStaggerIn(targets, {
-        y: 10,
-        duration: 0.34,
-        stagger: 0.04,
+        y: 8,
+        duration: 0.24,
+        stagger: 0.03,
       });
     },
-    { scope: adminMainRef, dependencies: [meLoading, Boolean(me), activeTab], revertOnUpdate: true },
+    { scope: adminMainRef, dependencies: [meLoading, Boolean(me)] },
   );
+
+  const NAV_TAB_ORDER: NavTab[] = [
+    "overview",
+    "menu",
+    "orders",
+    "offers",
+    "raw_materials",
+    "analytics",
+    "expenses",
+    "qr",
+    "printers",
+    "backups",
+    "users",
+    "settings",
+  ];
+  const resolvedTab: NavTab | null = (() => {
+    if (!me) return activeTab;
+    if (hasUserPermission(me, activeTab)) return activeTab;
+    return NAV_TAB_ORDER.find((tab) => hasUserPermission(me, tab)) ?? null;
+  })();
+
+  React.useEffect(() => {
+    if (!me || !resolvedTab) return;
+    setVisitedTabs((prev) => {
+      if (prev.has(resolvedTab)) return prev;
+      const next = new Set(prev);
+      next.add(resolvedTab);
+      return next;
+    });
+  }, [me, resolvedTab]);
+
+  React.useEffect(() => {
+    if (!me) return;
+    const allowedTabs = NAV_TAB_ORDER.filter((tab) => hasUserPermission(me, tab) && TAB_LOADERS[tab]);
+    const timer = window.setTimeout(() => {
+      for (const tab of allowedTabs) {
+        void TAB_LOADERS[tab]?.().catch(() => {});
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [me]);
 
   React.useEffect(() => {
     initOrderNotificationSound();
@@ -380,7 +534,7 @@ export default function AdminDashboard() {
 
     const unsubCreated = onOrderCreated((newOrder) => {
       setLatestOrder(newOrder);
-      fetchOrders();
+      if (newOrder?.id) upsertOrderInCache(queryClient, newOrder);
       setNewOrderPopup(true);
       toast({
         title: "🔔 New Order",
@@ -396,7 +550,7 @@ export default function AdminDashboard() {
 
     const unsubUpdated = onOrderUpdated((updatedOrder) => {
       setLatestOrder(updatedOrder);
-      fetchOrders();
+      if (updatedOrder?.id) upsertOrderInCache(queryClient, updatedOrder);
       setNewOrderPopup(true);
       toast({
         title: "➕ Order Updated",
@@ -410,16 +564,18 @@ export default function AdminDashboard() {
       }, 8000);
     });
 
-    const unsubStatus = onOrderStatusChanged(() => {
-      fetchOrders();
+    const unsubStatus = onOrderStatusChanged((data) => {
+      if (data?.id) applyOrderStatusPatchInCache(queryClient, data);
     });
 
-    const unsubDeleted = onOrderDeleted(() => {
-      fetchOrders();
+    const unsubDeleted = onOrderDeleted((data) => {
+      if (data?.id) removeOrderFromCache(queryClient, data.id);
     });
 
     const unsubSessionFinished = onSessionFinished(() => {
-      fetchOrders();
+      if (activeTabRef.current === "overview") {
+        fetchOrders();
+      }
     });
 
     const unsubReconnect = onSocketConnect(() => {
@@ -658,35 +814,15 @@ export default function AdminDashboard() {
     );
   };
 
-  const now = new Date();
-  const { year: istYear, month: istMonth, day: istDay } = getIndiaDateParts(now);
-  const yesterday = makeIndiaDate(istYear, istMonth, istDay - 1, false);
-
-  const pendingOrders = orders.filter(
-    (o) => isLiveSessionOrder(o) && o.status === "pending",
-  ).length;
-  const activeOrders = orders.filter(
-    (o) => isLiveSessionOrder(o) && !["completed", "cancelled"].includes(o.status || ""),
-  ).length;
-  const validOrders = (orders as any[]).filter((o) => !isCancelledOrder(o));
-  const todayOrders = validOrders.filter((o) =>
-    isSameCafeDay(new Date(o.created_at), now),
-  );
-  const todaySell = calculateDaySellTotal(validOrders, (o) =>
-    isSameCafeDay(new Date(o.created_at || ""), now),
-  );
-  const yesterdaySell = calculateDaySellTotal(validOrders, (o) =>
-    isSameCafeDay(new Date(o.created_at || ""), yesterday),
-  );
-  const revenueDelta =
-    yesterdaySell > 0
-      ? ((todaySell - yesterdaySell) / yesterdaySell) * 100
-      : todaySell > 0
-        ? 100
-        : 0;
-  const avgOrderToday = todayOrders.length
-    ? todaySell / todayOrders.length
-    : 0;
+  const {
+    pendingOrders,
+    activeOrders,
+    todayOrders,
+    todaySell,
+    yesterdaySell,
+    revenueDelta,
+    avgOrderToday,
+  } = overviewStats;
 
   const ALL_NAV_ITEMS: { tab: NavTab; label: string; icon: React.ReactNode }[] = [
     { tab: "overview", label: "Overview", icon: <LayoutDashboard size={16} /> },
@@ -699,6 +835,11 @@ export default function AdminDashboard() {
       label: "Analytics",
       icon: <BarChart3 size={16} />,
     },
+    {
+      tab: "expenses",
+      label: "Expense Management",
+      icon: <Wallet size={16} />,
+    },
     { tab: "qr", label: "QR Codes", icon: <QrCode size={16} /> },
     { tab: "printers", label: "Printers", icon: <Printer size={16} /> },
     { tab: "backups", label: "Backups & Restore", icon: <Archive size={16} /> },
@@ -706,9 +847,6 @@ export default function AdminDashboard() {
     { tab: "settings", label: "Settings", icon: <Settings size={16} /> },
   ];
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(({ tab }) => hasUserPermission(me, tab));
-  const resolvedTab: NavTab | null = NAV_ITEMS.some((i) => i.tab === activeTab)
-    ? activeTab
-    : (NAV_ITEMS[0]?.tab ?? null);
 
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col">
@@ -730,8 +868,8 @@ export default function AdminDashboard() {
               {NAV_ITEMS.map(({ tab, label, icon }) => (
                 <button
                   key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-all ${
+                  onClick={() => switchTab(tab)}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-colors ${
                     resolvedTab === tab
                       ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] shadow-2xs"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-transparent"
@@ -775,7 +913,7 @@ export default function AdminDashboard() {
           {NAV_ITEMS.map(({ tab, label, icon }) => (
             <button
               key={tab}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => switchTab(tab)}
               className={`flex-shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                 resolvedTab === tab
                   ? "bg-primary/10 text-primary"
@@ -791,8 +929,8 @@ export default function AdminDashboard() {
       <main ref={adminMainRef} className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
 
         {/* OVERVIEW */}
-        {resolvedTab === "overview" && (
-          <div className="space-y-6">
+        {(resolvedTab === "overview" || visitedTabs.has("overview")) && (
+          <div className={resolvedTab === "overview" ? "space-y-6" : "hidden"}>
             <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-secondary">
@@ -865,7 +1003,7 @@ export default function AdminDashboard() {
                     variant="ghost"
                     size="sm"
                     className="text-xs"
-                    onClick={() => setActiveTab("orders")}
+                    onClick={() => switchTab("orders")}
                   >
                     View all
                     <ArrowUpRight className="ml-1 h-3.5 w-3.5" />
@@ -977,7 +1115,7 @@ export default function AdminDashboard() {
                 icon={<UtensilsCrossed className="h-4 w-4" />}
                 title="Manage menu"
                 description="Add items, update pricing, and control availability."
-                onClick={() => setActiveTab("menu")}
+                onClick={() => switchTab("menu")}
               />
               <OverviewActionCard
                 icon={<ClipboardList className="h-4 w-4" />}
@@ -990,27 +1128,27 @@ export default function AdminDashboard() {
                 badge={
                   pendingOrders > 0 ? `${pendingOrders} pending` : undefined
                 }
-                onClick={() => setActiveTab("orders")}
+                onClick={() => switchTab("orders")}
               />
               <OverviewActionCard
                 icon={<BarChart3 className="h-4 w-4" />}
                 title="Open analytics"
                 description="Dive into revenue trends, peak hours, and top sellers."
-                onClick={() => setActiveTab("analytics")}
+                onClick={() => switchTab("analytics")}
               />
               <OverviewActionCard
                 icon={<QrCode className="h-4 w-4" />}
                 title="QR codes"
                 description="Generate table QR codes for contactless ordering."
-                onClick={() => setActiveTab("qr")}
+                onClick={() => switchTab("qr")}
               />
             </section>
           </div>
         )}
 
         {/* MENU TAB */}
-        {resolvedTab === "menu" && (
-          <div className="flex flex-col md:flex-row gap-6 items-start">
+        {(resolvedTab === "menu" || visitedTabs.has("menu")) && (
+          <div className={resolvedTab === "menu" ? "flex flex-col md:flex-row gap-6 items-start" : "hidden"}>
             <div className="w-full md:w-3/4 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-2xl font-serif font-bold text-foreground">
@@ -1410,6 +1548,41 @@ export default function AdminDashboard() {
                 }}
               />
 
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <p className="tabular-nums" aria-live="polite">
+                  {sortedMenuItems.length === 0
+                    ? "0 menu items"
+                    : `Showing ${(safeMenuPage - 1) * menuLimit + 1}–${Math.min(
+                        safeMenuPage * menuLimit,
+                        sortedMenuItems.length,
+                      )} of ${sortedMenuItems.length} items`}
+                </p>
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-0.5"
+                  role="group"
+                  aria-label="Menu items per page"
+                >
+                  <span className="px-2 text-[11px] font-medium text-muted-foreground">Show</span>
+                  {([20, 50, 100] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => {
+                        setMenuLimit(opt);
+                        setMenuPage(1);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                        menuLimit === opt
+                          ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="bg-card rounded-xl border border-border overflow-hidden">
                 <Table>
                   <TableHeader>
@@ -1430,7 +1603,7 @@ export default function AdminDashboard() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {items?.length === 0 ? (
+                    {sortedMenuItems.length === 0 ? (
                       <TableRow>
                         <TableCell
                           colSpan={7}
@@ -1440,13 +1613,7 @@ export default function AdminDashboard() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      items
-                        ?.sort(
-                          (a, b) =>
-                            a.categoryId - b.categoryId ||
-                            a.sortOrder - b.sortOrder,
-                        )
-                        .map((item) => {
+                      paginatedMenuItems.map((item) => {
                           const imgSrc = getImageSrc(item.imageUrl);
                           return (
                             <TableRow key={item.id}>
@@ -1456,6 +1623,8 @@ export default function AdminDashboard() {
                                     <img
                                       src={imgSrc}
                                       alt={item.name}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="w-full h-full object-cover"
                                     />
                                   </div>
@@ -1563,6 +1732,35 @@ export default function AdminDashboard() {
                   </TableBody>
                 </Table>
               </div>
+              {totalMenuPages > 1 && (
+                <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                  <span className="text-muted-foreground tabular-nums">
+                    Page {safeMenuPage} of {totalMenuPages}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeMenuPage <= 1}
+                      onClick={() => setMenuPage((p) => Math.max(1, p - 1))}
+                      className="h-8 px-3 text-xs"
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeMenuPage >= totalMenuPages}
+                      onClick={() => setMenuPage((p) => Math.min(totalMenuPages, p + 1))}
+                      className="h-8 px-3 text-xs"
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="w-full md:w-1/4 space-y-4">
@@ -1653,11 +1851,12 @@ export default function AdminDashboard() {
                   </DialogContent>
                 </Dialog>
               </div>
+
               <div className="bg-card rounded-xl border border-border overflow-hidden">
                 <Table>
                   <TableBody>
-                    {categories
-                      ?.sort((a, b) => a.sort_order - b.sort_order)
+                    {[...(categories ?? [])]
+                      .sort((a, b) => a.sort_order - b.sort_order)
                       .map((c) => (
                         <TableRow key={c.id}>
                           <TableCell className="font-medium text-sm">
@@ -1718,15 +1917,76 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {resolvedTab === "orders" && <OrdersPage />}
-        {resolvedTab === "offers" && <OffersPage />}
-        {resolvedTab === "raw_materials" && <RawMaterialsDashboard />}
-        {resolvedTab === "analytics" && <AnalyticsPage />}
-        {resolvedTab === "qr" && <QRPage />}
-        {resolvedTab === "printers" && <PrinterManagementPanel />}
-        {resolvedTab === "backups" && <BackupsPage />}
-        {resolvedTab === "users" && <UsersAndRolesPage currentUser={me} />}
-        {resolvedTab === "settings" && <SettingsPage />}
+        {(resolvedTab === "orders" || visitedTabs.has("orders")) && (
+          <div className={resolvedTab === "orders" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <OrdersPage isActive={resolvedTab === "orders"} />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "offers" || visitedTabs.has("offers")) && (
+          <div className={resolvedTab === "offers" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <OffersPage />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "raw_materials" || visitedTabs.has("raw_materials")) && (
+          <div className={resolvedTab === "raw_materials" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <RawMaterialsDashboard />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "analytics" || visitedTabs.has("analytics")) && (
+          <div className={resolvedTab === "analytics" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <AnalyticsPage isActive={resolvedTab === "analytics"} />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "expenses" || visitedTabs.has("expenses")) && (
+          <div className={resolvedTab === "expenses" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <ExpensesPage isActive={resolvedTab === "expenses"} />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "qr" || visitedTabs.has("qr")) && (
+          <div className={resolvedTab === "qr" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <QRPage />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "printers" || visitedTabs.has("printers")) && (
+          <div className={resolvedTab === "printers" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <PrinterManagementPanel />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "backups" || visitedTabs.has("backups")) && (
+          <div className={resolvedTab === "backups" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <BackupsPage />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "users" || visitedTabs.has("users")) && (
+          <div className={resolvedTab === "users" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <UsersAndRolesPage currentUser={me} />
+            </Suspense>
+          </div>
+        )}
+        {(resolvedTab === "settings" || visitedTabs.has("settings")) && (
+          <div className={resolvedTab === "settings" ? "block" : "hidden"}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              <SettingsPage />
+            </Suspense>
+          </div>
+        )}
         {resolvedTab === null && (
           <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
             Your role ({me.roleName || "Staff"}) has no admin panels enabled. Contact an Owner to

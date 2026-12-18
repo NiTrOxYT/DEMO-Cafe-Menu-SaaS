@@ -1,10 +1,11 @@
-import { Order, RangeKey, ChartDayTrend, ChartHourlyDemand } from "./types";
+import { Order, RangeKey, CustomDateRange, ChartDayTrend, ChartHourlyDemand } from "./types";
 import {
   getOrderDate,
   getIndiaDateParts,
   makeIndiaDate,
   formatDateKey,
   shortDate,
+  normalizeCustomRangeParts,
 } from "./date-utils";
 import {
   getOrderTotal,
@@ -17,7 +18,8 @@ import {
 export function generateDayTrend(
   orders: Order[],
   range: RangeKey,
-  netRevenueMap: Map<number, number> = buildOrderNetRevenueMap(orders)
+  netRevenueMap: Map<number, number> = buildOrderNetRevenueMap(orders),
+  customRange?: CustomDateRange
 ): ChartDayTrend[] {
   const now = new Date();
   const { year, month, day } = getIndiaDateParts(now);
@@ -53,6 +55,35 @@ export function generateDayTrend(
     startMonth = prevParts.month;
     startDay = 1;
     daysToShow = prevParts.day;
+  } else if (range === "custom") {
+    const { from, to } = normalizeCustomRangeParts(customRange);
+    const validDates = orders
+      .filter((o) => !isCancelledOrder(o) && !isClosedUnpaidOrder(o))
+      .map((o) => getOrderDate(o));
+    let minDate = makeIndiaDate(year, month, day, false);
+    if (from) {
+      minDate = makeIndiaDate(from.year, from.month, from.day, false);
+    } else if (validDates.length > 0) {
+      minDate = validDates.reduce((a, b) => (a < b ? a : b));
+    }
+    let maxDate = makeIndiaDate(year, month, day, false);
+    if (to) {
+      maxDate = makeIndiaDate(to.year, to.month, to.day, false);
+    } else if (validDates.length > 0) {
+      const latestOrder = validDates.reduce((a, b) => (a > b ? a : b));
+      if (latestOrder > maxDate) maxDate = latestOrder;
+    }
+    const minParts = getIndiaDateParts(minDate);
+    const maxParts = getIndiaDateParts(maxDate);
+    startYear = minParts.year;
+    startMonth = minParts.month;
+    startDay = minParts.day;
+    const minMidnight = makeIndiaDate(startYear, startMonth, startDay, false);
+    const maxMidnight = makeIndiaDate(maxParts.year, maxParts.month, maxParts.day, false);
+    daysToShow = Math.max(
+      1,
+      Math.round((maxMidnight.getTime() - minMidnight.getTime()) / (24 * 60 * 60 * 1000)) + 1
+    );
   } else {
     // all: span from earliest active/valid order date (at least 14 days) up to today
     const validDates = orders

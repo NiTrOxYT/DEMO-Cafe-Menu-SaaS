@@ -1,4 +1,9 @@
-export type RangeKey = "today" | "yesterday" | "7d" | "30d" | "thisMonth" | "prevMonth" | "all";
+export type RangeKey = "today" | "yesterday" | "7d" | "30d" | "thisMonth" | "prevMonth" | "all" | "custom";
+
+export interface CustomDateRange {
+  from?: string;
+  to?: string;
+}
 
 export interface OrderItem {
   id?: number;

@@ -8,6 +8,7 @@ import { AdminRouteGuard } from "@/components/AdminRouteGuard";
 
 const NotFound = lazy(() => import("@/pages/not-found"));
 const AnalyticsPage = lazy(() => import("./pages/admin/analytics"));
+const ExpensesPage = lazy(() => import("./pages/admin/expenses"));
 const AdminLogin = lazy(() => import("@/pages/admin/login"));
 const AdminDashboard = lazy(() => import("@/pages/admin/dashboard"));
 const OrdersPage = lazy(() => import("@/pages/admin/orders"));
@@ -155,6 +156,15 @@ function Router() {
         {() => (
           <AdminRouteGuard permission="analytics">
             <AnalyticsPage />
+          </AdminRouteGuard>
+        )}
+      </Route>
+      <Route path="/admin/expenses">
+        {() => (
+          <AdminRouteGuard permission="expenses">
+            <main className="min-h-[100dvh] bg-background text-foreground max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-7">
+              <ExpensesPage />
+            </main>
           </AdminRouteGuard>
         )}
       </Route>

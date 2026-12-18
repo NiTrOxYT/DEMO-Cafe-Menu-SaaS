@@ -4,6 +4,7 @@ import {
   ADMIN_PERMISSIONS,
   AdminPermission,
   hashPassword,
+  invalidateAdminAuthCache,
   normalizePermissions,
   requireAdmin,
   requirePermission,
@@ -22,6 +23,7 @@ export const PERMISSION_CATALOG: {
   { key: "offers", label: "Offers & Combos", description: "Create/toggle promo codes & combo deals" },
   { key: "raw_materials", label: "Raw Materials", description: "Ingredient inventory, movements & dish recipes" },
   { key: "analytics", label: "Analytics", description: "Revenue charts, top dishes & reporting" },
+  { key: "expenses", label: "Expense Management", description: "Record business expenses & deduct from gross revenue" },
   { key: "qr", label: "QR Codes", description: "View & download universal menu & table QR cards" },
   { key: "printers", label: "Printers", description: "Printer hardware settings, calibration & agents" },
   { key: "backups", label: "Backups & Restore", description: "Export snapshots & restore database/images" },
@@ -140,6 +142,7 @@ router.patch("/roles/:id", requirePermission("users"), async (req: Request, res:
        RETURNING id, name, description, permissions, is_system AS "isSystem", created_at AS "createdAt"`,
       [name, description, permissions, roleId],
     );
+    invalidateAdminAuthCache();
     res.json({ role: updated.rows[0] });
   } catch (err: any) {
     if (err?.code === "23505") {
@@ -183,6 +186,7 @@ router.delete("/roles/:id", requirePermission("users"), async (req: Request, res
     }
 
     await query("DELETE FROM admin_roles WHERE id = $1", [roleId]);
+    invalidateAdminAuthCache();
     res.json({ deleted: true });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to delete role", details: err.message });
@@ -339,6 +343,7 @@ router.patch("/users/:id", requirePermission("users"), async (req: Request, res:
        RETURNING id, email, COALESCE(NULLIF(full_name, ''), email) AS name, role_id AS "roleId", is_active AS "isActive", created_at AS "createdAt"`,
       [email, name, passwordHash, roleId, isActive, userId],
     );
+    invalidateAdminAuthCache(userId);
 
     res.json({
       user: {
@@ -394,6 +399,7 @@ router.delete("/users/:id", requirePermission("users"), async (req: Request, res
     }
 
     await query("DELETE FROM admin_users WHERE id = $1", [userId]);
+    invalidateAdminAuthCache(userId);
     res.json({ deleted: true });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to delete user", details: err.message });

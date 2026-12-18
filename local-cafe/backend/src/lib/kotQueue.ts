@@ -5,7 +5,7 @@ import { applyJobStatusToDb, dispatchPrintJob } from "./printerClient.js";
 
 export async function enqueueOrderKotJob(
   orderId: number,
-  options: { auto?: boolean } = {},
+  options: { auto?: boolean; waitForPrint?: boolean } = {},
 ): Promise<
   | { skipped: true; reason: string }
   | { skipped: false; kot: any; printJob: any }
@@ -132,11 +132,16 @@ export async function enqueueOrderKotJob(
     );
     createdKot = kotInsert.rows[0];
 
-    for (const row of unprintedRes.rows) {
+    if (unprintedRes.rows.length > 0) {
       await client.query(
         `INSERT INTO kot_order_items (order_item_id, kot_id, order_id, created_at)
-         VALUES ($1, $2, $3, NOW())`,
-        [row.order_item_id, createdKot.id, row.order_id],
+         SELECT u_item_id, $2, u_order_id, NOW()
+         FROM unnest($1::int[], $3::int[]) AS t(u_item_id, u_order_id)`,
+        [
+          unprintedRes.rows.map((r) => Number(r.order_item_id)),
+          createdKot.id,
+          unprintedRes.rows.map((r) => Number(r.order_id)),
+        ],
       );
     }
 
@@ -172,10 +177,28 @@ export async function enqueueOrderKotJob(
     client.release();
   }
 
-  const dispatchResult = await dispatchPrintJob({
+  const dispatchPayload = {
     ...createdJob,
     metadata: { ticketNumber: createdKot.kot_number, orderId, tableNumber: createdKot.table_number },
-  });
+  };
+
+  if (options.waitForPrint !== true) {
+    setImmediate(() => {
+      dispatchPrintJob(dispatchPayload, { waitForSettlement: true })
+        .then((dispatchResult) => applyJobStatusToDb(createdJob.id, dispatchResult))
+        .catch((err) => {
+          console.error("[kotQueue] Async print dispatch failed for job", createdJob.id, err?.message || err);
+        });
+    });
+
+    return {
+      skipped: false,
+      kot: createdKot,
+      printJob: createdJob,
+    };
+  }
+
+  const dispatchResult = await dispatchPrintJob(dispatchPayload, { waitForSettlement: true });
   const finalJob = await applyJobStatusToDb(createdJob.id, dispatchResult);
 
   return {

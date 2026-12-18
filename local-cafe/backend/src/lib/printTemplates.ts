@@ -413,11 +413,11 @@ export function renderKotTicket(input: KotTemplateInput): { escposBase64: string
 
   if (input.orderNotes && input.orderNotes.length > 0) {
     b.hr("-");
-    b.bold(true).line("ORDER NOTES:").bold(false);
+    b.bold(true).line("REMARKS / NOTES:").bold(false);
     for (const entry of input.orderNotes) {
       const prefix = input.orderNumbers.length > 1 ? `#${entry.orderId}: ` : "";
       for (const nLine of wrapText(`${prefix}${entry.note}`, w, "  ")) {
-        b.line(nLine);
+        b.bold(true).line(nLine).bold(false);
       }
     }
   }

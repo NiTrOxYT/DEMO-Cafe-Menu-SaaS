@@ -19,10 +19,22 @@ function getIndiaStartOfDay(offsetDays = 0): Date {
   return base;
 }
 
+function parseIndiaDateParam(value: unknown, endExclusive = false): Date | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const parsed = new Date(`${trimmed}T00:00:00+05:30`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (endExclusive) {
+    parsed.setUTCDate(parsed.getUTCDate() + 1);
+  }
+  return parsed;
+}
+
 // GET /api/analytics (Admin/Analytics only)
 router.get("/analytics", requirePermission("analytics"), async (req: Request, res: Response) => {
   try {
-    const { range = "all" } = req.query;
+    const { range = "all", startDate: startParam, endDate: endParam } = req.query;
     let startDate: Date | null = null;
     let endDate: Date | null = null;
 
@@ -42,6 +54,28 @@ router.get("/analytics", requirePermission("analytics"), async (req: Request, re
         month: "2-digit",
       }).format(new Date());
       startDate = new Date(`${todayStr}-01T00:00:00+05:30`);
+    } else if (range === "prevMonth") {
+      const todayParts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+      }).format(new Date());
+      const [yStr, mStr] = todayParts.split("-");
+      const y = Number(yStr);
+      const m = Number(mStr);
+      const prevYear = m === 1 ? y - 1 : y;
+      const prevMonth = m === 1 ? 12 : m - 1;
+      startDate = new Date(`${prevYear}-${String(prevMonth).padStart(2, "0")}-01T00:00:00+05:30`);
+      endDate = new Date(`${yStr}-${mStr}-01T00:00:00+05:30`);
+    } else if (range === "custom") {
+      startDate = parseIndiaDateParam(startParam, false);
+      endDate = parseIndiaDateParam(endParam, true);
+      if (startDate && endDate && startDate >= endDate) {
+        const swapStart = parseIndiaDateParam(endParam, false);
+        const swapEnd = parseIndiaDateParam(startParam, true);
+        startDate = swapStart;
+        endDate = swapEnd;
+      }
     }
 
     const conditions: string[] = [];
@@ -139,9 +173,45 @@ router.get("/analytics", requirePermission("analytics"), async (req: Request, re
     `;
     const hourlyRes = await query(hourlySql, values);
 
+    // 4b. Scoped Business Expenses (IST calendar date boundaries)
+    const expConditions: string[] = [];
+    const expValues: string[] = [];
+    if (startDate) {
+      expValues.push(
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(startDate),
+      );
+      expConditions.push(`expense_date >= $${expValues.length}::date`);
+    }
+    if (endDate) {
+      const endInclusive = new Date(endDate.getTime() - 1);
+      expValues.push(
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(endInclusive),
+      );
+      expConditions.push(`expense_date <= $${expValues.length}::date`);
+    }
+    const expWhere = expConditions.length > 0 ? `WHERE ${expConditions.join(" AND ")}` : "";
+    const expRes = await query(
+      `SELECT COALESCE(SUM(amount), 0) AS "totalExpenses" FROM business_expenses ${expWhere}`,
+      expValues,
+    );
+    const totalExpenses = Number(expRes.rows[0]?.totalExpenses || 0);
+    const totalRevenue = Number(stats.totalRevenue);
+
     res.json({
       summary: {
-        totalRevenue: Number(stats.totalRevenue),
+        totalRevenue,
+        totalExpenses,
+        netRevenue: Math.round((totalRevenue - totalExpenses) * 100) / 100,
         totalOrders: Number(stats.totalOrders),
         averageOrderValue: Number(stats.averageOrderValue),
         completedOrders: Number(stats.completedOrders),

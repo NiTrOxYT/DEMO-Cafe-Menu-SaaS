@@ -1,6 +1,13 @@
-import { Order, RangeKey } from "./types";
+import { Order, RangeKey, CustomDateRange } from "./types";
 
 const CAFE_TIMEZONE = "Asia/Kolkata";
+const IST_OFFSET_MS = 19_800_000; // Fixed UTC+05:30 offset (India has no DST)
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat("en-IN", {
+  timeZone: CAFE_TIMEZONE,
+  day: "numeric",
+  month: "short",
+});
 
 export function getOrderDate(order: Order): Date {
   const raw = order.created_at ?? order.createdAt;
@@ -14,24 +21,13 @@ export function getIndiaDateParts(date: Date): {
   day: number;
   hour: number;
 } {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: CAFE_TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-  }).formatToParts(date);
-  const getNum = (type: string) => {
-    const val = Number(parts.find((p) => p.type === type)?.value ?? 0);
-    return Number.isFinite(val) ? val : 0;
-  };
-  const rawHour = getNum("hour");
+  const ms = date.getTime();
+  const ist = new Date((Number.isFinite(ms) ? ms : Date.now()) + IST_OFFSET_MS);
   return {
-    year: getNum("year"),
-    month: getNum("month"),
-    day: getNum("day"),
-    hour: rawHour === 24 ? 0 : rawHour,
+    year: ist.getUTCFullYear(),
+    month: ist.getUTCMonth() + 1,
+    day: ist.getUTCDate(),
+    hour: ist.getUTCHours(),
   };
 }
 
@@ -55,18 +51,48 @@ export function formatDateKey(date: Date): string {
 }
 
 export function shortDate(date: Date): string {
-  return date.toLocaleDateString("en-IN", {
-    timeZone: CAFE_TIMEZONE,
-    day: "numeric",
-    month: "short",
-  });
+  return SHORT_DATE_FMT.format(date);
 }
 
 export function isSameDay(a: Date, b: Date): boolean {
   return formatDateKey(a) === formatDateKey(b);
 }
 
-export function getComparisonWindows(range: RangeKey): {
+export function parseIndiaDateString(dateStr?: string): {
+  year: number;
+  month: number;
+  day: number;
+} | null {
+  if (!dateStr) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day };
+}
+
+export function normalizeCustomRangeParts(customRange?: CustomDateRange): {
+  from: { year: number; month: number; day: number } | null;
+  to: { year: number; month: number; day: number } | null;
+} {
+  let from = parseIndiaDateString(customRange?.from);
+  let to = parseIndiaDateString(customRange?.to);
+  if (from && to) {
+    const fromMs = makeIndiaDate(from.year, from.month, from.day, false).getTime();
+    const toMs = makeIndiaDate(to.year, to.month, to.day, false).getTime();
+    if (fromMs > toMs) {
+      [from, to] = [to, from];
+    }
+  }
+  return { from, to };
+}
+
+export function getComparisonWindows(
+  range: RangeKey,
+  customRange?: CustomDateRange
+): {
   currentStart: Date | null;
   currentEnd: Date | null;
   prevStart: Date | null;
@@ -131,6 +157,32 @@ export function getComparisonWindows(range: RangeKey): {
       prevStart: makeIndiaDate(year, month - 2, 1, false),
       prevEnd: makeIndiaDate(year, month - 1, 0, true),
       hasComparison: true,
+    };
+  }
+  if (range === "custom") {
+    const { from, to } = normalizeCustomRangeParts(customRange);
+    const currentStart = from ? makeIndiaDate(from.year, from.month, from.day, false) : null;
+    const currentEnd = to ? makeIndiaDate(to.year, to.month, to.day, true) : null;
+    if (from && to && currentStart && currentEnd) {
+      const toMidnight = makeIndiaDate(to.year, to.month, to.day, false);
+      const spanDays = Math.max(
+        1,
+        Math.round((toMidnight.getTime() - currentStart.getTime()) / (24 * 60 * 60 * 1000)) + 1
+      );
+      return {
+        currentStart,
+        currentEnd,
+        prevStart: makeIndiaDate(from.year, from.month, from.day - spanDays, false),
+        prevEnd: makeIndiaDate(from.year, from.month, from.day - 1, true),
+        hasComparison: true,
+      };
+    }
+    return {
+      currentStart,
+      currentEnd,
+      prevStart: null,
+      prevEnd: null,
+      hasComparison: false,
     };
   }
 

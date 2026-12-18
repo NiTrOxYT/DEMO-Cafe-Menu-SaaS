@@ -1060,7 +1060,7 @@ export default function BackupsPage() {
           <div className="flex items-center gap-2">
             <Database className="h-4 w-4 text-[#8E6314]" />
             <h3 className="font-serif text-base font-bold text-foreground">
-              Server Snapshot History (Rolling 14 Backups)
+              Server Snapshot History (Latest Backup)
             </h3>
           </div>
           <Button variant="ghost" size="sm" onClick={() => void refreshSummary()} disabled={loading}>

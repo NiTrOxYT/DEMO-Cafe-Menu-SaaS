@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Area,
   AreaChart,
@@ -17,6 +18,7 @@ import {
   Activity,
   ArrowUpRight,
   BadgeIndianRupee,
+  Calendar,
   Clock3,
   Crown,
   Download,
@@ -26,12 +28,14 @@ import {
   Sparkles,
   Table2,
   Timer,
+  TrendingDown,
   Utensils,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import { joinAdminRoom, onOrderCreated, onOrderUpdated, onOrderStatusChanged } from "@/lib/socket";
-import { getOrderDisplayNumber } from "@/lib/api";
+import { BusinessExpense, getOrderDisplayNumber, listExpenses } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { downloadXlsxWorkbook, ExcelCellValue } from "@/lib/excel";
 
@@ -42,8 +46,9 @@ import {
   MenuItem,
   AnalyticsResult,
 } from "@/lib/analytics/types";
-import { AnalyticsService } from "@/lib/analytics/service";
-import { getOrderDate } from "@/lib/analytics/date-utils";
+import { AnalyticsRawData, AnalyticsService } from "@/lib/analytics/service";
+import { calculateAnalytics, calculateScopedExpenses } from "@/lib/analytics/calculations";
+import { formatDateKey, getIndiaDateParts, getOrderDate, makeIndiaDate } from "@/lib/analytics/date-utils";
 import {
   buildOrderNetRevenueMap,
   getOrderPaymentMode,
@@ -72,6 +77,7 @@ const RANGE_LABELS: Record<RangeKey, string> = {
   thisMonth: "This Month",
   prevMonth: "Previous Month",
   all: "All",
+  custom: "Custom",
 };
 
 const ANALYTICS_READ_TIMEOUT_MS = 6000;
@@ -114,44 +120,118 @@ function EmptyState() {
   );
 }
 
-export default function AnalyticsPage() {
-  const [report, setReport] = useState<AnalyticsResult | null>(null);
+export default function AnalyticsPage({ isActive = true }: { isActive?: boolean } = {}) {
+  const queryClient = useQueryClient();
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const dirtyWhileInactiveRef = useRef(false);
+  const [rawData, setRawData] = useState<AnalyticsRawData | null>(null);
+  const [expenses, setExpenses] = useState<BusinessExpense[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<RangeKey>("7d");
+  const todayStr = useMemo(() => formatDateKey(new Date()), []);
+  const [customFrom, setCustomFrom] = useState<string>(() => {
+    const { year, month, day } = getIndiaDateParts(new Date());
+    return formatDateKey(makeIndiaDate(year, month, day - 6, false));
+  });
+  const [customTo, setCustomTo] = useState<string>(() => formatDateKey(new Date()));
 
   useEffect(() => {
-    loadData(range);
-  }, [range]);
+    loadData(false);
+  }, []);
+
+  useEffect(() => {
+    if (isActive) {
+      if (dirtyWhileInactiveRef.current) {
+        dirtyWhileInactiveRef.current = false;
+        void loadData(true, false);
+      } else {
+        void listExpenses()
+          .then((res) => setExpenses(res.expenses || []))
+          .catch(() => {});
+      }
+    }
+  }, [isActive]);
 
   useEffect(() => {
     joinAdminRoom();
-    const unsub1 = onOrderCreated(() => loadData(range));
-    const unsub2 = onOrderUpdated(() => loadData(range));
-    const unsub3 = onOrderStatusChanged(() => loadData(range));
+    const handleLiveOrderChange = () => {
+      if (isActiveRef.current) {
+        void loadData(true, false);
+      } else {
+        dirtyWhileInactiveRef.current = true;
+      }
+    };
+    const unsub1 = onOrderCreated(handleLiveOrderChange);
+    const unsub2 = onOrderUpdated(handleLiveOrderChange);
+    const unsub3 = onOrderStatusChanged(handleLiveOrderChange);
 
     return () => {
       unsub1();
       unsub2();
       unsub3();
     };
-  }, [range]);
+  }, []);
 
-  async function loadData(currentRange: RangeKey = range) {
-    setIsLoading(true);
+  async function loadData(background = false, forceRefresh = false) {
+    if (background || rawData) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
     setError(null);
     try {
-      const data = await AnalyticsService.getReport(currentRange);
-      setReport(data);
+      const [fetched, expRes] = await Promise.all([
+        AnalyticsService.fetchRawData(
+          undefined,
+          undefined,
+          queryClient,
+          forceRefresh,
+        ),
+        listExpenses().catch(() => ({ expenses: [] as BusinessExpense[], totalExpenses: 0 })),
+      ]);
+      setRawData(fetched);
+      setExpenses(expRes.expenses || []);
     } catch (err: any) {
       console.error("Failed to load analytics:", err);
       setError(err?.message || "Failed to load analytics data.");
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   }
 
-  if (isLoading) {
+  const report = useMemo<AnalyticsResult | null>(() => {
+    if (!rawData) return null;
+    const t0 = performance.now();
+    const result = calculateAnalytics(
+      rawData.orders,
+      rawData.categories,
+      rawData.menuItems,
+      range,
+      range === "custom" ? { from: customFrom || undefined, to: customTo || undefined } : undefined
+    );
+    return {
+      ...result,
+      fetchTimeMs: rawData.fetchTimeMs,
+      calcTimeMs: Math.round(performance.now() - t0),
+      processedCount: result.scopedOrders.length,
+    };
+  }, [rawData, range, customFrom, customTo]);
+
+  const { scopedExpenses, totalExpenses } = useMemo(
+    () =>
+      calculateScopedExpenses(
+        expenses,
+        range,
+        range === "custom" ? { from: customFrom || undefined, to: customTo || undefined } : undefined,
+      ),
+    [expenses, range, customFrom, customTo],
+  );
+
+  if (isLoading && !report) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -163,7 +243,7 @@ export default function AnalyticsPage() {
     return (
       <div className="border border-destructive/30 bg-destructive/10 rounded-lg p-6 text-center space-y-3">
         <p className="text-sm text-destructive font-medium">{error}</p>
-        <Button variant="outline" size="sm" onClick={() => loadData(range)}>
+        <Button type="button" variant="outline" size="sm" onClick={() => loadData(false)}>
           <RefreshCw className="mr-2 h-4 w-4" />
           Retry
         </Button>
@@ -179,6 +259,7 @@ export default function AnalyticsPage() {
   const revenueDelta = report.revenueDelta;
   const cashStat = analytics.paymentModes.find((m) => m.mode === "Cash");
   const upiStat = analytics.paymentModes.find((m) => m.mode === "UPI");
+  const netIncomeAfterExpenses = Math.round((analytics.grossRevenue - totalExpenses) * 100) / 100;
 
   function handleExportExcel() {
     const netMap = buildOrderNetRevenueMap(analytics.scopedOrders);
@@ -189,15 +270,22 @@ export default function AnalyticsPage() {
       day: "2-digit",
     }).format(new Date());
 
+    const rangeLabel =
+      range === "custom"
+        ? `Custom (${customFrom || "Start"} to ${customTo || "Today"})`
+        : RANGE_LABELS[range];
+
     const summaryRows: ExcelCellValue[][] = [
       ["Metric", "Value", "Notes"],
-      ["Report Range", RANGE_LABELS[range], ""],
+      ["Report Range", rangeLabel, ""],
       [
         "Exported At (IST)",
         new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
         "",
       ],
       ["Gross Revenue (INR)", Math.round(analytics.grossRevenue), "Excludes cancelled & closed unpaid"],
+      ["Business Expenses (INR)", Math.round(totalExpenses * 100) / 100, `${scopedExpenses.length} expense entries`],
+      ["Net Income (After Expenses, INR)", Math.round(netIncomeAfterExpenses * 100) / 100, "Gross Revenue minus Business Expenses"],
       ["Paid Revenue (INR)", Math.round(analytics.paidRevenue), "Collected Cash + UPI + Other"],
       ["Pending Revenue (INR)", Math.round(analytics.pendingRevenue), "Active unpaid sessions"],
       ["Cancelled Value (INR)", Math.round(analytics.cancelledValue), "Excluded from revenue"],
@@ -291,7 +379,11 @@ export default function AnalyticsPage() {
       ...analytics.dayTrend.map((d) => [d.label, d.orders, Math.round(d.revenue * 100) / 100]),
     ];
 
-    downloadXlsxWorkbook(`kusum-kunja-analytics-${range}-${istDate}.xlsx`, [
+    const fileRangeSlug =
+      range === "custom"
+        ? `custom-${customFrom || "start"}-to-${customTo || "today"}`
+        : range;
+    downloadXlsxWorkbook(`kusum-kunja-analytics-${fileRangeSlug}-${istDate}.xlsx`, [
       { name: "Summary", rows: summaryRows },
       { name: "Payment Modes", rows: paymentModeRows },
       { name: "Orders", rows: orderRows },
@@ -320,6 +412,7 @@ export default function AnalyticsPage() {
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map((key) => (
               <button
                 key={key}
+                type="button"
                 onClick={() => setRange(key)}
                 className={`h-8 min-w-12 shrink-0 rounded-lg px-3 text-xs font-semibold transition-all ${
                   range === key
@@ -332,6 +425,7 @@ export default function AnalyticsPage() {
             ))}
           </div>
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={handleExportExcel}
@@ -341,14 +435,51 @@ export default function AnalyticsPage() {
             <Download className="mr-2 h-4 w-4" />
             Export Excel
           </Button>
-          <Button variant="outline" size="sm" onClick={() => loadData(range)} className="border-border/80 hover:bg-[#FAF8F5]">
-            <RefreshCw className="mr-2 h-4 w-4 text-[#8E6314]" />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => loadData(true, true)}
+            disabled={isRefreshing}
+            className="border-border/80 hover:bg-[#FAF8F5]"
+          >
+            <RefreshCw className={`mr-2 h-4 w-4 text-[#8E6314] ${isRefreshing ? "animate-spin" : ""}`} />
             Refresh
           </Button>
         </div>
       </div>
 
-      {analytics.scopedOrders.length === 0 ? (
+      {range === "custom" && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-[#ECD7A9] bg-[#FAF3E6]/45 px-4 py-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#8E6314] self-center mr-1">
+            <Calendar className="h-4 w-4" />
+            <span>Custom Date Filter</span>
+          </div>
+          <label className="flex flex-col gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            From
+            <input
+              type="date"
+              value={customFrom}
+              max={customTo || todayStr}
+              onChange={(e) => setCustomFrom(e.target.value)}
+              className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs font-medium text-foreground"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            To
+            <input
+              type="date"
+              value={customTo}
+              min={customFrom || undefined}
+              max={todayStr}
+              onChange={(e) => setCustomTo(e.target.value)}
+              className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs font-medium text-foreground"
+            />
+          </label>
+        </div>
+      )}
+
+      {analytics.scopedOrders.length === 0 && scopedExpenses.length === 0 ? (
         <EmptyState />
       ) : (
         <>
@@ -359,6 +490,28 @@ export default function AnalyticsPage() {
               value={formatCurrency(analytics.grossRevenue)}
               detail={`${formatCurrency(analytics.todayRevenue)} today`}
             />
+            <MetricTile
+              icon={<TrendingDown className="h-5 w-5" />}
+              label="Business expenses"
+              value={`−${formatCurrency(totalExpenses)}`}
+              detail={`${scopedExpenses.length} ${scopedExpenses.length === 1 ? "entry" : "entries"} deducted`}
+            />
+            <MetricTile
+              icon={<Wallet className="h-5 w-5" />}
+              label="Net income"
+              value={formatCurrency(netIncomeAfterExpenses)}
+              detail="Gross revenue − business expenses"
+            />
+            <MetricTile
+              icon={<BadgeIndianRupee className="h-5 w-5" />}
+              label="Paid Revenue"
+              value={formatCurrency(analytics.paidRevenue)}
+              detail={`Cash ${formatCurrency(cashStat?.revenue || 0)} · UPI ${formatCurrency(upiStat?.revenue || 0)} (${formatCurrency(analytics.pendingRevenue)} pending)`}
+            />
+          </section>
+
+          {/* Operations & Customer Metrics */}
+          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <MetricTile
               icon={<ShoppingBag className="h-5 w-5" />}
               label="Orders"
@@ -377,10 +530,6 @@ export default function AnalyticsPage() {
               value={`${Math.round(analytics.completionRate)}%`}
               detail={`${analytics.completedOrders.length} completed tickets`}
             />
-          </section>
-
-          {/* Customer & Detailed Revenue Metrics */}
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <MetricTile
               icon={<Users className="h-5 w-5" />}
               label="Total Customers"
@@ -392,12 +541,6 @@ export default function AnalyticsPage() {
               label="Repeat Purchase Rate"
               value={`${analytics.customers.repeatPurchaseRate.toFixed(1)}%`}
               detail="Guests with >1 orders in range"
-            />
-            <MetricTile
-              icon={<BadgeIndianRupee className="h-5 w-5" />}
-              label="Paid Revenue"
-              value={formatCurrency(analytics.paidRevenue)}
-              detail={`Cash ${formatCurrency(cashStat?.revenue || 0)} · UPI ${formatCurrency(upiStat?.revenue || 0)} (${formatCurrency(analytics.pendingRevenue)} pending)`}
             />
             <MetricTile
               icon={<X className="h-5 w-5" />}
@@ -427,7 +570,11 @@ export default function AnalyticsPage() {
                 >
                   {revenueDelta >= 0 ? "+" : ""}
                   {Math.round(revenueDelta)}%{" "}
-                  {range === "today" ? "today" : range === "all" ? "today vs yesterday" : "vs prev"}
+                  {range === "today"
+                    ? "today"
+                    : range === "all" || (range === "custom" && (!customFrom || !customTo))
+                      ? "today vs yesterday"
+                      : "vs prev"}
                 </span>
               </div>
               <div className="h-72">

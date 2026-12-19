@@ -276,6 +276,11 @@ export function getCustomerAccessToken(): string | null {
   return null;
 }
 
+export function notifySoftwareUpdating(needsReload = false) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("cafe:software-updating", { detail: { needsReload } }));
+}
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
   const customerToken = getCustomerAccessToken();
@@ -291,6 +296,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   });
 
   if (!res.ok) {
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      notifySoftwareUpdating(false);
+    }
     const errorBody = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(errorBody.error || `Request failed with status ${res.status}`);
   }

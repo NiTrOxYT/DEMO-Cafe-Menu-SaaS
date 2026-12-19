@@ -4,7 +4,19 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "app-build-stamp",
+      transformIndexHtml(html) {
+        return html.replace(
+          "</head>",
+          `  <meta name="app-build" content="${Date.now()}" />\n  </head>`,
+        );
+      },
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),

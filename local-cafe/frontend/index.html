@@ -37,11 +37,37 @@
     <div id="root"></div>
     <script>
       (() => {
+        let polling = false;
+        const waitAndReload = () => {
+          if (polling) return;
+          polling = true;
+          const poll = () => {
+            fetch("/api/health", { cache: "no-store" })
+              .then((res) => {
+                if (res.ok) {
+                  window.location.reload();
+                } else {
+                  window.setTimeout(poll, 2000);
+                }
+              })
+              .catch(() => window.setTimeout(poll, 2000));
+          };
+          window.setTimeout(poll, 1500);
+        };
+
         const showStartupError = (message) => {
           const root = document.getElementById("root");
           if (!root || root.childElementCount) return;
-          root.dataset.startupError = message || "The menu script failed to start.";
-          root.innerHTML = '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F8F5EF;color:#29231F;font:16px sans-serif"><section style="max-width:420px;padding:24px;border:1px solid #E5DDD1;border-radius:18px;background:#FFFDF9;text-align:center"><h1 style="font: bold 26px Georgia,serif">The menu couldn’t load</h1><p>Please refresh the page. If the problem continues, ask the café staff for help.</p></section></main>';
+          root.dataset.startupError = message || "Updating software.";
+          root.innerHTML =
+            '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F8F5EF;color:#29231F;font-family:\'Plus Jakarta Sans\',system-ui,sans-serif">' +
+            '<section style="max-width:420px;width:100%;padding:28px 24px;border:1px solid #E5DDD1;border-radius:18px;background:#FFFDF9;text-align:center;box-shadow:0 8px 24px rgba(41,35,31,0.06)">' +
+            '<div style="width:36px;height:36px;margin:0 auto 14px;border:3px solid #E5DDD1;border-top-color:#7B4E35;border-radius:999px;animation:cafeSpin 0.9s linear infinite"></div>' +
+            '<h1 style="font:700 22px \'Playfair Display\',Georgia,serif;margin:0 0 8px">Please wait, we are updating our software</h1>' +
+            '<p style="margin:0;font-size:14px;line-height:1.5;color:#5E544B">Your page will refresh automatically as soon as the update finishes.</p>' +
+            '</section></main>' +
+            '<style>@keyframes cafeSpin{to{transform:rotate(360deg)}}</style>';
+          waitAndReload();
         };
         window.addEventListener("error", (event) => showStartupError(event.message), true);
         window.addEventListener("unhandledrejection", (event) => showStartupError(event.reason?.message), true);

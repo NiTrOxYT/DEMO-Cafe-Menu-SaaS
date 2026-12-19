@@ -277,6 +277,8 @@ export async function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_offers_is_active ON offers(is_active);
       CREATE INDEX IF NOT EXISTS idx_offers_cafe_id ON offers(cafe_id);
 
+      ALTER TABLE offers ADD COLUMN IF NOT EXISTS coupon_only BOOLEAN NOT NULL DEFAULT FALSE;
+
       -- Add discount, promo_code, and offer_id to orders table (idempotent)
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code TEXT;

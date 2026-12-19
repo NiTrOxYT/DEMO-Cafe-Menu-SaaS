@@ -33,6 +33,7 @@ router.get("/offers", async (req: Request, res: Response) => {
       sql = `
         SELECT 
           id, cafe_id, title, description, code, badge,
+          coupon_only AS "couponOnly",
           offer_type AS "offerType",
           discount_type AS "discountType",
           discount_value AS "discountValue",
@@ -53,10 +54,11 @@ router.get("/offers", async (req: Request, res: Response) => {
         ORDER BY sort_order ASC, id ASC
       `;
     } else {
-      // Customer view: active offers whose date range is currently valid
+      // Customer view: active public offers whose date range is currently valid (excludes coupon-only)
       sql = `
         SELECT 
           id, cafe_id, title, description, code, badge,
+          coupon_only AS "couponOnly",
           offer_type AS "offerType",
           discount_type AS "discountType",
           discount_value AS "discountValue",
@@ -74,6 +76,7 @@ router.get("/offers", async (req: Request, res: Response) => {
           created_at AS "createdAt"
         FROM offers
         WHERE is_active = TRUE
+          AND COALESCE(coupon_only, FALSE) = FALSE
           AND (start_date IS NULL OR start_date <= CURRENT_DATE)
           AND (end_date IS NULL OR end_date >= CURRENT_DATE)
         ORDER BY sort_order ASC, id ASC
@@ -116,6 +119,7 @@ export async function calculateBestEligibleOffer(
     SELECT *
     FROM offers
     WHERE is_active = TRUE
+      AND COALESCE(coupon_only, FALSE) = FALSE
       AND (start_date IS NULL OR start_date <= CURRENT_DATE)
       AND (end_date IS NULL OR end_date >= CURRENT_DATE)
     ORDER BY sort_order ASC, id ASC
@@ -283,21 +287,16 @@ router.post("/offers/evaluate", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * Helper to validate promo code and calculate discount against current subtotal and items (legacy support)
- */
-export async function validateOfferCode(
-  code: string,
-  subtotal: number,
-  items?: Array<{
-    menuItemId?: number | null;
-    menu_item_id?: number | null;
-    name?: string | null;
-    item_name?: string | null;
-    quantity: number | string;
-    price: number | string;
-  }>
-): Promise<{
+type OfferOrderItem = {
+  menuItemId?: number | null;
+  menu_item_id?: number | null;
+  name?: string | null;
+  item_name?: string | null;
+  quantity: number | string;
+  price: number | string;
+};
+
+type OfferValidationResult = {
   valid: boolean;
   error?: string;
   offer?: any;
@@ -305,28 +304,14 @@ export async function validateOfferCode(
   finalTotal?: number;
   minOrderAmount?: number;
   currentSubtotal?: number;
-}> {
-  const cleanCode = String(code || "").trim().toUpperCase();
+};
 
-  if (!cleanCode) {
-    return { valid: false, error: "Promo code is required" };
-  }
-
-  const numSubtotal = Number(subtotal);
-  if (isNaN(numSubtotal) || numSubtotal <= 0) {
-    return { valid: false, error: "Order must have items before applying a code" };
-  }
-
-  const offerRes = await query(
-    `SELECT * FROM offers WHERE UPPER(code) = $1`,
-    [cleanCode]
-  );
-
-  if (offerRes.rows.length === 0) {
-    return { valid: false, error: `Promo code '${cleanCode}' is not valid` };
-  }
-
-  const offer = offerRes.rows[0];
+async function evaluateSingleOffer(
+  offer: any,
+  numSubtotal: number,
+  items?: OfferOrderItem[]
+): Promise<OfferValidationResult> {
+  const offerLabel = offer.code ? `code '${offer.code}'` : `'${offer.title}'`;
 
   // 1. Check if active
   if (!offer.is_active) {
@@ -345,7 +330,7 @@ export async function validateOfferCode(
     return { valid: false, error: `This offer has expired (ended on ${offer.end_date})` };
   }
 
-  // 3. Check active time window (if specified)
+  // 3. Check active time window & days of week (if specified)
   if (offer.start_time || offer.end_time) {
     const currentHours = String(now.getHours()).padStart(2, "0");
     const currentMins = String(now.getMinutes()).padStart(2, "0");
@@ -366,13 +351,24 @@ export async function validateOfferCode(
     }
   }
 
+  if (offer.days_of_week) {
+    const days = Array.isArray(offer.days_of_week)
+      ? offer.days_of_week
+      : typeof offer.days_of_week === "string"
+      ? JSON.parse(offer.days_of_week)
+      : [];
+    if (Array.isArray(days) && days.length > 0 && !days.includes(now.getDay())) {
+      return { valid: false, error: `Offer '${offer.title}' is not valid today` };
+    }
+  }
+
   // 4. Check minimum order requirement
   const minOrder = Number(offer.min_order_amount || 0);
   if (numSubtotal < minOrder) {
     const remaining = Math.round(minOrder - numSubtotal);
     return {
       valid: false,
-      error: `Add ₹${remaining} more to apply code '${offer.code}' (min order: ₹${minOrder})`,
+      error: `Add ₹${remaining} more to apply ${offerLabel} (min order: ₹${minOrder})`,
       minOrderAmount: minOrder,
       currentSubtotal: numSubtotal,
     };
@@ -392,7 +388,7 @@ export async function validateOfferCode(
       if (!items || !Array.isArray(items) || items.length === 0) {
         return {
           valid: false,
-          error: `Add the required combo items to your order before applying code '${offer.code}'`,
+          error: `Add the required combo items to your order before applying ${offerLabel}`,
         };
       }
 
@@ -445,7 +441,6 @@ export async function validateOfferCode(
           };
         }
 
-        // Calculate regular price for those exact required items
         const itemUnitPrice = matchingOrderItems[0]
           ? Number(matchingOrderItems[0].price)
           : menuItemRes.rows[0]
@@ -455,7 +450,6 @@ export async function validateOfferCode(
         regularComboItemsCost += reqQty * itemUnitPrice;
       }
 
-      // Calculate combo price / discount from those exact items
       const comboPrice = offer.combo_price !== null && offer.combo_price !== undefined
         ? Number(offer.combo_price)
         : null;
@@ -468,7 +462,6 @@ export async function validateOfferCode(
         discountAmount = Math.min(regularComboItemsCost, Number(offer.discount_value));
       }
     } else {
-      // Fallback for combo without explicit required item definitions
       if (offer.combo_price !== null && offer.combo_price !== undefined) {
         discountAmount = Math.max(0, numSubtotal - Number(offer.combo_price));
       } else if (offer.discount_type === "percentage") {
@@ -480,7 +473,6 @@ export async function validateOfferCode(
   } else if (offer.discount_type === "percentage") {
     discountAmount = Math.round((numSubtotal * Number(offer.discount_value)) / 100 * 100) / 100;
   } else {
-    // Flat amount
     discountAmount = Math.min(numSubtotal, Number(offer.discount_value));
   }
 
@@ -492,6 +484,7 @@ export async function validateOfferCode(
       id: offer.id,
       title: offer.title,
       code: offer.code,
+      couponOnly: Boolean(offer.coupon_only),
       badge: offer.badge,
       offerType: offer.offer_type,
       discountType: offer.discount_type,
@@ -506,13 +499,70 @@ export async function validateOfferCode(
 }
 
 /**
+ * Helper to validate promo code and calculate discount against current subtotal and items
+ */
+export async function validateOfferCode(
+  code: string,
+  subtotal: number,
+  items?: OfferOrderItem[]
+): Promise<OfferValidationResult> {
+  const cleanCode = String(code || "").trim().toUpperCase();
+  if (!cleanCode) {
+    return { valid: false, error: "Promo code is required" };
+  }
+
+  const numSubtotal = Number(subtotal);
+  if (isNaN(numSubtotal) || numSubtotal <= 0) {
+    return { valid: false, error: "Order must have items before applying a code" };
+  }
+
+  const offerRes = await query(`SELECT * FROM offers WHERE UPPER(code) = $1`, [cleanCode]);
+  if (offerRes.rows.length === 0) {
+    return { valid: false, error: `Promo code '${cleanCode}' is not valid` };
+  }
+
+  return evaluateSingleOffer(offerRes.rows[0], numSubtotal, items);
+}
+
+/**
+ * Helper to validate a manually selected public offer by ID (excludes coupon-only offers)
+ */
+export async function validateOfferById(
+  offerId: number,
+  subtotal: number,
+  items?: OfferOrderItem[]
+): Promise<OfferValidationResult> {
+  const id = Number(offerId);
+  if (!Number.isInteger(id) || id <= 0) {
+    return { valid: false, error: "Invalid offer selected" };
+  }
+
+  const numSubtotal = Number(subtotal);
+  if (isNaN(numSubtotal) || numSubtotal <= 0) {
+    return { valid: false, error: "Add items to your order before applying an offer" };
+  }
+
+  const offerRes = await query(
+    `SELECT * FROM offers WHERE id = $1 AND COALESCE(coupon_only, FALSE) = FALSE`,
+    [id]
+  );
+  if (offerRes.rows.length === 0) {
+    return { valid: false, error: "Offer not found or requires a coupon code" };
+  }
+
+  return evaluateSingleOffer(offerRes.rows[0], numSubtotal, items);
+}
+
+/**
  * POST /api/offers/validate
- * Validates promo code and calculates discount against current cart items & subtotal.
+ * Validates a promo code or manually selected offerId and calculates discount.
  */
 router.post("/offers/validate", async (req: Request, res: Response) => {
   try {
-    const { code, subtotal = 0, items = [] } = req.body || {};
-    const result = await validateOfferCode(code, subtotal, items);
+    const { code, offerId, subtotal = 0, items = [] } = req.body || {};
+    const result = code
+      ? await validateOfferCode(code, subtotal, items)
+      : await validateOfferById(Number(offerId), subtotal, items);
     if (!result.valid) {
       res.status(400).json(result);
       return;
@@ -534,6 +584,7 @@ router.post("/offers", requirePermission("offers"), async (req: Request, res: Re
       title,
       description,
       code,
+      couponOnly = false,
       badge,
       offerType = "discount",
       discountType = "percentage",
@@ -550,8 +601,8 @@ router.post("/offers", requirePermission("offers"), async (req: Request, res: Re
       sortOrder = 0,
     } = req.body || {};
 
-    if (!title || !description) {
-      res.status(400).json({ error: "Title and description are required" });
+    if (!title || !String(title).trim()) {
+      res.status(400).json({ error: "Title is required" });
       return;
     }
 
@@ -562,6 +613,12 @@ router.post("/offers", requirePermission("offers"), async (req: Request, res: Re
     }
 
     const cleanCode = code ? String(code).trim().toUpperCase() : null;
+    const isCouponOnly = Boolean(couponOnly);
+
+    if (isCouponOnly && !cleanCode) {
+      res.status(400).json({ error: "Coupon code is required for coupon-only offers" });
+      return;
+    }
 
     // Check if code is already taken
     if (cleanCode) {
@@ -574,23 +631,24 @@ router.post("/offers", requirePermission("offers"), async (req: Request, res: Re
 
     const insertRes = await query(
       `INSERT INTO offers (
-        cafe_id, title, description, code, badge,
+        cafe_id, title, description, code, coupon_only, badge,
         offer_type, discount_type, discount_value, min_order_amount,
         combo_price, combo_items, image_url,
         start_date, end_date, start_time, end_time,
         is_active, sort_order, created_at, updated_at
       ) VALUES (
-        1, $1, $2, $3, $4,
-        $5, $6, $7, $8,
-        $9, $10, $11,
-        $12, $13, $14, $15,
-        $16, $17, NOW(), NOW()
+        1, $1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $11, $12,
+        $13, $14, $15, $16,
+        $17, $18, NOW(), NOW()
       ) RETURNING *`,
       [
-        title.trim(),
-        description.trim(),
+        String(title).trim(),
+        description ? String(description).trim() : "",
         cleanCode,
-        badge ? badge.trim() : null,
+        isCouponOnly,
+        badge ? String(badge).trim() : null,
         offerType,
         discountType,
         Number(discountValue) || 0,
@@ -625,6 +683,7 @@ router.put("/offers/:id", requirePermission("offers"), async (req: Request, res:
       title,
       description,
       code,
+      couponOnly = false,
       badge,
       offerType = "discount",
       discountType = "percentage",
@@ -641,8 +700,8 @@ router.put("/offers/:id", requirePermission("offers"), async (req: Request, res:
       sortOrder = 0,
     } = req.body || {};
 
-    if (!title || !description) {
-      res.status(400).json({ error: "Title and description are required" });
+    if (!title || !String(title).trim()) {
+      res.status(400).json({ error: "Title is required" });
       return;
     }
 
@@ -653,6 +712,12 @@ router.put("/offers/:id", requirePermission("offers"), async (req: Request, res:
     }
 
     const cleanCode = code ? String(code).trim().toUpperCase() : null;
+    const isCouponOnly = Boolean(couponOnly);
+
+    if (isCouponOnly && !cleanCode) {
+      res.status(400).json({ error: "Coupon code is required for coupon-only offers" });
+      return;
+    }
 
     if (cleanCode) {
       const existing = await query("SELECT id FROM offers WHERE UPPER(code) = $1 AND id != $2", [cleanCode, id]);
@@ -667,28 +732,30 @@ router.put("/offers/:id", requirePermission("offers"), async (req: Request, res:
         title = $1,
         description = $2,
         code = $3,
-        badge = $4,
-        offer_type = $5,
-        discount_type = $6,
-        discount_value = $7,
-        min_order_amount = $8,
-        combo_price = $9,
-        combo_items = $10,
-        image_url = $11,
-        start_date = $12,
-        end_date = $13,
-        start_time = $14,
-        end_time = $15,
-        is_active = $16,
-        sort_order = $17,
+        coupon_only = $4,
+        badge = $5,
+        offer_type = $6,
+        discount_type = $7,
+        discount_value = $8,
+        min_order_amount = $9,
+        combo_price = $10,
+        combo_items = $11,
+        image_url = $12,
+        start_date = $13,
+        end_date = $14,
+        start_time = $15,
+        end_time = $16,
+        is_active = $17,
+        sort_order = $18,
         updated_at = NOW()
-      WHERE id = $18
+      WHERE id = $19
       RETURNING *`,
       [
-        title.trim(),
-        description.trim(),
+        String(title).trim(),
+        description ? String(description).trim() : "",
         cleanCode,
-        badge ? badge.trim() : null,
+        isCouponOnly,
+        badge ? String(badge).trim() : null,
         offerType,
         discountType,
         Number(discountValue) || 0,

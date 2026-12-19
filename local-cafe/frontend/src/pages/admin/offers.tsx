@@ -67,7 +67,7 @@ export default function OffersPage() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filterType, setFilterType] = useState<"all" | "active" | "discount" | "combo">("all");
+  const [filterType, setFilterType] = useState<"all" | "active" | "discount" | "combo" | "coupon">("all");
 
   // Dialog State
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -82,6 +82,8 @@ export default function OffersPage() {
   // Form State
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [code, setCode] = useState("");
+  const [couponOnly, setCouponOnly] = useState(false);
   const [badge, setBadge] = useState("");
   const [offerType, setOfferType] = useState<"discount" | "combo">("discount");
   const [discountType, setDiscountType] = useState<"percentage" | "flat">("percentage");
@@ -130,6 +132,8 @@ export default function OffersPage() {
     setEditingOffer(null);
     setTitle("");
     setDescription("");
+    setCode("");
+    setCouponOnly(false);
     setBadge("");
     setOfferType("discount");
     setDiscountType("percentage");
@@ -151,6 +155,8 @@ export default function OffersPage() {
     setEditingOffer(offer);
     setTitle(offer.title || "");
     setDescription(offer.description || "");
+    setCode(offer.code || "");
+    setCouponOnly(Boolean(offer.couponOnly));
     setBadge(offer.badge || "");
     setOfferType(offer.offerType || "discount");
     setDiscountType(offer.discountType || "percentage");
@@ -237,12 +243,23 @@ export default function OffersPage() {
       return;
     }
 
+    const normalizedCode = code.trim().toUpperCase();
+    if (couponOnly && !normalizedCode) {
+      toast({
+        title: "Coupon code is required",
+        description: "Enter a coupon code when hiding this offer from the public Offers tab.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     try {
       setSaving(true);
       const payload: Partial<Offer> = {
         title: title.trim(),
         description: description.trim() || null,
-        code: editingOffer?.code || null,
+        code: normalizedCode || null,
+        couponOnly,
         badge: badge.trim() || null,
         offerType,
         discountType,
@@ -320,8 +337,9 @@ export default function OffersPage() {
 
   const filteredOffers = offers.filter((offer) => {
     if (filterType === "active") return offer.isActive;
-    if (filterType === "discount") return offer.offerType === "discount";
+    if (filterType === "discount") return offer.offerType === "discount" && !offer.couponOnly;
     if (filterType === "combo") return offer.offerType === "combo";
+    if (filterType === "coupon") return Boolean(offer.couponOnly || offer.code);
     return true;
   });
 
@@ -339,7 +357,7 @@ export default function OffersPage() {
                 Offers & Combos
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground">
-                Manage promotional discounts and meal combos automatically applied for customers.
+                Manage promotional discounts, meal combos, and coupon codes for customers to apply manually.
               </p>
             </div>
           </div>
@@ -359,8 +377,9 @@ export default function OffersPage() {
         {[
           { key: "all", label: `All (${offers.length})` },
           { key: "active", label: `Active (${offers.filter((o) => o.isActive).length})` },
-          { key: "discount", label: `Discounts (${offers.filter((o) => o.offerType === "discount").length})` },
+          { key: "discount", label: `Discounts (${offers.filter((o) => o.offerType === "discount" && !o.couponOnly).length})` },
           { key: "combo", label: `Combos (${offers.filter((o) => o.offerType === "combo").length})` },
+          { key: "coupon", label: `Coupon Codes (${offers.filter((o) => Boolean(o.couponOnly || o.code)).length})` },
         ].map(({ key, label }) => (
           <button
             key={key}
@@ -462,7 +481,7 @@ export default function OffersPage() {
                       <h4 className="font-serif font-bold text-base text-foreground line-clamp-1">
                         {offer.title}
                       </h4>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                         <Badge
                           className={`text-[9px] font-semibold border-0 ${
                             offer.isActive
@@ -472,6 +491,11 @@ export default function OffersPage() {
                         >
                           {offer.isActive ? "Live" : "Draft"}
                         </Badge>
+                        {offer.couponOnly && (
+                          <Badge className="text-[9px] font-semibold bg-amber-600/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                            Coupon Only
+                          </Badge>
+                        )}
                         <Badge
                           variant={isCombo ? "secondary" : "outline"}
                           className="text-[9px] font-medium uppercase"
@@ -480,6 +504,13 @@ export default function OffersPage() {
                         </Badge>
                       </div>
                     </div>
+
+                    {offer.code && (
+                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-muted border border-border/70 text-[11px] font-mono font-semibold text-foreground">
+                        <span>CODE:</span>
+                        <span>{offer.code}</span>
+                      </div>
+                    )}
 
                     {!hasImage && (
                       <div className="mt-1 text-sm font-semibold text-amber-600 dark:text-amber-400">
@@ -670,12 +701,42 @@ export default function OffersPage() {
 
               <div>
                 <label className="text-xs font-semibold text-foreground block mb-1">
+                  Coupon Code {couponOnly && <span className="text-rose-500">*</span>}
+                </label>
+                <Input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. FB100, KUSUM20"
+                  className="font-mono uppercase"
+                />
+                <span className="text-[11px] text-muted-foreground mt-0.5 block">
+                  Optional unless marked Coupon-Only below.
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-foreground block mb-1">
                   Badge / Tag (Optional)
                 </label>
                 <Input
                   value={badge}
                   onChange={(e) => setBadge(e.target.value)}
                   placeholder="e.g. Popular, Save ₹40, Limited"
+                />
+              </div>
+
+              <div className="sm:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg bg-amber-500/5 border border-amber-500/25">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">
+                    Coupon-Code Only (Hide from Offers tab)
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    For Facebook posts or private promos. Hidden from the public Offers section and never auto-applied—customers must enter the code in Cart.
+                  </div>
+                </div>
+                <Switch
+                  checked={couponOnly}
+                  onCheckedChange={setCouponOnly}
                 />
               </div>
             </div>

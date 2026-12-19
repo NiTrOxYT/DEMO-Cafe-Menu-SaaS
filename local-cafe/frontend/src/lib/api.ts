@@ -204,6 +204,7 @@ export interface Offer {
   title: string;
   description: string | null;
   code: string | null;
+  couponOnly?: boolean;
   badge: string | null;
   offerType: "discount" | "combo";
   discountType: "percentage" | "flat";
@@ -229,6 +230,7 @@ export interface ValidateOfferResponse {
     id: number;
     title: string;
     code: string;
+    couponOnly?: boolean;
     badge?: string;
     offerType: "discount" | "combo";
     discountType: "percentage" | "flat";
@@ -560,10 +562,15 @@ export async function getOffers(all = false): Promise<Offer[]> {
   return request(`/api/offers${all ? "?all=true" : ""}`);
 }
 
-export async function validateOffer(code: string, subtotal: number, items?: any[]): Promise<ValidateOfferResponse> {
+export async function validateOffer(
+  codeOrTarget: string | { code?: string; offerId?: number },
+  subtotal: number,
+  items?: any[]
+): Promise<ValidateOfferResponse> {
+  const payload = typeof codeOrTarget === "string" ? { code: codeOrTarget } : codeOrTarget;
   return request("/api/offers/validate", {
     method: "POST",
-    body: JSON.stringify({ code, subtotal, items }),
+    body: JSON.stringify({ ...payload, subtotal, items }),
   });
 }
 

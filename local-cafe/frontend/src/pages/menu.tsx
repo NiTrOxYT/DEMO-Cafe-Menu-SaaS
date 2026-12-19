@@ -9,7 +9,7 @@ import {
   getSessionOrders,
   cancelOrder,
   getOffers,
-  evaluateOffers,
+  validateOffer,
   TableSession,
   Order,
   Offer,
@@ -627,6 +627,7 @@ function computeCheckoutSignature(
   items: any[],
   notes: string,
   offerId?: number | null,
+  promoCode?: string | null,
   pickup?: { name: string; phone: string; time: string }
 ): string {
   const sortedItems = [...items]
@@ -637,6 +638,7 @@ function computeCheckoutSignature(
     items: sortedItems,
     notes: notes.trim(),
     offerId: offerId || null,
+    promoCode: promoCode || null,
     ...(pickup ? { pickup } : {}),
   });
 }
@@ -1105,16 +1107,25 @@ export default function MenuPage() {
     }
   }, []);
 
-  // Offers & Combos State (Automatic Evaluation)
+  // Offers & Combos State (Manual Guest Application + Coupon Code)
   const [offersList, setOffersList] = useState<Offer[]>([]);
   const [offersLoading, setOffersLoading] = useState(false);
   const [appliedOffer, setAppliedOffer] = useState<{
     id?: number;
     title: string;
+    code?: string | null;
+    couponOnly?: boolean;
     discountAmount: number;
     offerType?: string;
   } | null>(null);
   const [evaluatingOffers, setEvaluatingOffers] = useState(false);
+  const [selectedOfferId, setSelectedOfferId] = useState<number | null>(null);
+  const [applyingOfferId, setApplyingOfferId] = useState<number | null>(null);
+  const [offerActionError, setOfferActionError] = useState<{ offerId?: number; message: string } | null>(null);
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
 
   const fetchOffers = useCallback(async () => {
     try {
@@ -1184,9 +1195,15 @@ export default function MenuPage() {
     settings?.socialLinks,
   ]);
 
-  // Automatically recalculate eligible offer whenever cart items or subtotal change
+  // Re-validate only a manually applied offer or coupon code when cart items or subtotal change (never auto-apply)
   useEffect(() => {
     if (cart.items.length === 0 || cart.total <= 0) {
+      setAppliedOffer(null);
+      setCouponError(null);
+      return;
+    }
+
+    if (!appliedPromoCode && !selectedOfferId) {
       setAppliedOffer(null);
       return;
     }
@@ -1201,23 +1218,30 @@ export default function MenuPage() {
       price: i.price,
     }));
 
-    evaluateOffers(cart.total, cartItemsPayload)
+    const target = appliedPromoCode ? { code: appliedPromoCode } : { offerId: selectedOfferId! };
+
+    validateOffer(target, cart.total, cartItemsPayload)
       .then((res) => {
         if (!isMounted) return;
-        if (res?.bestOffer && res.discountAmount > 0) {
+        if (res?.valid && res.offer) {
           setAppliedOffer({
-            id: res.bestOffer.id,
-            title: res.bestOffer.title,
+            id: res.offer.id,
+            title: res.offer.title,
+            code: res.offer.code || appliedPromoCode || null,
+            couponOnly: Boolean(res.offer.couponOnly),
             discountAmount: res.discountAmount,
-            offerType: res.bestOffer.offerType,
+            offerType: res.offer.offerType,
           });
+          setCouponError(null);
+          setOfferActionError(null);
         } else {
           setAppliedOffer(null);
         }
       })
-      .catch((err) => {
-        console.error("Failed to evaluate offers", err);
-        if (isMounted) setAppliedOffer(null);
+      .catch((err: any) => {
+        if (!isMounted) return;
+        setAppliedOffer(null);
+        setCouponError(err?.message || "Offer requirements not met");
       })
       .finally(() => {
         if (isMounted) setEvaluatingOffers(false);
@@ -1226,7 +1250,98 @@ export default function MenuPage() {
     return () => {
       isMounted = false;
     };
-  }, [cart.items, cart.total]);
+  }, [cart.items, cart.total, appliedPromoCode, selectedOfferId]);
+
+  const handleApplyOfferById = async (offer: Offer) => {
+    if (cart.items.length === 0 || cart.total <= 0) {
+      const msg = "Add items to your cart first to apply this offer";
+      setOfferActionError({ offerId: offer.id, message: msg });
+      setCouponError(msg);
+      return;
+    }
+    setApplyingOfferId(offer.id);
+    setOfferActionError(null);
+    setCouponError(null);
+    try {
+      const cartItemsPayload = cart.items.map((i) => ({
+        menuItemId: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        price: i.price,
+      }));
+      const res = await validateOffer({ offerId: offer.id }, cart.total, cartItemsPayload);
+      if (res?.valid && res.offer) {
+        setAppliedPromoCode(null);
+        setCouponInput("");
+        setSelectedOfferId(res.offer.id);
+        setAppliedOffer({
+          id: res.offer.id,
+          title: res.offer.title,
+          code: res.offer.code || null,
+          couponOnly: Boolean(res.offer.couponOnly),
+          discountAmount: res.discountAmount,
+          offerType: res.offer.offerType,
+        });
+      }
+    } catch (err: any) {
+      const msg = err?.message || "Offer cannot be applied yet";
+      setOfferActionError({ offerId: offer.id, message: msg });
+      setCouponError(msg);
+    } finally {
+      setApplyingOfferId(null);
+    }
+  };
+
+  const handleApplyCoupon = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = couponInput.trim().toUpperCase();
+    if (!trimmed) {
+      setCouponError("Enter a coupon code");
+      return;
+    }
+    if (cart.items.length === 0 || cart.total <= 0) {
+      setCouponError("Add items to cart before applying a coupon");
+      return;
+    }
+    setApplyingCoupon(true);
+    setCouponError(null);
+    setOfferActionError(null);
+    try {
+      const cartItemsPayload = cart.items.map((i) => ({
+        menuItemId: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        price: i.price,
+      }));
+      const res = await validateOffer({ code: trimmed }, cart.total, cartItemsPayload);
+      if (res?.valid && res.offer) {
+        setSelectedOfferId(null);
+        setAppliedPromoCode(res.offer.code || trimmed);
+        setCouponInput(res.offer.code || trimmed);
+        setAppliedOffer({
+          id: res.offer.id,
+          title: res.offer.title,
+          code: res.offer.code || trimmed,
+          couponOnly: Boolean(res.offer.couponOnly),
+          discountAmount: res.discountAmount,
+          offerType: res.offer.offerType,
+        });
+      }
+    } catch (err: any) {
+      setCouponError(err?.message || "Invalid coupon code");
+    } finally {
+      setApplyingCoupon(false);
+    }
+  };
+
+  const handleRemoveOffer = () => {
+    setSelectedOfferId(null);
+    setAppliedPromoCode(null);
+    setAppliedOffer(null);
+    setCouponInput("");
+    setCouponError(null);
+    setOfferActionError(null);
+  };
 
   const handleAddComboToCart = (offer: Offer) => {
     if (Array.isArray(offer.comboItems) && offer.comboItems.length > 0) {
@@ -1240,6 +1355,9 @@ export default function MenuPage() {
           cart.add(menuItem as any);
         }
       }
+      setAppliedPromoCode(null);
+      setCouponInput("");
+      setSelectedOfferId(offer.id);
       setShowOffers(false);
       setCartOpen(true);
     }
@@ -1456,11 +1574,16 @@ export default function MenuPage() {
 
     try {
       const guestToken = "";
+      const activePromoCode =
+        appliedPromoCode && appliedOffer?.code === appliedPromoCode
+          ? appliedPromoCode
+          : undefined;
       const currentSignature = computeCheckoutSignature(
         isPickupMode ? "Pickup" : tableNumber,
         cart.items,
         orderNotes,
         appliedOffer?.id,
+        activePromoCode,
         isPickupMode
           ? { name: trimmedPickupName, phone: trimmedPickupPhone, time: trimmedPickupTime }
           : undefined
@@ -1512,6 +1635,7 @@ export default function MenuPage() {
         notes: orderNotes.trim() || undefined,
         subtotal: cart.total,
         discount: appliedOffer?.discountAmount || 0,
+        promoCode: activePromoCode,
         offerId: appliedOffer?.id || undefined,
         tax: 0,
         total: calculatedFinalTotal,
@@ -1540,6 +1664,11 @@ export default function MenuPage() {
       const placedItemCount = cart.count;
       cart.clear();
       setAppliedOffer(null);
+      setSelectedOfferId(null);
+      setAppliedPromoCode(null);
+      setCouponInput("");
+      setCouponError(null);
+      setOfferActionError(null);
       setCartOpen(false);
       setOrderNotes("");
       if (isPickupMode) {
@@ -3184,27 +3313,86 @@ export default function MenuPage() {
 
                         {appliedOffer ? (
                           <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF3E6] border border-[#ECD7A9]">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-7 h-7 rounded-lg bg-[#ECD7A9] text-[#8E6314] flex items-center justify-center">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-7 h-7 rounded-lg bg-[#ECD7A9] text-[#8E6314] flex items-center justify-center shrink-0">
                                 <Percent size={13} />
                               </div>
-                              <div>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-bold text-xs text-[#8E6314]">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-xs text-[#8E6314] truncate">
                                     {appliedOffer.title}
                                   </span>
-                                  <span className="text-[9px] font-bold uppercase tracking-wider bg-[#8E6314] text-white px-1.5 py-0.5 rounded">
-                                    Auto-Applied
-                                  </span>
+                                  {appliedOffer.code ? (
+                                    <span className="text-[9px] font-bold uppercase tracking-wider bg-emerald-700 text-white px-1.5 py-0.5 rounded font-mono">
+                                      {appliedOffer.code}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[9px] font-bold uppercase tracking-wider bg-emerald-700 text-white px-1.5 py-0.5 rounded">
+                                      Applied
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-[#766B61] mt-0.5">
                                   Discount: -{formatINR(appliedOffer.discountAmount)}
                                 </div>
                               </div>
                             </div>
-                            <span className="font-serif font-bold text-xs text-[#8E6314]">
-                              -{formatINR(appliedOffer.discountAmount)}
-                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-serif font-bold text-xs text-[#8E6314]">
+                                -{formatINR(appliedOffer.discountAmount)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleRemoveOffer}
+                                className="text-[11px] font-semibold text-rose-600 hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ) : offersList.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {offersList.map((offer) => {
+                              const minUnmet = offer.minOrderAmount > 0 && cart.total < offer.minOrderAmount;
+                              const valueLabel =
+                                offer.offerType === "combo"
+                                  ? `Combo ₹${offer.comboPrice}`
+                                  : offer.discountType === "percentage"
+                                    ? `${offer.discountValue}% OFF`
+                                    : `₹${offer.discountValue} OFF`;
+                              return (
+                                <div
+                                  key={offer.id}
+                                  className="p-2.5 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-xs font-semibold text-[#29231F] truncate">
+                                        {offer.title}
+                                      </span>
+                                      <span className="text-[10px] font-bold text-[#7B4E35] bg-[#EFE7DA] px-1.5 py-0.5 rounded">
+                                        {valueLabel}
+                                      </span>
+                                    </div>
+                                    {offer.minOrderAmount > 0 && (
+                                      <div className="text-[10px] text-[#766B61] mt-0.5">
+                                        {minUnmet
+                                          ? `Add ₹${Math.round(offer.minOrderAmount - cart.total)} more (Min ₹${offer.minOrderAmount})`
+                                          : `Eligible • Min ₹${offer.minOrderAmount}`}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={applyingOfferId === offer.id}
+                                    onClick={() => handleApplyOfferById(offer)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#EFE7DA] hover:bg-[#7B4E35] hover:text-white text-[#7B4E35] text-[11px] font-bold transition-colors shrink-0 disabled:opacity-50"
+                                  >
+                                    {applyingOfferId === offer.id ? "..." : "Apply"}
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="p-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-between">
@@ -3213,7 +3401,7 @@ export default function MenuPage() {
                                 <Percent size={13} />
                               </div>
                               <span className="text-xs text-[#766B61]">
-                                Best eligible offer applies automatically
+                                Apply an offer or enter a coupon code below
                               </span>
                             </div>
                             <button
@@ -3224,6 +3412,31 @@ export default function MenuPage() {
                               Browse
                             </button>
                           </div>
+                        )}
+
+                        <form onSubmit={handleApplyCoupon} className="mt-2.5 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={couponInput}
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase());
+                              if (couponError) setCouponError(null);
+                            }}
+                            placeholder="Have a coupon code?"
+                            className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-[#F8F5EF] border border-[#E5DDD1] text-xs font-mono uppercase text-[#29231F] placeholder:font-sans placeholder:normal-case placeholder:text-[#766B61]/70 focus:outline-none focus:border-[#7B4E35]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={applyingCoupon || !couponInput.trim()}
+                            className="h-9 px-3.5 rounded-xl bg-[#7B4E35] text-white text-xs font-semibold hover:bg-[#663F2A] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0"
+                          >
+                            {applyingCoupon ? "Checking..." : "Apply"}
+                          </button>
+                        </form>
+                        {couponError && (
+                          <p className="mt-1.5 text-[11px] font-medium text-rose-600 px-1">
+                            {couponError}
+                          </p>
                         )}
                       </div>
                     </>
@@ -3620,35 +3833,58 @@ export default function MenuPage() {
 
                             {/* Bottom Action Footer */}
                             <div className="flex items-center justify-between pt-2 border-t border-[#E5DDD1]/70 gap-2">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 {appliedOffer?.id === offer.id ? (
-                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full">
-                                    <Check size={12} />
-                                    Applied (-₹{appliedOffer.discountAmount})
-                                  </span>
+                                  <>
+                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full">
+                                      <Check size={12} />
+                                      Applied (-₹{appliedOffer.discountAmount})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={handleRemoveOffer}
+                                      className="text-[11px] font-semibold text-rose-600 hover:underline px-1"
+                                    >
+                                      Remove
+                                    </button>
+                                  </>
                                 ) : offer.minOrderAmount > 0 && cart.total < offer.minOrderAmount ? (
                                   <span className="text-[11px] text-[#766B61]">
                                     Min. order ₹{offer.minOrderAmount}
                                   </span>
                                 ) : (
-                                  <span className="text-[11px] font-semibold text-[#8E6314] bg-[#FAF3E6] px-2 py-1 rounded-lg">
-                                    Auto-applied
+                                  <span className="text-[11px] text-[#766B61]">
+                                    Tap to apply to cart
                                   </span>
                                 )}
                               </div>
 
                               <div className="flex items-center gap-1.5">
-                                {isCombo && (
+                                {isCombo ? (
                                   <button
                                     type="button"
                                     onClick={() => handleAddComboToCart(offer)}
                                     className="px-3.5 py-1.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors btn-smooth-press"
                                   >
-                                    {appliedOffer?.id === offer.id ? "Add Combo Again" : "Add Combo"}
+                                    {appliedOffer?.id === offer.id ? "Add Combo Again" : "Add & Apply Combo"}
                                   </button>
-                                )}
+                                ) : appliedOffer?.id !== offer.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={applyingOfferId === offer.id}
+                                    onClick={() => handleApplyOfferById(offer)}
+                                    className="px-3.5 py-1.5 rounded-full bg-[#7B4E35] text-white font-semibold text-xs hover:bg-[#633D28] transition-colors btn-smooth-press disabled:opacity-50"
+                                  >
+                                    {applyingOfferId === offer.id ? "Applying..." : "Apply Offer"}
+                                  </button>
+                                ) : null}
                               </div>
                             </div>
+                            {offerActionError?.offerId === offer.id && (
+                              <p className="text-[11px] font-medium text-rose-600 pt-1">
+                                {offerActionError.message}
+                              </p>
+                            )}
                           </div>
                         </div>
                       );

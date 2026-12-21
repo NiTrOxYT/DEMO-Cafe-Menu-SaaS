@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Download,
   Printer,
@@ -8,242 +8,137 @@ import {
   Globe,
   Check,
   Coffee,
-  Leaf,
-  Sparkles,
   ExternalLink,
   Scissors,
   Layers,
 } from "lucide-react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { getSettings, RestaurantSettings } from "@/lib/api";
 import QRCode from "qrcode";
 
+gsap.registerPlugin(useGSAP);
+
 const QR_BASE_URL_KEY = "local_cafe_qr_base_url";
-const QR_THEME_KEY = "local_cafe_qr_botanical_theme";
+const QR_THEME_KEY = "local_cafe_qr_cafe_theme";
 const QR_TABLES_KEY = "local_cafe_qr_tables_list";
 
 type TableEntry = { id: string; number: string };
-type ThemeOption = "mint" | "cream";
+type ThemeOption = "latte" | "espresso";
 
-interface ThemeColors {
+interface CafeThemeColors {
   name: string;
+  swatch: string;
   cardBg: string;
-  innerBorder: string;
+  bandBg: string;
   outerBorder: string;
-  pillBg: string;
-  pillBorder: string;
+  innerBorder: string;
+  badgeBg: string;
+  badgeText: string;
   qrDark: string;
-  qrLight: string;
+  qrFrameBorder: string;
   textHeading: string;
   textSub: string;
   textBody: string;
-  stepsBg: string;
-  stepsBorder: string;
-  stepsText: string;
-  leafPrimary: string;
-  leafSecondary: string;
-  leafLight: string;
+  accent: string;
+  divider: string;
 }
 
-const THEMES: Record<ThemeOption, ThemeColors> = {
-  mint: {
-    name: "Pale Mint & Forest Green",
-    cardBg: "#EFF5EE",
-    innerBorder: "rgba(22, 60, 35, 0.35)",
-    outerBorder: "#194326",
-    pillBg: "#E0ECE0",
-    pillBorder: "#2E643E",
-    qrDark: "#153C22",
-    qrLight: "#FFFFFF",
-    textHeading: "#143A21",
-    textSub: "#2E643E",
-    textBody: "#3C5D46",
-    stepsBg: "#E3EDE2",
-    stepsBorder: "#B7D2B6",
-    stepsText: "#184225",
-    leafPrimary: "#1E4B2C",
-    leafSecondary: "#3B734C",
-    leafLight: "#68A07A",
+const CAFE_THEMES: Record<ThemeOption, CafeThemeColors> = {
+  latte: {
+    name: "Warm Crema",
+    swatch: "#FBF7F0",
+    cardBg: "#FBF7F0",
+    bandBg: "#F2E9DB",
+    outerBorder: "#CBB89E",
+    innerBorder: "#DFD2BF",
+    badgeBg: "#6F432B",
+    badgeText: "#FFFDF9",
+    qrDark: "#241914",
+    qrFrameBorder: "#DFD2BF",
+    textHeading: "#241914",
+    textSub: "#7B4E35",
+    textBody: "#5F4D42",
+    accent: "#9E6644",
+    divider: "#E3D6C4",
   },
-  cream: {
-    name: "Warm Cream & Forest Green",
-    cardBg: "#FAF6EE",
-    innerBorder: "rgba(35, 65, 45, 0.35)",
-    outerBorder: "#244530",
-    pillBg: "#EEE6D7",
-    pillBorder: "#386847",
-    qrDark: "#153C22",
-    qrLight: "#FFFFFF",
-    textHeading: "#183F24",
-    textSub: "#386847",
-    textBody: "#48624E",
-    stepsBg: "#EEE6D7",
-    stepsBorder: "#D2C5AF",
-    stepsText: "#22472F",
-    leafPrimary: "#224D2F",
-    leafSecondary: "#427653",
-    leafLight: "#719E80",
+  espresso: {
+    name: "Dark Roast",
+    swatch: "#221914",
+    cardBg: "#221914",
+    bandBg: "#2D211B",
+    outerBorder: "#564034",
+    innerBorder: "#45332A",
+    badgeBg: "#D8A46F",
+    badgeText: "#221914",
+    qrDark: "#221914",
+    qrFrameBorder: "#45332A",
+    textHeading: "#F7EFE5",
+    textSub: "#D8A46F",
+    textBody: "#CFC0B3",
+    accent: "#D8A46F",
+    divider: "#3E2E26",
   },
 };
 
-/**
- * Botanical Fern Frond SVG Illustration (Inspired by the reference image's lush fern fronds)
- */
-function FernFrond({
-  className = "",
-  primaryColor = "#1E4B2C",
-  secondaryColor = "#3B734C",
-  lightColor = "#68A07A",
-}: {
-  className?: string;
-  primaryColor?: string;
-  secondaryColor?: string;
-  lightColor?: string;
-}) {
+/** Minimal geometric espresso cup & steam emblem matching the canvas renderer */
+function CafeCupCrest({ accent, ink }: { accent: string; ink: string }) {
   return (
-    <svg
-      viewBox="0 0 100 120"
-      className={`pointer-events-none ${className}`}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      {/* Central curving rachis/stem */}
-      <path
-        d="M 50 115 Q 52 70 20 10"
-        stroke={primaryColor}
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      {/* Alternating pinnate fern leaflets */}
-      {/* Pair 1 (base) */}
-      <path
-        d="M 48 95 C 60 90 68 96 66 102 C 63 107 50 99 48 95 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 47 98 C 34 94 27 101 29 107 C 32 112 45 102 47 98 Z"
-        fill={primaryColor}
-      />
-      {/* Pair 2 */}
-      <path
-        d="M 45 78 C 60 71 69 77 66 84 C 63 90 48 83 45 78 Z"
-        fill={primaryColor}
-      />
-      <path
-        d="M 44 82 C 28 77 20 85 22 92 C 25 97 41 87 44 82 Z"
-        fill={lightColor}
-      />
-      {/* Pair 3 */}
-      <path
-        d="M 40 60 C 56 52 64 57 62 65 C 59 70 43 65 40 60 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 38 64 C 22 58 14 66 17 73 C 20 78 35 69 38 64 Z"
-        fill={primaryColor}
-      />
-      {/* Pair 4 */}
-      <path
-        d="M 34 44 C 49 35 56 40 53 47 C 50 53 37 48 34 44 Z"
-        fill={primaryColor}
-      />
-      <path
-        d="M 32 47 C 17 41 10 49 13 55 C 16 60 29 52 32 47 Z"
-        fill={lightColor}
-      />
-      {/* Pair 5 (near tip) */}
-      <path
-        d="M 27 28 C 40 20 46 25 43 31 C 41 36 30 32 27 28 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 25 31 C 12 25 7 32 10 37 C 13 41 22 35 25 31 Z"
-        fill={primaryColor}
-      />
-      {/* Delicate tip frond */}
-      <path
-        d="M 20 10 C 23 4 17 2 15 6 C 13 9 17 12 20 10 Z"
-        fill={lightColor}
-      />
-    </svg>
+    <div className="flex items-center justify-center gap-2.5 w-full">
+      <span className="h-px flex-1 max-w-[46px]" style={{ backgroundColor: accent, opacity: 0.45 }} />
+      <svg
+        viewBox="0 0 36 28"
+        className="w-7 h-5 shrink-0"
+        fill="none"
+        aria-hidden="true"
+      >
+        {/* Rising steam */}
+        <path
+          d="M12.5 7C11.5 5 13.5 3.5 12.5 1.8M17.5 6.5C16.5 4.5 18.5 3 17.5 1.2M22.5 7C21.5 5 23.5 3.5 22.5 1.8"
+          stroke={accent}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        {/* Cup body */}
+        <path
+          d="M9 11H25V17C25 20.5 21.8 23 17 23C12.2 23 9 20.5 9 17V11Z"
+          stroke={ink}
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        {/* Cup handle */}
+        <path
+          d="M25 12.5H27.2C28.8 12.5 30 13.7 30 15.2C30 16.8 28.8 18 27.2 18H25"
+          stroke={ink}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        {/* Saucer */}
+        <path
+          d="M6.5 25.5H28.5"
+          stroke={accent}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="h-px flex-1 max-w-[46px]" style={{ backgroundColor: accent, opacity: 0.45 }} />
+    </div>
   );
 }
 
 /**
- * Small Corner Botanical Leaf Sprig
+ * Artisanal Café Table QR Card Preview
+ * Matches the offscreen 1200x1680 print canvas 1:1.
  */
-function BotanicalCorner({
-  className = "",
-  primaryColor = "#1E4B2C",
-  secondaryColor = "#3B734C",
-}: {
-  className?: string;
-  primaryColor?: string;
-  secondaryColor?: string;
-}) {
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      className={`w-12 h-12 pointer-events-none ${className}`}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path
-        d="M 12 12 Q 35 25 75 75"
-        stroke={primaryColor}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 24 22 C 22 14 30 12 34 16 C 36 19 30 25 24 22 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 22 24 C 14 22 12 30 16 34 C 19 36 25 30 22 24 Z"
-        fill={primaryColor}
-      />
-      <path
-        d="M 38 34 C 36 24 46 22 51 27 C 53 31 46 38 38 34 Z"
-        fill={primaryColor}
-      />
-      <path
-        d="M 34 38 C 24 36 22 46 27 51 C 31 53 38 46 34 38 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 52 48 C 51 36 62 34 67 40 C 70 45 61 54 52 48 Z"
-        fill={secondaryColor}
-      />
-      <path
-        d="M 48 52 C 36 51 34 62 40 67 C 45 70 54 61 48 52 Z"
-        fill={primaryColor}
-      />
-      <path
-        d="M 66 62 C 67 52 76 51 80 56 C 83 60 76 68 66 62 Z"
-        fill={primaryColor}
-      />
-      <circle cx="75" cy="75" r="2" fill={secondaryColor} />
-    </svg>
-  );
-}
-
-/**
- * Botanical Table QR Card Component
- * Resembles the fern botanical QR code reference image:
- * - Rich forest-green QR modules (#153C22)
- * - Pale mint background
- * - Botanical fern fronds sprouting organically around the QR code and finder squares
- * - NO visible URL text at bottom
- * - Clear "Scan to order" label, café name, and table number
- */
-function BotanicalQRCard({
+function CafeTableQRCard({
   tableNumber,
   url,
   restaurantName,
   tagline,
-  theme = "mint",
+  theme = "latte",
   size = "normal",
   className = "",
 }: {
@@ -256,14 +151,14 @@ function BotanicalQRCard({
   className?: string;
 }) {
   const [dataUrl, setDataUrl] = useState<string>("");
-  const activeTheme = THEMES[theme] || THEMES.mint;
+  const activeTheme = CAFE_THEMES[theme] || CAFE_THEMES.latte;
 
   useEffect(() => {
     let active = true;
     QRCode.toDataURL(url, {
       width: 640,
       margin: 2,
-      color: { dark: activeTheme.qrDark, light: activeTheme.qrLight },
+      color: { dark: activeTheme.qrDark, light: "#FFFFFF" },
       errorCorrectionLevel: "H",
     })
       .then((qrUrl) => {
@@ -276,186 +171,153 @@ function BotanicalQRCard({
     };
   }, [url, activeTheme]);
 
-  const isGeneral = !tableNumber;
   const isCompact = size === "compact";
 
   return (
     <div
-      style={{ backgroundColor: activeTheme.cardBg }}
-      className={`relative rounded-3xl border-2 transition-all duration-300 shadow-md flex flex-col justify-between overflow-hidden select-none ${
-        isCompact ? "w-64 p-3.5" : "w-[300px] sm:w-[324px] p-5"
+      style={{
+        backgroundColor: activeTheme.cardBg,
+        borderColor: activeTheme.outerBorder,
+      }}
+      className={`relative rounded-2xl border-[1.5px] flex flex-col justify-between overflow-hidden select-none ${
+        isCompact ? "w-64 p-4" : "w-[300px] sm:w-[324px] p-5"
       } ${className}`}
-      style-border-color={activeTheme.outerBorder}
     >
-      {/* Decorative Outer & Inner Borders */}
+      {/* Single crisp inner hairline frame */}
       <div
-        className="absolute inset-2.5 rounded-2xl pointer-events-none border"
-        style={{ borderColor: activeTheme.innerBorder }}
-      />
-      <div
-        className="absolute inset-3.5 rounded-[14px] pointer-events-none border border-dashed opacity-40"
+        className="absolute inset-2.5 rounded-xl pointer-events-none border"
         style={{ borderColor: activeTheme.innerBorder }}
       />
 
-      {/* 4 Corner Botanical Fern Illustrations */}
-      <div className="absolute top-1 left-1">
-        <BotanicalCorner
-          primaryColor={activeTheme.leafPrimary}
-          secondaryColor={activeTheme.leafSecondary}
-        />
-      </div>
-      <div className="absolute top-1 right-1 transform scale-x-[-1]">
-        <BotanicalCorner
-          primaryColor={activeTheme.leafPrimary}
-          secondaryColor={activeTheme.leafSecondary}
-        />
-      </div>
-      <div className="absolute bottom-1 left-1 transform scale-y-[-1]">
-        <BotanicalCorner
-          primaryColor={activeTheme.leafPrimary}
-          secondaryColor={activeTheme.leafSecondary}
-        />
-      </div>
-      <div className="absolute bottom-1 right-1 transform scale-[-1]">
-        <BotanicalCorner
-          primaryColor={activeTheme.leafPrimary}
-          secondaryColor={activeTheme.leafSecondary}
-        />
-      </div>
+      {/* Corner registration ticks like a printed café tasting card */}
+      <span
+        className="absolute top-3.5 left-3.5 w-2.5 h-2.5 border-t border-l pointer-events-none"
+        style={{ borderColor: activeTheme.accent }}
+      />
+      <span
+        className="absolute top-3.5 right-3.5 w-2.5 h-2.5 border-t border-r pointer-events-none"
+        style={{ borderColor: activeTheme.accent }}
+      />
+      <span
+        className="absolute bottom-3.5 left-3.5 w-2.5 h-2.5 border-b border-l pointer-events-none"
+        style={{ borderColor: activeTheme.accent }}
+      />
+      <span
+        className="absolute bottom-3.5 right-3.5 w-2.5 h-2.5 border-b border-r pointer-events-none"
+        style={{ borderColor: activeTheme.accent }}
+      />
 
-      {/* Card Content Wrapper */}
-      <div className="relative z-10 flex flex-col items-center text-center space-y-3 my-0.5">
-        {/* Botanical Café Header */}
-        <div className="space-y-1 pt-1">
-          <div className="flex items-center justify-center gap-1.5 text-xs">
-            <span style={{ color: activeTheme.leafPrimary }}>🌿</span>
-            <span
-              className="text-[9px] font-bold uppercase tracking-[0.25em]"
-              style={{ color: activeTheme.textSub }}
-            >
-              {tagline || "Artisanal Roastery & Café"}
-            </span>
-            <span style={{ color: activeTheme.leafPrimary }}>🌿</span>
-          </div>
+      {/* Card Content */}
+      <div className="relative z-10 flex flex-col items-center text-center gap-3 py-1">
+        {/* Café Crest + Brand */}
+        <div className="w-full space-y-1.5 pt-0.5">
+          <CafeCupCrest accent={activeTheme.accent} ink={activeTheme.textHeading} />
 
           <h3
-            className="font-serif font-bold tracking-wider uppercase text-base sm:text-lg"
+            className="font-serif font-bold tracking-wide text-lg sm:text-[19px] leading-tight text-balance px-2"
             style={{ color: activeTheme.textHeading }}
           >
             {restaurantName}
           </h3>
 
-          {/* Table Number Pill (shown only when table-specific) */}
-          {!isGeneral && (
-            <div className="pt-0.5">
-              <span
-                style={{
-                  backgroundColor: activeTheme.pillBg,
-                  borderColor: activeTheme.pillBorder,
-                  color: activeTheme.textHeading,
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-full border text-xs font-mono font-bold tracking-wider shadow-2xs"
-              >
-                <Coffee size={12} style={{ color: activeTheme.textSub }} />
-                {`TABLE ${tableNumber}`}
-              </span>
-            </div>
-          )}
+          <p
+            className="text-[10px] font-medium tracking-[0.16em] uppercase px-2"
+            style={{ color: activeTheme.textSub }}
+          >
+            {tagline || "Artisanal Roastery & Café"}
+          </p>
         </div>
 
-        {/* QR Code Container with Integrated Botanical Ferns */}
-        <div className="relative p-3 bg-white rounded-2xl border border-black/10 shadow-xs flex items-center justify-center my-0.5">
-          {/* Sprouting Fern Fronds (Around Top-Left Finder Box) */}
-          <div className="absolute -top-3.5 -left-3.5 w-12 h-14 z-20 transform -rotate-12 pointer-events-none">
-            <FernFrond
-              primaryColor={activeTheme.leafPrimary}
-              secondaryColor={activeTheme.leafSecondary}
-              lightColor={activeTheme.leafLight}
-            />
+        {/* High-contrast Table Number Stamp */}
+        {tableNumber && (
+          <div className="flex items-center justify-center w-full">
+            <span
+              style={{
+                backgroundColor: activeTheme.badgeBg,
+                color: activeTheme.badgeText,
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full text-xs font-mono font-bold tracking-[0.14em] uppercase"
+            >
+              <Coffee size={12} />
+              {`Table ${tableNumber}`}
+            </span>
           </div>
+        )}
 
-          {/* Sprouting Fern Fronds (Around Top-Right Finder Box) */}
-          <div className="absolute -top-3.5 -right-3.5 w-12 h-14 z-20 transform scale-x-[-1] -rotate-12 pointer-events-none">
-            <FernFrond
-              primaryColor={activeTheme.leafPrimary}
-              secondaryColor={activeTheme.leafSecondary}
-              lightColor={activeTheme.leafLight}
-            />
-          </div>
-
-          {/* Sprouting Fern Fronds (Around Bottom-Left Finder Box) */}
-          <div className="absolute -bottom-3.5 -left-3.5 w-12 h-14 z-20 transform scale-y-[-1] rotate-12 pointer-events-none">
-            <FernFrond
-              primaryColor={activeTheme.leafPrimary}
-              secondaryColor={activeTheme.leafSecondary}
-              lightColor={activeTheme.leafLight}
-            />
-          </div>
-
-          {/* Side Fern Leaf Sprouting Right Margin */}
-          <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-8 h-12 z-20 transform scale-x-[-1] pointer-events-none">
-            <FernFrond
-              primaryColor={activeTheme.leafPrimary}
-              secondaryColor={activeTheme.leafSecondary}
-              lightColor={activeTheme.leafLight}
-            />
-          </div>
-
-          {/* QR Image Strictly Inside Clean Quiet Zone */}
+        {/* Clean High-Contrast QR Placard */}
+        <div
+          className="p-3 bg-white rounded-xl border flex items-center justify-center"
+          style={{ borderColor: activeTheme.qrFrameBorder }}
+        >
           {dataUrl ? (
             <img
               src={dataUrl}
-              alt={isGeneral ? "Menu QR Code" : `Table ${tableNumber} QR Code`}
-              className="w-44 h-44 sm:w-48 sm:h-48 object-contain rounded-lg relative z-10"
+              alt={tableNumber ? `Table ${tableNumber} QR Code` : "Menu QR Code"}
+              className={
+                isCompact
+                  ? "w-36 h-36 object-contain rounded"
+                  : "w-44 h-44 sm:w-46 sm:h-46 object-contain rounded"
+              }
             />
           ) : (
-            <div className="w-44 h-44 sm:w-48 sm:h-48 flex items-center justify-center bg-black/5 rounded-lg animate-pulse">
+            <div
+              className={`${
+                isCompact ? "w-36 h-36" : "w-44 h-44 sm:w-46 sm:h-46"
+              } flex items-center justify-center bg-black/5 rounded animate-pulse`}
+            >
               <span className="text-xs" style={{ color: activeTheme.textSub }}>
-                Generating QR...
+                Generating...
               </span>
             </div>
           )}
         </div>
 
-        {/* Clear Call to Action */}
-        <div className="space-y-1">
+        {/* Warm Café Invitation */}
+        <div className="space-y-1 px-1">
           <h4
-            className="font-serif font-bold text-base sm:text-lg tracking-wide"
+            className="font-serif font-bold text-base sm:text-[17px] leading-snug"
             style={{ color: activeTheme.textHeading }}
           >
-            Scan to order
+            Scan to Order
           </h4>
           <p
-            className="text-[11px] leading-tight max-w-[210px] mx-auto"
+            className="text-[11px] leading-relaxed max-w-[215px] mx-auto"
             style={{ color: activeTheme.textBody }}
           >
-            Point your camera to view menu & place your order directly from your table.
+            Browse freshly brewed coffee & kitchen favorites right from your table.
           </p>
-
-          {/* Micro-steps Guide */}
-          <div
-            style={{
-              backgroundColor: activeTheme.stepsBg,
-              borderColor: activeTheme.stepsBorder,
-              color: activeTheme.stepsText,
-            }}
-            className="mt-1.5 py-1 px-2.5 rounded-md text-[10px] font-medium border inline-flex items-center gap-1 shadow-2xs"
-          >
-            <span>① Scan Code</span>
-            <span>•</span>
-            <span>② Pick Dishes</span>
-            <span>•</span>
-            <span>③ Served to Table</span>
-          </div>
         </div>
 
-        {/* Card Footer (Clean Branding Note, NO visible URL text) */}
-        <div className="pt-2 border-t border-black/10 w-full text-center">
+        {/* Clean 3-part Ritual Strip */}
+        <div
+          style={{
+            backgroundColor: activeTheme.bandBg,
+            borderColor: activeTheme.divider,
+            color: activeTheme.textHeading,
+          }}
+          className="w-full py-1.5 px-2.5 rounded-lg border grid grid-cols-3 text-[10px] font-medium divide-x"
+        >
+          <span className="truncate px-1" style={{ borderColor: activeTheme.divider }}>
+            1. Scan QR
+          </span>
+          <span className="truncate px-1" style={{ borderColor: activeTheme.divider }}>
+            2. Order Fresh
+          </span>
+          <span className="truncate px-1" style={{ borderColor: activeTheme.divider }}>
+            3. Served Hot
+          </span>
+        </div>
+
+        {/* Minimal Footer */}
+        <div
+          className="pt-2 border-t w-full text-center"
+          style={{ borderColor: activeTheme.divider }}
+        >
           <p
-            className="text-[9px] uppercase tracking-wider font-semibold opacity-85"
+            className="text-[9.5px] uppercase tracking-[0.18em] font-semibold"
             style={{ color: activeTheme.textSub }}
           >
-            {restaurantName} • Table Service
+            Freshly Brewed Table Service
           </p>
         </div>
       </div>
@@ -464,14 +326,9 @@ function BotanicalQRCard({
 }
 
 /**
- * Offscreen Canvas Renderer for 1200x1680 High-Resolution Botanical Fern Poster PNG
- * Matching the reference image:
- * - Rich forest-green modules (#153C22)
- * - Pale mint paper background (#EFF5EE)
- * - Botanical fern fronds sprouting around the QR code and finder squares
- * - NO visible URL text at bottom
+ * Offscreen 1200x1680 Canvas Renderer matching CafeTableQRCard 1:1
  */
-async function renderBotanicalCardToCanvas(options: {
+async function renderCafeCardToCanvas(options: {
   restaurantName: string;
   tableNumber?: string;
   url: string;
@@ -482,22 +339,20 @@ async function renderBotanicalCardToCanvas(options: {
     restaurantName,
     tableNumber,
     url,
-    tagline = "Crafted with passion, served with love",
-    theme = "mint",
+    tagline = "Artisanal Roastery & Café",
+    theme = "latte",
   } = options;
 
-  const activeTheme = THEMES[theme] || THEMES.mint;
-  const isGeneral = !tableNumber;
+  const activeTheme = CAFE_THEMES[theme] || CAFE_THEMES.latte;
 
   if (typeof document !== "undefined" && document.fonts?.ready) {
     await document.fonts.ready.catch(() => {});
   }
 
-  // Generate dark-green high-contrast QR matrix (720x720px with errorCorrection 'H')
   const qrDataUrl = await QRCode.toDataURL(url, {
     width: 720,
     margin: 2,
-    color: { dark: activeTheme.qrDark, light: activeTheme.qrLight },
+    color: { dark: activeTheme.qrDark, light: "#FFFFFF" },
     errorCorrectionLevel: "H",
   });
 
@@ -508,9 +363,8 @@ async function renderBotanicalCardToCanvas(options: {
     qrImg.onerror = reject;
   });
 
-  // Match the live BotanicalQRCard preview aspect ratio
   const W = 1200;
-  const H = isGeneral ? 1710 : 1800;
+  const H = 1680;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -534,251 +388,203 @@ async function renderBotanicalCardToCanvas(options: {
     return lines;
   };
 
-  const drawCornerSprig = (cx: number, cy: number, flipX: number, flipY: number, scale = 1.8) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(flipX * scale, flipY * scale);
-    ctx.strokeStyle = activeTheme.leafPrimary;
-    ctx.lineWidth = 1.8;
-    ctx.lineCap = "round";
-    ctx.stroke(new Path2D("M 12 12 Q 35 25 75 75"));
-
-    const leaves: [string, string][] = [
-      ["M 24 22 C 22 14 30 12 34 16 C 36 19 30 25 24 22 Z", activeTheme.leafSecondary],
-      ["M 22 24 C 14 22 12 30 16 34 C 19 36 25 30 22 24 Z", activeTheme.leafPrimary],
-      ["M 38 34 C 36 24 46 22 51 27 C 53 31 46 38 38 34 Z", activeTheme.leafPrimary],
-      ["M 34 38 C 24 36 22 46 27 51 C 31 53 38 46 34 38 Z", activeTheme.leafSecondary],
-      ["M 52 48 C 51 36 62 34 67 40 C 70 45 61 54 52 48 Z", activeTheme.leafSecondary],
-      ["M 48 52 C 36 51 34 62 40 67 C 45 70 54 61 48 52 Z", activeTheme.leafPrimary],
-      ["M 66 62 C 67 52 76 51 80 56 C 83 60 76 68 66 62 Z", activeTheme.leafPrimary],
-    ];
-    for (const [d, fill] of leaves) {
-      ctx.fillStyle = fill;
-      ctx.fill(new Path2D(d));
-    }
-    ctx.fillStyle = activeTheme.leafSecondary;
-    ctx.beginPath();
-    ctx.arc(75, 75, 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  const drawFernFrondSvg = (
-    cx: number,
-    cy: number,
-    w: number,
-    h: number,
-    flipX: number,
-    flipY: number,
-    rotateRad: number,
-  ) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(rotateRad);
-    ctx.scale((flipX * w) / 100, (flipY * h) / 120);
-    ctx.translate(-50, -60);
-
-    ctx.strokeStyle = activeTheme.leafPrimary;
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.stroke(new Path2D("M 50 115 Q 52 70 20 10"));
-
-    const leaflets: [string, string][] = [
-      ["M 48 95 C 60 90 68 96 66 102 C 63 107 50 99 48 95 Z", activeTheme.leafSecondary],
-      ["M 47 98 C 34 94 27 101 29 107 C 32 112 45 102 47 98 Z", activeTheme.leafPrimary],
-      ["M 45 78 C 60 71 69 77 66 84 C 63 90 48 83 45 78 Z", activeTheme.leafPrimary],
-      ["M 44 82 C 28 77 20 85 22 92 C 25 97 41 87 44 82 Z", activeTheme.leafLight],
-      ["M 40 60 C 56 52 64 57 62 65 C 59 70 43 65 40 60 Z", activeTheme.leafSecondary],
-      ["M 38 64 C 22 58 14 66 17 73 C 20 78 35 69 38 64 Z", activeTheme.leafPrimary],
-      ["M 34 44 C 49 35 56 40 53 47 C 50 53 37 48 34 44 Z", activeTheme.leafPrimary],
-      ["M 32 47 C 17 41 10 49 13 55 C 16 60 29 52 32 47 Z", activeTheme.leafLight],
-      ["M 27 28 C 40 20 46 25 43 31 C 41 36 30 32 27 28 Z", activeTheme.leafSecondary],
-      ["M 25 31 C 12 25 7 32 10 37 C 13 41 22 35 25 31 Z", activeTheme.leafPrimary],
-      ["M 20 10 C 23 4 17 2 15 6 C 13 9 17 12 20 10 Z", activeTheme.leafLight],
-    ];
-    for (const [d, fill] of leaflets) {
-      ctx.fillStyle = fill;
-      ctx.fill(new Path2D(d));
-    }
-    ctx.restore();
-  };
-
-  // A. Card background + clipped rounded silhouette
+  // Card background & crisp rounded edges
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(0, 0, W, H, 88);
+  ctx.roundRect(0, 0, W, H, 52);
   ctx.clip();
   ctx.fillStyle = activeTheme.cardBg;
   ctx.fillRect(0, 0, W, H);
 
-  // Outer edge border
+  // Outer card border
   ctx.strokeStyle = activeTheme.outerBorder;
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.roundRect(4, 4, W - 8, H - 8, 86);
+  ctx.roundRect(3, 3, W - 6, H - 6, 50);
   ctx.stroke();
 
-  // Inner solid hairline border
+  // Single crisp inner hairline frame
   ctx.strokeStyle = activeTheme.innerBorder;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(38, 38, W - 76, H - 76, 58);
+  ctx.roundRect(36, 36, W - 72, H - 72, 36);
   ctx.stroke();
 
-  // Inner dashed hairline border
-  ctx.save();
-  ctx.globalAlpha = 0.4;
-  ctx.setLineDash([12, 10]);
-  ctx.strokeStyle = activeTheme.innerBorder;
+  // 4 Corner registration L-ticks
+  const drawCornerTick = (x: number, y: number, dx: number, dy: number) => {
+    ctx.strokeStyle = activeTheme.accent;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(x + dx * 28, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + dy * 28);
+    ctx.stroke();
+  };
+  drawCornerTick(60, 60, 1, 1);
+  drawCornerTick(W - 60, 60, -1, 1);
+  drawCornerTick(60, H - 60, 1, -1);
+  drawCornerTick(W - 60, H - 60, -1, -1);
+
+  // Header Crest (espresso cup + saucer + steam + flanking lines)
+  const crestY = 122;
+  ctx.strokeStyle = activeTheme.accent;
+  ctx.globalAlpha = 0.45;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(54, 54, W - 108, H - 108, 48);
+  ctx.moveTo(W / 2 - 220, crestY);
+  ctx.lineTo(W / 2 - 68, crestY);
+  ctx.moveTo(W / 2 + 68, crestY);
+  ctx.lineTo(W / 2 + 220, crestY);
   ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Draw crisp espresso cup crest centered at (W/2, crestY)
+  ctx.save();
+  ctx.translate(W / 2 - 54, crestY - 40);
+  ctx.scale(3, 3);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = activeTheme.accent;
+  ctx.lineWidth = 1.5;
+  ctx.stroke(
+    new Path2D(
+      "M12.5 7C11.5 5 13.5 3.5 12.5 1.8M17.5 6.5C16.5 4.5 18.5 3 17.5 1.2M22.5 7C21.5 5 23.5 3.5 22.5 1.8"
+    )
+  );
+  ctx.strokeStyle = activeTheme.textHeading;
+  ctx.lineWidth = 1.7;
+  ctx.stroke(new Path2D("M9 11H25V17C25 20.5 21.8 23 17 23C12.2 23 9 20.5 9 17V11Z"));
+  ctx.stroke(new Path2D("M25 12.5H27.2C28.8 12.5 30 13.7 30 15.2C30 16.8 28.8 18 27.2 18H25"));
+  ctx.strokeStyle = activeTheme.accent;
+  ctx.lineWidth = 1.6;
+  ctx.stroke(new Path2D("M6.5 25.5H28.5"));
   ctx.restore();
 
-  // B. 4 Corner Botanical Sprigs matching preview card
-  drawCornerSprig(16, 16, 1, 1, 1.85);
-  drawCornerSprig(W - 16, 16, -1, 1, 1.85);
-  drawCornerSprig(16, H - 16, 1, -1, 1.85);
-  drawCornerSprig(W - 16, H - 16, -1, -1, 1.85);
-
-  // C. Header Section (tagline, heading, menu pill)
+  // Café Name & Tagline
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  ctx.font = "700 28px 'Plus Jakarta Sans', system-ui, sans-serif";
-  ctx.fillStyle = activeTheme.textSub;
-  const tagLines = wrapLines(tagline.toUpperCase(), 680).slice(0, 2);
-  let headerY = 128;
-  for (const line of tagLines) {
-    ctx.fillText(line.split("").join(" "), W / 2, headerY);
-    headerY += 38;
-  }
-
-  // Café Name
-  const nameY = headerY + 34;
-  ctx.font = "700 62px 'Playfair Display', Georgia, serif";
+  const nameY = 210;
+  ctx.font = "700 64px 'Playfair Display', Georgia, serif";
   ctx.fillStyle = activeTheme.textHeading;
-  ctx.fillText(restaurantName.toUpperCase(), W / 2, nameY);
-
-  // Pill Badge (only for table-specific cards)
-  let qrBoxY = nameY + 86;
-  if (!isGeneral) {
-    const pillText = `TABLE ${tableNumber}`;
-    ctx.font = "700 34px 'JetBrains Mono', monospace";
-    const textW = ctx.measureText(pillText).width;
-    const pillW = Math.max(360, textW + 140);
-    const pillH = 74;
-    const pillX = W / 2 - pillW / 2;
-    const pillY = nameY + 52;
-
-    ctx.fillStyle = activeTheme.pillBg;
-    ctx.strokeStyle = activeTheme.pillBorder;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Small Coffee Cup icon inside pill left of label
-    const iconX = W / 2 - textW / 2 - 26;
-    const iconY = pillY + pillH / 2;
-    ctx.strokeStyle = activeTheme.textSub;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(iconX - 14, iconY - 10, 24, 22, [2, 2, 8, 8]);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(iconX + 12, iconY, 6, -Math.PI / 2, Math.PI / 2);
-    ctx.stroke();
-
-    ctx.fillStyle = activeTheme.textHeading;
-    ctx.fillText(pillText, W / 2 + 18, pillY + pillH / 2 + 2);
-    qrBoxY = pillY + pillH + 56;
-  }
-
-  // D. High-Contrast White QR Box + Sprouting SVG Fern Fronds
-  const qrBoxSize = 760;
-  const qrBoxX = (W - qrBoxSize) / 2;
-
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.06)";
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 6;
-  ctx.fillStyle = "#FFFFFF";
-  ctx.beginPath();
-  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 52);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.strokeStyle = "rgba(0,0,0,0.1)";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 52);
-  ctx.stroke();
-
-  // QR Image strictly inside quiet zone
-  const qrInnerPad = 48;
-  ctx.drawImage(
-    qrImg,
-    qrBoxX + qrInnerPad,
-    qrBoxY + qrInnerPad,
-    qrBoxSize - qrInnerPad * 2,
-    qrBoxSize - qrInnerPad * 2,
-  );
-
-  // 4 Sprouting Fern Fronds around the QR box edges (matching BotanicalQRCard)
-  drawFernFrondSvg(qrBoxX + 18, qrBoxY + 34, 170, 200, 1, 1, -0.21);
-  drawFernFrondSvg(qrBoxX + qrBoxSize - 18, qrBoxY + 34, 170, 200, -1, 1, 0.21);
-  drawFernFrondSvg(qrBoxX + 18, qrBoxY + qrBoxSize - 34, 170, 200, 1, -1, 0.21);
-  drawFernFrondSvg(qrBoxX + qrBoxSize - 8, qrBoxY + qrBoxSize / 2, 115, 170, -1, 1, 0);
-
-  // E. "Scan to order" CTA + Wrapped Description + 3-Step Guide
-  const ctaY = qrBoxY + qrBoxSize + 68;
-  ctx.font = "700 60px 'Playfair Display', Georgia, serif";
-  ctx.fillStyle = activeTheme.textHeading;
-  ctx.fillText("Scan to order", W / 2, ctaY);
-
-  ctx.font = "500 32px 'Plus Jakarta Sans', system-ui, sans-serif";
-  ctx.fillStyle = activeTheme.textBody;
-  const subLines = wrapLines(
-    "Point your camera to view menu & place your order directly from your table.",
-    760,
-  );
-  let subY = ctaY + 62;
-  for (const line of subLines) {
-    ctx.fillText(line, W / 2, subY);
-    subY += 44;
-  }
-
-  // Three-Step Micro Guide Pill
-  const stepsY = subY + 30;
-  const stepsW = 880;
-  const stepsH = 74;
-  ctx.fillStyle = activeTheme.stepsBg;
-  ctx.strokeStyle = activeTheme.stepsBorder;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.roundRect(W / 2 - stepsW / 2, stepsY, stepsW, stepsH, 20);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.font = "600 28px 'Plus Jakarta Sans', system-ui, sans-serif";
-  ctx.fillStyle = activeTheme.stepsText;
-  ctx.fillText("① Scan Code  •  ② Pick Dishes  •  ③ Served to Table", W / 2, stepsY + stepsH / 2 + 1);
-
-  // F. Footer Divider & Clean Branding Note (matching preview card)
-  const footerDividerY = stepsY + stepsH + 54;
-  ctx.strokeStyle = "rgba(0,0,0,0.1)";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(120, footerDividerY);
-  ctx.lineTo(W - 120, footerDividerY);
-  ctx.stroke();
+  ctx.fillText(restaurantName, W / 2, nameY);
 
   ctx.font = "600 26px 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillStyle = activeTheme.textSub;
-  ctx.fillText(`${restaurantName.toUpperCase()} • TABLE SERVICE`, W / 2, footerDividerY + 52);
+  ctx.fillText(tagline.toUpperCase().split("").join(" "), W / 2, nameY + 56);
+
+  // Table Number Stamp
+  let qrBoxY = nameY + 110;
+  if (tableNumber) {
+    const pillText = `TABLE ${tableNumber.toUpperCase()}`;
+    ctx.font = "700 34px 'JetBrains Mono', monospace";
+    const textW = ctx.measureText(pillText).width;
+    const pillW = Math.max(330, textW + 132);
+    const pillH = 72;
+    const pillX = W / 2 - pillW / 2;
+    const pillY = nameY + 94;
+
+    ctx.fillStyle = activeTheme.badgeBg;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+
+    // Mini coffee cup icon inside stamp
+    const iconX = W / 2 - textW / 2 - 22;
+    const iconY = pillY + pillH / 2;
+    ctx.strokeStyle = activeTheme.badgeText;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(iconX - 13, iconY - 10, 22, 20, [2, 2, 7, 7]);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(iconX + 11, iconY - 1, 5.5, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+
+    ctx.fillStyle = activeTheme.badgeText;
+    ctx.fillText(pillText, W / 2 + 18, pillY + pillH / 2 + 1);
+    qrBoxY = pillY + pillH + 46;
+  }
+
+  // Clean White High-Contrast QR Placard
+  const qrBoxSize = 710;
+  const qrBoxX = (W - qrBoxSize) / 2;
+
+  ctx.fillStyle = "#FFFFFF";
+  ctx.strokeStyle = activeTheme.qrFrameBorder;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 36);
+  ctx.fill();
+  ctx.stroke();
+
+  const qrPad = 42;
+  ctx.drawImage(
+    qrImg,
+    qrBoxX + qrPad,
+    qrBoxY + qrPad,
+    qrBoxSize - qrPad * 2,
+    qrBoxSize - qrPad * 2
+  );
+
+  // "Scan to Order" Invitation
+  const ctaY = qrBoxY + qrBoxSize + 62;
+  ctx.font = "700 54px 'Playfair Display', Georgia, serif";
+  ctx.fillStyle = activeTheme.textHeading;
+  ctx.fillText("Scan to Order", W / 2, ctaY);
+
+  ctx.font = "500 30px 'Plus Jakarta Sans', system-ui, sans-serif";
+  ctx.fillStyle = activeTheme.textBody;
+  const subLines = wrapLines(
+    "Browse freshly brewed coffee & kitchen favorites right from your table.",
+    780
+  );
+  let subY = ctaY + 56;
+  for (const line of subLines) {
+    ctx.fillText(line, W / 2, subY);
+    subY += 42;
+  }
+
+  // Clean 3-column ritual strip
+  const stripY = subY + 22;
+  const stripW = 900;
+  const stripX = W / 2 - stripW / 2;
+  const stripH = 74;
+
+  ctx.fillStyle = activeTheme.bandBg;
+  ctx.strokeStyle = activeTheme.divider;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(stripX, stripY, stripW, stripH, 20);
+  ctx.fill();
+  ctx.stroke();
+
+  // Column dividers
+  ctx.beginPath();
+  ctx.moveTo(stripX + stripW / 3, stripY + 14);
+  ctx.lineTo(stripX + stripW / 3, stripY + stripH - 14);
+  ctx.moveTo(stripX + (stripW * 2) / 3, stripY + 14);
+  ctx.lineTo(stripX + (stripW * 2) / 3, stripY + stripH - 14);
+  ctx.stroke();
+
+  ctx.font = "600 26px 'Plus Jakarta Sans', system-ui, sans-serif";
+  ctx.fillStyle = activeTheme.textHeading;
+  ctx.fillText("1. Scan QR", stripX + stripW / 6, stripY + stripH / 2 + 1);
+  ctx.fillText("2. Order Fresh", stripX + stripW / 2, stripY + stripH / 2 + 1);
+  ctx.fillText("3. Served Hot", stripX + (stripW * 5) / 6, stripY + stripH / 2 + 1);
+
+  // Footer hairline & note
+  const footerDividerY = stripY + stripH + 40;
+  ctx.strokeStyle = activeTheme.divider;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(100, footerDividerY);
+  ctx.lineTo(W - 100, footerDividerY);
+  ctx.stroke();
+
+  ctx.font = "600 24px 'Plus Jakarta Sans', system-ui, sans-serif";
+  ctx.fillStyle = activeTheme.textSub;
+  ctx.fillText("FRESHLY BREWED TABLE SERVICE", W / 2, footerDividerY + 46);
 
   ctx.restore();
   return canvas.toDataURL("image/png");
@@ -787,7 +593,8 @@ async function renderBotanicalCardToCanvas(options: {
 export default function QRPage() {
   const [settings, setSettings] = useState<RestaurantSettings | null>(null);
   const [theme, setTheme] = useState<ThemeOption>(() => {
-    return (localStorage.getItem(QR_THEME_KEY) as ThemeOption) || "mint";
+    const saved = localStorage.getItem(QR_THEME_KEY);
+    return saved === "espresso" || saved === "latte" ? saved : "latte";
   });
   const [tables, setTables] = useState<TableEntry[]>(() => {
     try {
@@ -809,10 +616,34 @@ export default function QRPage() {
   const [urlSavedNotice, setUrlSavedNotice] = useState(false);
   const [downloadingBatch, setDownloadingBatch] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [pickupCopied, setPickupCopied] = useState(false);
+
+  const cardsGridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     getSettings().then(setSettings).catch(() => {});
   }, []);
+
+  useGSAP(
+    () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const cards = cardsGridRef.current?.querySelectorAll(".qr-table-card");
+      if (!cards || cards.length === 0) return;
+      gsap.fromTo(
+        cards,
+        { opacity: 0, y: 12 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.35,
+          stagger: 0.04,
+          ease: "power2.out",
+          clearProps: "transform,opacity",
+        }
+      );
+    },
+    { scope: cardsGridRef, dependencies: [tables.length] }
+  );
 
   const handleBaseUrlChange = (val: string) => {
     setPublicBaseUrl(val);
@@ -826,8 +657,6 @@ export default function QRPage() {
     localStorage.setItem(QR_THEME_KEY, newTheme);
   };
 
-  const [pickupCopied, setPickupCopied] = useState(false);
-
   const getMenuUrl = (table?: string) => {
     let cleanBase = publicBaseUrl.trim();
     if (!cleanBase) cleanBase = window.location.origin;
@@ -839,6 +668,11 @@ export default function QRPage() {
 
   const restaurantName = settings?.restaurantName ?? "Kusum Kunja Café";
   const tagline = settings?.tagline ?? "Artisanal Roastery & Café";
+  const cafeSlug =
+    restaurantName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "") || "cafe";
 
   const addTable = () => {
     const num = newTable.trim();
@@ -855,23 +689,21 @@ export default function QRPage() {
     localStorage.setItem(QR_TABLES_KEY, JSON.stringify(updated));
   };
 
-  // Download high-resolution botanical PNG card for a single table
   const downloadCardPNG = async (tableNumber?: string) => {
     const url = getMenuUrl(tableNumber);
     try {
-      const dataUrl = await renderBotanicalCardToCanvas({
+      const dataUrl = await renderCafeCardToCanvas({
         restaurantName,
         tableNumber,
         url,
         tagline,
         theme,
       });
-      const slug = restaurantName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "cafe";
       const a = document.createElement("a");
       a.href = dataUrl;
       a.download = tableNumber
-        ? `${slug}-table-${tableNumber}-qr-card.png`
-        : `${slug}-menu-qr-card.png`;
+        ? `${cafeSlug}-table-${tableNumber}-qr-card.png`
+        : `${cafeSlug}-menu-qr-card.png`;
       a.click();
     } catch (err) {
       console.error("Failed to render card PNG:", err);
@@ -879,29 +711,28 @@ export default function QRPage() {
     }
   };
 
-  // Download raw dark-green QR code PNG
   const downloadRawQR = async (tableNumber?: string) => {
     const url = getMenuUrl(tableNumber);
     try {
       const dataUrl = await QRCode.toDataURL(url, {
         width: 1024,
         margin: 2,
-        color: { dark: THEMES[theme].qrDark, light: "#FFFFFF" },
+        color: { dark: CAFE_THEMES[theme].qrDark, light: "#FFFFFF" },
         errorCorrectionLevel: "H",
       });
       const a = document.createElement("a");
       a.href = dataUrl;
       a.download = tableNumber
-        ? `the-golden-brew-table-${tableNumber}-qr.png`
-        : `the-golden-brew-menu-qr.png`;
+        ? `${cafeSlug}-table-${tableNumber}-qr.png`
+        : `${cafeSlug}-menu-qr.png`;
       a.click();
     } catch (err) {
       console.error("Failed to download raw QR:", err);
     }
   };
 
-  // Batch download high-res PNG cards for all tables
   const downloadAllCardsBatch = async () => {
+    if (tables.length === 0) return;
     try {
       setDownloadingBatch(true);
       for (const table of tables) {
@@ -913,8 +744,8 @@ export default function QRPage() {
     }
   };
 
-  // Download Multi-Card PDF Sheet using jsPDF (A4 4-up with cut lines)
   const downloadMultiCardSheetPDF = async () => {
+    if (tables.length === 0) return;
     try {
       setGeneratingPdf(true);
       const { default: jsPDF } = await import("jspdf");
@@ -951,16 +782,16 @@ export default function QRPage() {
         if (pageIndex === 0) {
           doc.setFont("times", "bold");
           doc.setFontSize(10);
-          doc.setTextColor(20, 60, 35);
+          doc.setTextColor(36, 25, 20);
           doc.text(
-            `${restaurantName} — Botanical Table QR Cards Sheet (A4 Cut-Ready • Page ${currentPage})`,
+            `${restaurantName} — Table QR Cards Sheet (A4 Cut-Ready • Page ${currentPage})`,
             105,
             10,
             { align: "center" }
           );
         }
 
-        const cardPng = await renderBotanicalCardToCanvas({
+        const cardPng = await renderCafeCardToCanvas({
           restaurantName,
           tableNumber: table.number,
           url: getMenuUrl(table.number),
@@ -970,13 +801,13 @@ export default function QRPage() {
 
         doc.addImage(cardPng, "PNG", x, y, cardW, cardH);
 
-        doc.setDrawColor(180, 200, 185);
+        doc.setDrawColor(195, 178, 156);
         doc.setLineWidth(0.3);
         doc.setLineDashPattern([2, 2], 0);
         doc.rect(x - 1, y - 1, cardW + 2, cardH + 2);
       }
 
-      doc.save("the-golden-brew-table-qr-cards-sheet.pdf");
+      doc.save(`${cafeSlug}-table-qr-cards-sheet.pdf`);
     } catch (err) {
       console.error("PDF generation failed:", err);
       alert("Failed to generate PDF sheet. Please try again.");
@@ -985,63 +816,67 @@ export default function QRPage() {
     }
   };
 
-  const handlePrintSheet = () => {
-    window.print();
-  };
-
   return (
-    <div className="space-y-8 max-w-5xl mx-auto pb-16">
-      {/* Page Title & Botanical Tagline */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-border/80">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-400 flex items-center justify-center shadow-xs">
-              <Leaf className="w-5 h-5" />
+    <div className="space-y-8 max-w-6xl mx-auto pb-16">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-border/80">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-900/10 border border-amber-900/20 text-[#7B4E35] dark:text-amber-400 flex items-center justify-center">
+            <Coffee className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl sm:text-2xl font-serif font-bold tracking-tight text-foreground">
+                Table-Specific QR Codes
+              </h2>
+              <Badge className="bg-[#7B4E35] text-white border-0 text-[10px] font-semibold">
+                {tables.length} {tables.length === 1 ? "Table" : "Tables"}
+              </Badge>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-serif font-bold tracking-tight text-foreground">
-                  Universal Café QR Code
-                </h2>
-                <Badge className="bg-emerald-700 text-white border-0 text-[10px] font-semibold">
-                  Single QR Mode
-                </Badge>
-              </div>
-              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                One printable QR card for all tables. Guests scan it and enter their table number to start ordering.
-              </p>
-            </div>
+            <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+              Artisanal table cards tuned for each table. Scanning locks the guest to that table automatically.
+            </p>
           </div>
         </div>
 
-        {/* Single QR Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={handlePrintSheet}
+            onClick={() => window.print()}
+            disabled={tables.length === 0}
             className="text-xs gap-1.5"
-            title="Open browser print preview"
+            title="Print cut-ready 4-up A4 sheet of all table QR cards"
           >
-            <Printer size={14} /> Print QR Card
+            <Printer size={14} /> Print All Tables
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={downloadMultiCardSheetPDF}
+            disabled={generatingPdf || tables.length === 0}
+            className="text-xs gap-1.5"
+          >
+            <FileText size={14} /> {generatingPdf ? "Generating PDF..." : "Download PDF Sheet (4-up)"}
           </Button>
 
           <Button
             size="sm"
-            onClick={() => downloadCardPNG()}
-            className="text-xs gap-1.5 bg-emerald-800 hover:bg-emerald-900 text-white"
+            onClick={downloadAllCardsBatch}
+            disabled={downloadingBatch || tables.length === 0}
+            className="text-xs gap-1.5 bg-[#7B4E35] hover:bg-[#643E29] text-white"
           >
-            <Download size={14} /> Download Card (PNG)
+            <Download size={14} /> {downloadingBatch ? "Downloading..." : "Download All PNGs"}
           </Button>
         </div>
       </div>
 
-      {/* Style & Hostname Controls */}
+      {/* Hostname & Paper Stock Controls */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Public Ingress Hostname Config */}
-        <div className="md:col-span-2 bg-card rounded-2xl border border-border p-5 space-y-3 shadow-2xs">
+        <div className="md:col-span-2 bg-card rounded-2xl border border-border p-5 space-y-3">
           <div className="flex items-center gap-2">
-            <Globe className="text-emerald-700 dark:text-emerald-400" size={17} />
+            <Globe className="text-[#7B4E35] dark:text-amber-400" size={17} />
             <h3 className="text-sm font-semibold text-foreground">
               Configured Public HTTPS Hostname
             </h3>
@@ -1052,9 +887,8 @@ export default function QRPage() {
             )}
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Guests on mobile data (4G/5G) require your stable public HTTPS domain (e.g. Cloudflare
-            Tunnel <code>https://menu.yourcafe.com</code>). This address is encoded directly into
-            the QR code.
+            Guests on mobile data require your stable public HTTPS domain (e.g.{" "}
+            <code>https://menu.yourcafe.com</code>). This address is encoded directly into each table QR.
           </p>
           <div className="flex gap-2">
             <Input
@@ -1090,10 +924,13 @@ export default function QRPage() {
                 size="sm"
                 className="h-8 text-xs"
                 onClick={() => {
-                  navigator.clipboard?.writeText(getPickupUrl()).then(() => {
-                    setPickupCopied(true);
-                    window.setTimeout(() => setPickupCopied(false), 1800);
-                  }).catch(() => {});
+                  navigator.clipboard
+                    ?.writeText(getPickupUrl())
+                    .then(() => {
+                      setPickupCopied(true);
+                      window.setTimeout(() => setPickupCopied(false), 1800);
+                    })
+                    .catch(() => {});
                 }}
               >
                 {pickupCopied ? <Check size={13} className="mr-1 text-emerald-600" /> : null}
@@ -1103,7 +940,7 @@ export default function QRPage() {
                 href={getPickupUrl()}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 dark:text-emerald-400 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] dark:text-amber-400 hover:underline"
               >
                 <ExternalLink size={12} /> Open
               </a>
@@ -1111,114 +948,195 @@ export default function QRPage() {
           </div>
         </div>
 
-        {/* Botanical Background Theme Selector */}
-        <div className="bg-card rounded-2xl border border-border p-5 space-y-3 shadow-2xs">
+        {/* Café Card Finish Selector */}
+        <div className="bg-card rounded-2xl border border-border p-5 space-y-3">
           <div className="flex items-center gap-2">
-            <Layers className="text-emerald-700 dark:text-emerald-400" size={17} />
-            <h3 className="text-sm font-semibold text-foreground">Paper Background</h3>
+            <Layers className="text-[#7B4E35] dark:text-amber-400" size={17} />
+            <h3 className="text-sm font-semibold text-foreground">Card Roast &amp; Paper</h3>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Select paper tone for printable cards:
+            Choose the printed café card stock finish:
           </p>
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               type="button"
-              onClick={() => handleThemeChange("mint")}
-              className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all ${
-                theme === "mint"
-                  ? "border-emerald-600 ring-2 ring-emerald-600/30 bg-[#EFF5EE] text-[#143022]"
+              onClick={() => handleThemeChange("latte")}
+              className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-colors ${
+                theme === "latte"
+                  ? "border-[#7B4E35] ring-2 ring-[#7B4E35]/25 bg-[#FBF7F0] text-[#241914]"
                   : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
               }`}
             >
-              <span className="w-4 h-4 rounded-full bg-[#E5EFE2] border border-[#194326]/40 shrink-0" />
-              <div className="text-xs font-semibold">Pale Mint</div>
+              <span className="w-4 h-4 rounded-full bg-[#F2E9DB] border border-[#7B4E35]/40 shrink-0" />
+              <div className="text-xs font-semibold">Warm Crema</div>
             </button>
 
             <button
               type="button"
-              onClick={() => handleThemeChange("cream")}
-              className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-all ${
-                theme === "cream"
-                  ? "border-emerald-700 ring-2 ring-emerald-700/30 bg-[#FAF6EE] text-[#163425]"
+              onClick={() => handleThemeChange("espresso")}
+              className={`p-2.5 rounded-xl border text-left flex items-center gap-2 transition-colors ${
+                theme === "espresso"
+                  ? "border-[#D8A46F] ring-2 ring-[#D8A46F]/30 bg-[#221914] text-[#F7EFE5]"
                   : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
               }`}
             >
-              <span className="w-4 h-4 rounded-full bg-[#FAF3E4] border border-[#244530]/40 shrink-0" />
-              <div className="text-xs font-semibold">Warm Cream</div>
+              <span className="w-4 h-4 rounded-full bg-[#221914] border border-[#D8A46F]/60 shrink-0" />
+              <div className="text-xs font-semibold">Dark Roast</div>
             </button>
           </div>
         </div>
       </div>
 
-      {/* General Counter / Takeaway Card Preview */}
-      <div className="bg-card rounded-2xl border border-border p-6 shadow-2xs">
-        <div className="flex flex-col lg:flex-row items-center gap-8">
-          <div className="shrink-0 flex justify-center">
-            <BotanicalQRCard
-              url={getMenuUrl()}
-              restaurantName={restaurantName}
-              tagline={tagline}
-              theme={theme}
-            />
-          </div>
-
-          <div className="flex-1 space-y-3 text-center lg:text-left">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
-              <Sparkles size={13} />
-              Single QR for All Tables
-            </div>
-            <h3 className="text-xl font-serif font-bold text-foreground">
-              Universal Menu & Table QR Card
+      {/* Add & Manage Tables */}
+      <div className="bg-card rounded-2xl border border-border p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+              <Coffee size={15} className="text-[#7B4E35] dark:text-amber-400" />
+              Manage Specific Tables
             </h3>
-            <p className="text-xs sm:text-sm text-muted-foreground max-w-lg leading-relaxed">
-              Place this same QR card on every table and at the counter. When scanned, guests are asked
-              for their table number and receive a fresh dynamic session token.
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Each table receives its own dedicated URL (<code>?table=&lt;number&gt;</code>) and table stamp.
             </p>
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <Button
-                onClick={() => downloadCardPNG()}
-                className="bg-emerald-800 hover:bg-emerald-900 text-white text-xs gap-1.5"
-              >
-                <Download size={14} /> Download Poster Card (PNG)
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => downloadRawQR()}
-                className="text-xs gap-1.5"
-              >
-                Download QR Matrix Only
-              </Button>
-              <a
-                href={getMenuUrl()}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-emerald-800 dark:text-emerald-400 font-semibold hover:underline ml-2"
-              >
-                <ExternalLink size={13} /> Test Link in Browser
-              </a>
-            </div>
           </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              addTable();
+            }}
+            className="flex items-center gap-2"
+          >
+            <Input
+              value={newTable}
+              onChange={(e) => setNewTable(e.target.value)}
+              placeholder="e.g. 6, A1, Patio 2"
+              className="h-9 w-44 text-xs"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!newTable.trim()}
+              className="h-9 text-xs gap-1.5 bg-[#7B4E35] hover:bg-[#643E29] text-white shrink-0"
+            >
+              <Plus size={14} /> Add Table
+            </Button>
+          </form>
         </div>
+
+        {tables.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {tables.map((t) => (
+              <span
+                key={t.id}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted border border-border text-xs font-medium text-foreground"
+              >
+                <span>Table {t.number}</span>
+                <button
+                  type="button"
+                  onClick={() => removeTable(t.id)}
+                  aria-label={`Remove Table ${t.number}`}
+                  className="text-muted-foreground hover:text-rose-600 transition-colors"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Table-Specific QR Cards Grid */}
+      {tables.length === 0 ? (
+        <div className="bg-card rounded-2xl border border-dashed border-border p-10 text-center space-y-2">
+          <p className="text-sm font-semibold text-foreground">No tables added yet</p>
+          <p className="text-xs text-muted-foreground">
+            Enter a table number above (for example 1, 2, 3) to generate its café table QR card.
+          </p>
+        </div>
+      ) : (
+        <div ref={cardsGridRef} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+          {tables.map((table) => {
+            const tableUrl = getMenuUrl(table.number);
+            return (
+              <div
+                key={table.id}
+                className="qr-table-card bg-card rounded-2xl border border-border p-5 flex flex-col items-center gap-4"
+              >
+                <CafeTableQRCard
+                  tableNumber={table.number}
+                  url={tableUrl}
+                  restaurantName={restaurantName}
+                  tagline={tagline}
+                  theme={theme}
+                />
+
+                <div className="w-full space-y-2.5 pt-2 border-t border-border/70">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span className="font-mono truncate" title={tableUrl}>
+                      {tableUrl}
+                    </span>
+                    <a
+                      href={tableUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[#7B4E35] dark:text-amber-400 font-semibold hover:underline shrink-0"
+                    >
+                      <ExternalLink size={12} /> Test
+                    </a>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => downloadCardPNG(table.number)}
+                      className="flex-1 h-8 text-xs gap-1.5 bg-[#7B4E35] hover:bg-[#643E29] text-white"
+                    >
+                      <Download size={13} /> Card PNG
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => downloadRawQR(table.number)}
+                      className="h-8 text-xs"
+                    >
+                      QR Only
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => removeTable(table.id)}
+                      aria-label={`Delete Table ${table.number} QR`}
+                      className="h-8 px-2.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                    >
+                      <Trash2 size={13} />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* ========================================================= */}
       {/* HIDDEN IN BROWSER, ACTIVE ONLY ON NATIVE PRINT (Ctrl+P)    */}
       {/* ========================================================= */}
       <div
-        id="printable-botanical-sheet"
+        id="printable-cafe-qr-sheet"
         className="hidden print:block print:w-full print:bg-white"
       >
-        <style dangerouslySetInnerHTML={{
-          __html: `
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `
             @media print {
               body * {
                 visibility: hidden !important;
               }
-              #printable-botanical-sheet, #printable-botanical-sheet * {
+              #printable-cafe-qr-sheet, #printable-cafe-qr-sheet * {
                 visibility: visible !important;
               }
-              #printable-botanical-sheet {
+              #printable-cafe-qr-sheet {
                 position: absolute !important;
                 left: 0 !important;
                 top: 0 !important;
@@ -1240,7 +1158,7 @@ export default function QRPage() {
                 break-inside: avoid !important;
                 position: relative !important;
                 padding: 4mm !important;
-                border: 1px dashed #A2BFA8 !important;
+                border: 1px dashed #CBB89E !important;
                 border-radius: 12px !important;
                 display: flex !important;
                 justify-content: center !important;
@@ -1251,26 +1169,28 @@ export default function QRPage() {
                 margin: 8mm;
               }
             }
-          `
-        }} />
+          `,
+          }}
+        />
 
         <div className="text-center pb-4 mb-4 border-b border-gray-300">
-          <h1 className="text-base font-bold font-serif text-[#143022]">
-            {restaurantName} — Printable Café QR Cards Sheet (4-up)
+          <h1 className="text-base font-bold font-serif text-[#241914]">
+            {restaurantName} — Table QR Cards Sheet
           </h1>
           <p className="text-[10px] text-gray-500">
-            Cut along the dotted guidelines. Guests scan the QR and enter their table number.
+            Cut along the dotted guidelines. Each card links guests directly to its assigned table.
           </p>
         </div>
 
         <div className="print-grid">
-          {[1, 2, 3, 4].map((slot) => (
-            <div key={slot} className="print-card-wrapper">
+          {tables.map((table) => (
+            <div key={table.id} className="print-card-wrapper">
               <div className="absolute top-1 left-2 flex items-center gap-1 text-[8px] text-gray-400">
                 <Scissors size={10} /> Cut along line
               </div>
-              <BotanicalQRCard
-                url={getMenuUrl()}
+              <CafeTableQRCard
+                tableNumber={table.number}
+                url={getMenuUrl(table.number)}
                 restaurantName={restaurantName}
                 tagline={tagline}
                 theme={theme}

@@ -261,8 +261,9 @@ export default function CurrentOrder() {
   const currentStep = meta.step;
 
   const subtotal = order.subtotal ?? order.order_items?.reduce((s: number, i: any) => s + i.price * i.quantity, 0) ?? 0;
+  const discount = Number(order.discount || 0);
   const tax = order.tax ?? 0;
-  const total = order.total ?? subtotal + tax;
+  const total = order.total ?? Math.max(0, subtotal - discount + tax);
 
   return (
     <div ref={orderScopeRef} style={{ background: DARK, minHeight: "100dvh", color: CREAM }} className="pb-24">
@@ -434,6 +435,12 @@ export default function CurrentOrder() {
             <span style={{ color: MUTED }}>Subtotal</span>
             <span style={{ color: CREAM }} className="font-medium">{formatINR(subtotal)}</span>
           </div>
+          {discount > 0 && (
+            <div className="flex justify-between items-center text-sm text-emerald-700 font-medium">
+              <span>Discount{order.promo_code ? ` (${order.promo_code})` : ""}</span>
+              <span>-{formatINR(discount)}</span>
+            </div>
+          )}
           {tax > 0 && (
             <div className="flex justify-between items-center text-sm">
               <span style={{ color: MUTED }}>Tax</span>

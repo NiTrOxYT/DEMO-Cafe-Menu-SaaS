@@ -66,6 +66,7 @@ import {
   Plus,
   Pencil,
   Split,
+  Bell,
 } from "lucide-react";
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
@@ -255,6 +256,13 @@ export default function OrdersPage({
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [manualOrderTarget, setManualOrderTarget] = useState<ManualOrderTargetSession | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [bellTab, setBellTab] = useState<"unseen" | "recent">("unseen");
+  const [unseenOrderIds, setUnseenOrderIds] = useState<number[]>([]);
+  const [bellSessionHighlightIds, setBellSessionHighlightIds] = useState<number[]>([]);
+  const bellOpenRef = useRef(false);
+  bellOpenRef.current = bellOpen;
+  const baselineMaxOrderIdRef = useRef<number | null>(null);
   const { toast } = useToast();
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
@@ -611,6 +619,14 @@ export default function OrdersPage({
       }
       if (newOrder?.id) {
         upsertOrderInCache(queryClient, newOrder);
+        if (baselineMaxOrderIdRef.current !== null && newOrder.id > baselineMaxOrderIdRef.current) {
+          baselineMaxOrderIdRef.current = newOrder.id;
+        }
+        if (bellOpenRef.current) {
+          setBellSessionHighlightIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
+        } else {
+          setUnseenOrderIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
+        }
       }
       if (isActiveRef.current) {
         scheduleRefresh(false, true);
@@ -627,6 +643,11 @@ export default function OrdersPage({
       }
       if (updatedOrder?.id) {
         upsertOrderInCache(queryClient, updatedOrder);
+        if (bellOpenRef.current) {
+          setBellSessionHighlightIds((prev) => (prev.includes(updatedOrder.id) ? prev : [updatedOrder.id, ...prev]));
+        } else {
+          setUnseenOrderIds((prev) => (prev.includes(updatedOrder.id) ? prev : [updatedOrder.id, ...prev]));
+        }
       }
       if (isActiveRef.current) {
         scheduleRefresh(false, true);
@@ -962,9 +983,9 @@ export default function OrdersPage({
       endDate = dateTo;
     }
 
-    return orders.filter((order) => {
+    const matches = orders.filter((order) => {
       if (filter === "active" && (!order.session_id || !activeSessionIds.has(order.session_id))) return false;
-      if (filter !== "active" && filter !== "all" && order.status !== filter) return false;
+      if (filter !== "active" && filter !== "all" && filter !== "recent" && order.status !== filter) return false;
 
       const orderDate = getIndiaDateKey(order.created_at);
       if (startDate && orderDate < startDate) return false;
@@ -990,6 +1011,13 @@ export default function OrdersPage({
       }
       return true;
     });
+
+    if (filter === "recent") {
+      return [...matches].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
+    }
+    return matches;
   }, [orders, activeSessions, filter, dateRange, dateFrom, dateTo, tableFilter, paymentFilter, searchQuery]);
 
   const displayedOrders = useMemo(() => {
@@ -1081,6 +1109,48 @@ export default function OrdersPage({
       todaySell,
     };
   }, [orders, activeSessions]);
+
+  // Track newly arrived orders across background polls until admin opens the bell
+  useEffect(() => {
+    if (orders.length === 0) return;
+    const maxId = orders.reduce((m, o) => (o.id > m ? o.id : m), 0);
+    if (baselineMaxOrderIdRef.current === null) {
+      baselineMaxOrderIdRef.current = maxId;
+      return;
+    }
+    if (maxId > baselineMaxOrderIdRef.current) {
+      const prevMax = baselineMaxOrderIdRef.current;
+      baselineMaxOrderIdRef.current = maxId;
+      const freshIds = orders.filter((o) => o.id > prevMax).map((o) => o.id);
+      if (freshIds.length > 0) {
+        if (bellOpenRef.current) {
+          setBellSessionHighlightIds((prev) => Array.from(new Set([...freshIds, ...prev])));
+        } else {
+          setUnseenOrderIds((prev) => Array.from(new Set([...freshIds, ...prev])));
+        }
+      }
+    }
+  }, [orders]);
+
+  const bellAttentionOrders = useMemo(() => {
+    const seenSet = new Set(bellSessionHighlightIds);
+    return [...orders]
+      .filter((o) => o.status === "pending" || seenSet.has(o.id))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }, [orders, bellSessionHighlightIds]);
+
+  const bellRecentOrders = useMemo(() => {
+    return [...orders]
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .slice(0, 50);
+  }, [orders]);
+
+  const openOrdersBell = () => {
+    setBellSessionHighlightIds(unseenOrderIds);
+    setUnseenOrderIds([]);
+    setBellTab("unseen");
+    setBellOpen(true);
+  };
 
   if (isLoading) {
     return (
@@ -1238,12 +1308,61 @@ export default function OrdersPage({
           (searchQuery.trim() ? 1 : 0);
 
         const activeStatusLabel =
-          filter === "active" ? "Active Tables" : filter.charAt(0).toUpperCase() + filter.slice(1);
+          filter === "active"
+            ? "Active Tables"
+            : filter === "recent"
+            ? "Recent Orders"
+            : filter.charAt(0).toUpperCase() + filter.slice(1);
 
         return (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-0.5"
+                  role="group"
+                  aria-label="Order view mode"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setFilter("active")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      filter === "active"
+                        ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Active Tables
+                    {counts.active !== undefined ? (
+                      <span className="ml-1 opacity-80">({counts.active})</span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openOrdersBell}
+                    aria-label={
+                      unseenOrderIds.length > 0
+                        ? `Unseen and recent orders (${unseenOrderIds.length} new)`
+                        : "Unseen and recent orders"
+                    }
+                    title="New / unaccepted table orders & recent orders"
+                    className={`relative inline-flex items-center justify-center h-8 w-8 rounded-md transition-colors cursor-pointer ${
+                      bellOpen || filter === "recent"
+                        ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                        : unseenOrderIds.length > 0
+                        ? "bg-amber-500/10 text-amber-800 hover:bg-amber-500/20"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                    }`}
+                  >
+                    <Bell size={15} className={unseenOrderIds.length > 0 ? "animate-bounce" : ""} />
+                    {unseenOrderIds.length > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                        {unseenOrderIds.length > 99 ? "99+" : unseenOrderIds.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
                 <Button
                   type="button"
                   variant="outline"
@@ -1329,7 +1448,7 @@ export default function OrdersPage({
                     Order Status
                   </p>
                   <div className="flex gap-2 flex-wrap">
-                    {["active", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
+                    {["active", "recent", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
                       (s) => (
                         <button
                           key={s}
@@ -1341,7 +1460,7 @@ export default function OrdersPage({
                               : "bg-background text-muted-foreground border-border/80 hover:border-[#ECD7A9] hover:text-foreground"
                           }`}
                         >
-                          {s === "active" ? "Active Tables" : s.charAt(0).toUpperCase() + s.slice(1)}
+                          {s === "active" ? "Active Tables" : s === "recent" ? "Recent Orders" : s.charAt(0).toUpperCase() + s.slice(1)}
                           {counts[s] !== undefined ? (
                             <span className="ml-1 opacity-80">({counts[s]})</span>
                           ) : null}
@@ -1438,9 +1557,295 @@ export default function OrdersPage({
         );
       })()}
 
-      {/* Grouped Table List */}
+      {/* Grouped Table List or Chronological Recent Orders Feed */}
       <div className="space-y-6">
         {(() => {
+          const renderOrderCard = (order: Order, fallbackTable: string, showTableBadge = false) => {
+            const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending;
+            const nextStep = NEXT_STATUS[order.status];
+            const orderTable = String(order.table_number || order.table_id || fallbackTable);
+            const tableLabel = /^\d+$/.test(orderTable.trim()) ? `Table ${orderTable.trim()}` : orderTable.trim();
+
+            return (
+              <div
+                key={order.id}
+                className={`rounded-xl border p-4 flex flex-col justify-between space-y-3 shadow-2xs transition-all relative overflow-hidden ${
+                  order.status === "cancelled"
+                    ? "bg-rose-50/30 border-rose-200/60 opacity-60"
+                    : order.status === "served"
+                    ? "bg-teal-50/20 border-teal-200"
+                    : "bg-card border-border hover:border-[#ECD7A9]"
+                }`}
+              >
+                {/* Order Header */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
+                        Order #{getOrderDisplayNumber(order)}
+                      </span>
+                      {showTableBadge && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]">
+                          {tableLabel}
+                        </span>
+                      )}
+                      <span
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
+                      >
+                        {cfg.icon} {cfg.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {order.status !== "cancelled" && !order.is_paid && !order.session_is_paid && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingOrder(order)}
+                          title="Edit order"
+                          className="text-muted-foreground/70 hover:text-[#8E6314] transition-colors p-1 rounded-md hover:bg-[#FAF3E6]"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteOrder(order.id)}
+                        title="Delete order"
+                        className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Guest identifier & submission time */}
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#5E544B] tabular-nums">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
+                        <Users size={11} />
+                        {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
+                      </span>
+                      {order.customer_phone && (
+                        <a
+                          href={`tel:${order.customer_phone}`}
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 text-[11px]"
+                        >
+                          {order.customer_phone}
+                        </a>
+                      )}
+                      {order.pickup_time && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[11px]">
+                          <Clock size={10} />
+                          Pickup: {order.pickup_time}
+                        </span>
+                      )}
+                    </div>
+                    <span className="flex flex-col items-end leading-tight text-[11px] shrink-0">
+                      <span>{formatOrderDate(order.created_at)}</span>
+                      <span>{formatOrderTime(order.created_at)}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Order Items */}
+                <div className="space-y-1 border-t border-border pt-2 text-xs">
+                  {order.order_items && order.order_items.length > 0 ? (
+                    order.order_items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex justify-between items-center text-muted-foreground"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-4 h-4 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-[9px]">
+                            {item.quantity}
+                          </span>
+                          <span className="text-foreground font-medium text-xs">
+                            {item.item_name}
+                          </span>
+                        </div>
+                        <span className="text-foreground font-semibold text-xs">
+                          ₹{item.price * item.quantity}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-muted-foreground italic">No items recorded</p>
+                  )}
+                </div>
+
+                {order.notes && (
+                  <p className="text-[11px] text-muted-foreground italic border-t border-border pt-1.5">
+                    Note: {order.notes}
+                  </p>
+                )}
+
+                {/* Order Footer with Individual Status Progression Button */}
+                <div className="flex items-center justify-between border-t border-border pt-2">
+                  <div>
+                    {Number(order.discount) > 0 ? (
+                      <div>
+                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <span>Subtotal: {formatINR(order.subtotal)}</span>
+                          <span className="text-emerald-600 font-semibold">
+                            ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-foreground">
+                          {formatINR(order.total)}
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="text-xs text-muted-foreground">Subtotal</p>
+                        <p className="text-sm font-bold text-foreground">
+                          {formatINR(order.total)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {nextStep && (
+                    <Button
+                      size="sm"
+                      disabled={updatingOrderId === order.id}
+                      onClick={() => updateOrderStatus(order.id, nextStep.next)}
+                      className="text-xs font-semibold"
+                    >
+                      {updatingOrderId === order.id ? (
+                        <Loader2 size={12} className="animate-spin mr-1" />
+                      ) : null}
+                      {nextStep.label}
+                    </Button>
+                  )}
+
+                  {order.status === "served" && (
+                    <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
+                      <Utensils size={12} /> Served
+                    </span>
+                  )}
+
+                  {order.status === "completed" && (
+                    <span className="text-xs font-semibold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-full border border-stone-200">
+                      ✓ Paid & Closed
+                    </span>
+                  )}
+                </div>
+
+                {/* Per-Order KOT Print / Reprint Action */}
+                {order.status !== "cancelled" && (order.order_items?.length ?? 0) > 0 && (() => {
+                  const items = order.order_items ?? [];
+                  const unprintedCount = items.filter((it) => !it.kot_id).length;
+                  const hasPrinted = items.some((it) => Boolean(it.kot_id));
+                  const kotPrintStatus =
+                    order.kot_print_status ||
+                    items.find((it) => it.kot_status)?.kot_status ||
+                    (hasPrinted ? "PENDING" : null);
+
+                  const statusLabel =
+                    unprintedCount > 0
+                      ? hasPrinted
+                        ? `${unprintedCount} new item(s) unprinted`
+                        : "KOT not printed"
+                      : kotPrintStatus === "PRINTED"
+                      ? "KOT Printed"
+                      : kotPrintStatus === "FAILED"
+                      ? `KOT Print Failed${order.kot_print_error ? `: ${order.kot_print_error}` : ""}`
+                      : kotPrintStatus === "UNCERTAIN"
+                      ? "Verify KOT physical print"
+                      : kotPrintStatus === "PROCESSING"
+                      ? "KOT Sending to printer..."
+                      : "KOT Queued for printer...";
+
+                  const statusToneClass =
+                    unprintedCount === 0 && kotPrintStatus === "PRINTED"
+                      ? "text-emerald-700 font-medium"
+                      : unprintedCount === 0 && kotPrintStatus === "FAILED"
+                      ? "text-rose-700 font-medium"
+                      : unprintedCount === 0 && (kotPrintStatus === "PENDING" || kotPrintStatus === "PROCESSING" || kotPrintStatus === "UNCERTAIN")
+                      ? "text-amber-700 font-medium"
+                      : "text-muted-foreground";
+
+                  return (
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
+                      <span className={`text-[11px] truncate ${statusToneClass}`} title={statusLabel}>
+                        {statusLabel}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {unprintedCount === 0 && kotPrintStatus === "FAILED" && order.kot_job_id && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={retryingJobId === order.kot_job_id}
+                            onClick={() => handleRetryKotJob(order.kot_job_id!, order.id)}
+                            className="h-7 px-2.5 text-[11px] font-semibold border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                          >
+                            {retryingJobId === order.kot_job_id ? (
+                              <Loader2 size={11} className="mr-1 animate-spin" />
+                            ) : (
+                              <RefreshCw size={11} className="mr-1" />
+                            )}
+                            Retry Print
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setPrintPreviewTarget({
+                              type: "KOT",
+                              orderId: order.id,
+                              tableNumber: orderTable,
+                            })
+                          }
+                          className={`h-7 px-2.5 text-[11px] font-semibold ${
+                            unprintedCount > 0
+                              ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                              : "border-stone-200 text-stone-700 hover:bg-stone-100"
+                          }`}
+                        >
+                          {unprintedCount > 0 ? (
+                            <>
+                              <ChefHat size={12} className="mr-1" />
+                              {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
+                            </>
+                          ) : (
+                            <>
+                              <RotateCcw size={11} className="mr-1" />
+                              {kotPrintStatus === "PRINTED" ? "Reprint KOT" : "Preview / Print"}
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            );
+          };
+
+          if (filter === "recent") {
+            if (displayedOrders.length === 0) {
+              return (
+                <div className="text-center py-14 px-6 border border-dashed border-border/90 bg-card/70 rounded-xl space-y-2">
+                  <div className="w-11 h-11 rounded-full bg-muted/70 text-[#645A50] mx-auto flex items-center justify-center">
+                    <Clock size={20} />
+                  </div>
+                  <p className="font-semibold text-sm text-foreground">No recent orders found</p>
+                  <p className="text-xs text-[#5E544B] max-w-sm mx-auto leading-relaxed">
+                    Try adjusting your date range, table, or search filters.
+                  </p>
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
+                {displayedOrders.map((order) =>
+                  renderOrderCard(order, String(order.table_number || order.table_id || "1"), true),
+                )}
+              </div>
+            );
+          }
+
           const filteredGroups = visibleTableGroups;
 
           if (filteredGroups.length === 0) {
@@ -1962,261 +2367,7 @@ export default function OrdersPage({
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4 pt-0.5">
                     {[...displayedOrders]
                       .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-                      .map((order) => {
-                      const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending;
-                      const nextStep = NEXT_STATUS[order.status];
-
-                      return (
-                        <div
-                          key={order.id}
-                          className={`rounded-xl border p-4 flex flex-col justify-between space-y-3 shadow-2xs transition-all relative overflow-hidden ${
-                            order.status === "cancelled"
-                              ? "bg-rose-50/30 border-rose-200/60 opacity-60"
-                              : order.status === "served"
-                              ? "bg-teal-50/20 border-teal-200"
-                              : "bg-card border-border hover:border-[#ECD7A9]"
-                          }`}
-                        >
-                          {/* Order Header */}
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
-                                  Order #{getOrderDisplayNumber(order)}
-                                </span>
-                                <span
-                                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
-                                >
-                                  {cfg.icon} {cfg.label}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {order.status !== "cancelled" && !order.is_paid && !order.session_is_paid && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingOrder(order)}
-                                    title="Edit order"
-                                    className="text-muted-foreground/70 hover:text-[#8E6314] transition-colors p-1 rounded-md hover:bg-[#FAF3E6]"
-                                  >
-                                    <Pencil size={13} />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => deleteOrder(order.id)}
-                                  title="Delete order"
-                                  className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </div>
-
-                            {/* Guest identifier & submission time */}
-                            <div className="flex items-center justify-between gap-2 text-xs text-[#5E544B] tabular-nums">
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
-                                  <Users size={11} />
-                                  {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
-                                </span>
-                                {order.customer_phone && (
-                                  <a
-                                    href={`tel:${order.customer_phone}`}
-                                    className="inline-flex items-center gap-1 font-mono font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 text-[11px]"
-                                  >
-                                    {order.customer_phone}
-                                  </a>
-                                )}
-                                {order.pickup_time && (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[11px]">
-                                    <Clock size={10} />
-                                    Pickup: {order.pickup_time}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="flex flex-col items-end leading-tight text-[11px] shrink-0">
-                                <span>{formatOrderDate(order.created_at)}</span>
-                                <span>{formatOrderTime(order.created_at)}</span>
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Order Items */}
-                          <div className="space-y-1 border-t border-border pt-2 text-xs">
-                            {order.order_items && order.order_items.length > 0 ? (
-                              order.order_items.map((item) => (
-                                <div
-                                  key={item.id}
-                                  className="flex justify-between items-center text-muted-foreground"
-                                >
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="w-4 h-4 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-[9px]">
-                                      {item.quantity}
-                                    </span>
-                                    <span className="text-foreground font-medium text-xs">
-                                      {item.item_name}
-                                    </span>
-                                  </div>
-                                  <span className="text-foreground font-semibold text-xs">
-                                    ₹{item.price * item.quantity}
-                                  </span>
-                                </div>
-                              ))
-                            ) : (
-                              <p className="text-xs text-muted-foreground italic">No items recorded</p>
-                            )}
-                          </div>
-
-                          {order.notes && (
-                            <p className="text-[11px] text-muted-foreground italic border-t border-border pt-1.5">
-                              Note: {order.notes}
-                            </p>
-                          )}
-
-                          {/* Order Footer with Individual Status Progression Button */}
-                          <div className="flex items-center justify-between border-t border-border pt-2">
-                            <div>
-                              {Number(order.discount) > 0 ? (
-                                <div>
-                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                                    <span>Subtotal: {formatINR(order.subtotal)}</span>
-                                    <span className="text-emerald-600 font-semibold">
-                                      ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
-                                    </span>
-                                  </div>
-                                  <p className="text-sm font-bold text-foreground">
-                                    {formatINR(order.total)}
-                                  </p>
-                                </div>
-                              ) : (
-                                <div>
-                                  <p className="text-xs text-muted-foreground">Subtotal</p>
-                                  <p className="text-sm font-bold text-foreground">
-                                    {formatINR(order.total)}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-
-                            {nextStep && (
-                              <Button
-                                size="sm"
-                                disabled={updatingOrderId === order.id}
-                                onClick={() => updateOrderStatus(order.id, nextStep.next)}
-                                className="text-xs font-semibold"
-                              >
-                                {updatingOrderId === order.id ? (
-                                  <Loader2 size={12} className="animate-spin mr-1" />
-                                ) : null}
-                                {nextStep.label}
-                              </Button>
-                            )}
-
-                            {order.status === "served" && (
-                              <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
-                                <Utensils size={12} /> Served
-                              </span>
-                            )}
-
-                            {order.status === "completed" && (
-                              <span className="text-xs font-semibold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-full border border-stone-200">
-                                ✓ Paid & Closed
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Per-Order KOT Print / Reprint Action */}
-                          {order.status !== "cancelled" && (order.order_items?.length ?? 0) > 0 && (() => {
-                            const items = order.order_items ?? [];
-                            const unprintedCount = items.filter((it) => !it.kot_id).length;
-                            const hasPrinted = items.some((it) => Boolean(it.kot_id));
-                            const kotPrintStatus =
-                              order.kot_print_status ||
-                              items.find((it) => it.kot_status)?.kot_status ||
-                              (hasPrinted ? "PENDING" : null);
-                            const orderTable = String(order.table_number || order.table_id || group.tableNumber);
-
-                            const statusLabel =
-                              unprintedCount > 0
-                                ? hasPrinted
-                                  ? `${unprintedCount} new item(s) unprinted`
-                                  : "KOT not printed"
-                                : kotPrintStatus === "PRINTED"
-                                ? "KOT Printed"
-                                : kotPrintStatus === "FAILED"
-                                ? `KOT Print Failed${order.kot_print_error ? `: ${order.kot_print_error}` : ""}`
-                                : kotPrintStatus === "UNCERTAIN"
-                                ? "Verify KOT physical print"
-                                : kotPrintStatus === "PROCESSING"
-                                ? "KOT Sending to printer..."
-                                : "KOT Queued for printer...";
-
-                            const statusToneClass =
-                              unprintedCount === 0 && kotPrintStatus === "PRINTED"
-                                ? "text-emerald-700 font-medium"
-                                : unprintedCount === 0 && kotPrintStatus === "FAILED"
-                                ? "text-rose-700 font-medium"
-                                : unprintedCount === 0 && (kotPrintStatus === "PENDING" || kotPrintStatus === "PROCESSING" || kotPrintStatus === "UNCERTAIN")
-                                ? "text-amber-700 font-medium"
-                                : "text-muted-foreground";
-
-                            return (
-                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
-                                <span className={`text-[11px] truncate ${statusToneClass}`} title={statusLabel}>
-                                  {statusLabel}
-                                </span>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {unprintedCount === 0 && kotPrintStatus === "FAILED" && order.kot_job_id && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={retryingJobId === order.kot_job_id}
-                                      onClick={() => handleRetryKotJob(order.kot_job_id!, order.id)}
-                                      className="h-7 px-2.5 text-[11px] font-semibold border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
-                                    >
-                                      {retryingJobId === order.kot_job_id ? (
-                                        <Loader2 size={11} className="mr-1 animate-spin" />
-                                      ) : (
-                                        <RefreshCw size={11} className="mr-1" />
-                                      )}
-                                      Retry Print
-                                    </Button>
-                                  )}
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() =>
-                                      setPrintPreviewTarget({
-                                        type: "KOT",
-                                        orderId: order.id,
-                                        tableNumber: orderTable,
-                                      })
-                                    }
-                                    className={`h-7 px-2.5 text-[11px] font-semibold ${
-                                      unprintedCount > 0
-                                        ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-                                        : "border-stone-200 text-stone-700 hover:bg-stone-100"
-                                    }`}
-                                  >
-                                    {unprintedCount > 0 ? (
-                                      <>
-                                        <ChefHat size={12} className="mr-1" />
-                                        {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
-                                      </>
-                                    ) : (
-                                      <>
-                                        <RotateCcw size={11} className="mr-1" />
-                                        {kotPrintStatus === "PRINTED" ? "Reprint KOT" : "Preview / Print"}
-                                      </>
-                                    )}
-                                  </Button>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      );
-                    })}
+                      .map((order) => renderOrderCard(order, group.tableNumber))}
                   </div>
                 )}
                 </div>
@@ -2609,6 +2760,181 @@ export default function OrdersPage({
           )
         }
       />
+
+      {/* Order Bell Dialog: Unseen / Unaccepted Orders + Recent Orders */}
+      <Dialog open={bellOpen} onOpenChange={setBellOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 font-serif text-lg">
+              <Bell size={18} className="text-[#8E6314]" />
+              <span>Order Alerts &amp; Recent Orders</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Review unseen arrivals and unaccepted table orders, or switch to recent orders.
+            </DialogDescription>
+          </DialogHeader>
+
+          {/* Modal Tabs */}
+          <div className="flex items-center justify-between gap-2 flex-wrap border-b border-border pb-2.5">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-0.5">
+              <button
+                type="button"
+                onClick={() => setBellTab("unseen")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  bellTab === "unseen"
+                    ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Unseen &amp; Unaccepted ({bellAttentionOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBellTab("recent")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  bellTab === "recent"
+                    ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Recent Orders ({bellRecentOrders.length})
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFilter("recent");
+                setBellOpen(false);
+              }}
+              className="h-8 text-xs font-semibold"
+            >
+              Open Full Recent Orders View
+            </Button>
+          </div>
+
+          {/* Orders List */}
+          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 py-1">
+            {(() => {
+              const list = bellTab === "unseen" ? bellAttentionOrders : bellRecentOrders;
+              const highlightSet = new Set(bellSessionHighlightIds);
+
+              if (list.length === 0) {
+                return (
+                  <div className="py-12 text-center space-y-2.5">
+                    <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 mx-auto flex items-center justify-center border border-emerald-200">
+                      <CheckCircle size={18} />
+                    </div>
+                    <p className="text-sm font-semibold text-foreground">
+                      {bellTab === "unseen"
+                        ? "No unseen or unaccepted orders"
+                        : "No recent orders found"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {bellTab === "unseen"
+                        ? "All new table orders have been seen and accepted."
+                        : "Orders will appear here as soon as guests place them."}
+                    </p>
+                    {bellTab === "unseen" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setBellTab("recent")}
+                        className="mt-1 text-xs font-semibold"
+                      >
+                        See Recent Orders
+                      </Button>
+                    )}
+                  </div>
+                );
+              }
+
+              return list.map((order) => {
+                const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending;
+                const orderTable = String(order.table_number || order.table_id || "1").trim();
+                const tableLabel = /^\d+$/.test(orderTable) ? `Table ${orderTable}` : orderTable;
+                const isNew = highlightSet.has(order.id);
+                const isPending = order.status === "pending";
+
+                return (
+                  <div
+                    key={order.id}
+                    className={`rounded-xl border p-3.5 space-y-2 ${
+                      isPending
+                        ? "bg-amber-50/50 border-amber-300/70"
+                        : "bg-card border-border"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold tabular-nums text-foreground">
+                          Order #{getOrderDisplayNumber(order)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]">
+                          {tableLabel}
+                        </span>
+                        {isNew && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-600 text-white">
+                            New
+                          </span>
+                        )}
+                        <span className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}>
+                          {cfg.icon} {cfg.label}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                        {formatOrderDate(order.created_at)} · {formatOrderTime(order.created_at)}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-foreground">
+                        {order.guest_name || order.customer_name || "Guest"}:
+                      </span>
+                      <span>
+                        {(order.order_items ?? [])
+                          .map((it) => `${it.quantity}× ${it.item_name}`)
+                          .join(", ") || "No items recorded"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
+                      <span className="text-sm font-bold tabular-nums text-foreground">
+                        {formatINR(order.total)}
+                        {Number(order.discount) > 0 && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-emerald-700">
+                            (-{formatINR(order.discount ?? 0)})
+                          </span>
+                        )}
+                      </span>
+
+                      <div className="flex items-center gap-2">
+                        {isPending && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={updatingOrderId === order.id}
+                            onClick={() => updateOrderStatus(order.id, "accepted")}
+                            className="h-7 px-3 text-xs font-semibold bg-[#8E6314] hover:bg-[#755110] text-white"
+                          >
+                            {updatingOrderId === order.id ? (
+                              <Loader2 size={12} className="animate-spin mr-1" />
+                            ) : null}
+                            Accept Order
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              });
+            })()}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

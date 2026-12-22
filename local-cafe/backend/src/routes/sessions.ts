@@ -1043,7 +1043,7 @@ router.post("/tables/:tableNumber/close-session", requirePermission("orders"), a
 
 /**
  * PATCH /api/sessions/:id/name
- * Admin edits a walk-in / custom active session display name (stored in table_number).
+ * Admin edits any active session display name / table assignment (stored in table_number).
  */
 router.patch("/sessions/:id/name", requirePermission("orders"), async (req: Request, res: Response) => {
   const sessionId = parseInt(String(req.params.id), 10);
@@ -1055,10 +1055,6 @@ router.patch("/sessions/:id/name", requirePermission("orders"), async (req: Requ
   }
   if (!newName || newName.length > 50) {
     res.status(400).json({ error: "Session name must be between 1 and 50 characters." });
-    return;
-  }
-  if (/^\d+$/.test(newName)) {
-    res.status(400).json({ error: "Walk-in session name cannot be a plain table number." });
     return;
   }
 
@@ -1082,11 +1078,6 @@ router.patch("/sessions/:id/name", requirePermission("orders"), async (req: Requ
       res.status(400).json({ error: "Only active sessions can be renamed." });
       return;
     }
-    if (/^\d+$/.test(String(session.table_number).trim())) {
-      await client.query("ROLLBACK");
-      res.status(400).json({ error: "Numbered table sessions cannot be renamed." });
-      return;
-    }
 
     const dupRes = await client.query(
       `SELECT id FROM table_sessions
@@ -1099,12 +1090,31 @@ router.patch("/sessions/:id/name", requirePermission("orders"), async (req: Requ
       return;
     }
 
+    let resolvedTableId: number | null = null;
+    if (/^\d+$/.test(newName)) {
+      const tableLookup = await client.query(
+        "SELECT id FROM restaurant_tables WHERE table_number = $1 LIMIT 1",
+        [parseInt(newName, 10)],
+      );
+      resolvedTableId = tableLookup.rows[0]?.id ?? null;
+    }
+
     await client.query("UPDATE table_sessions SET table_number = $1 WHERE id = $2", [newName, sessionId]);
-    await client.query("UPDATE orders SET table_number = $1 WHERE session_id = $2", [newName, sessionId]);
+    await client.query("UPDATE orders SET table_number = $1, table_id = $2 WHERE session_id = $3", [
+      newName,
+      resolvedTableId,
+      sessionId,
+    ]);
     await client.query(
-      `UPDATE print_jobs SET table_number = $1
-       WHERE session_id = $2 AND status IN ('PENDING', 'FAILED', 'UNCERTAIN')`,
+      `UPDATE invoice_records
+       SET table_number = $1, updated_at = NOW()
+       WHERE session_id = $2 AND is_superseded = FALSE AND payment_status = 'unpaid'`,
       [newName, sessionId],
+    );
+    await client.query(
+      `UPDATE print_jobs SET table_number = $1, table_id = $2
+       WHERE session_id = $3 AND status IN ('PENDING', 'FAILED', 'UNCERTAIN')`,
+      [newName, resolvedTableId, sessionId],
     );
 
     const membersRes = await client.query(

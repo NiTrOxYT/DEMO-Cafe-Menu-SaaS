@@ -11,6 +11,7 @@ import {
   removeOrderFromCache,
   applyPrintJobUpdateInCache,
   getOrderDisplayNumber,
+  isCashierRole,
   isLiveSessionOrder,
   updateOrderStatus as apiUpdateOrderStatus,
   deleteOrder as apiDeleteOrder,
@@ -24,6 +25,7 @@ import {
   getPrinterStatus,
   PrinterStatusResponse,
   ActiveTableSessionSummary,
+  AdminUserSession,
   Order,
 } from "@/lib/api";
 import {
@@ -190,14 +192,16 @@ function csvCell(value: unknown) {
   return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
-export default function OrdersPage({ isActive = true }: { isActive?: boolean } = {}) {
+export default function OrdersPage({
+  isActive = true,
+  currentUser,
+}: { isActive?: boolean; currentUser?: AdminUserSession | null } = {}) {
   const queryClient = useQueryClient();
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
-  const { data: meRes } = useGetMe({ query: { retry: false } });
-  const showTodaySell =
-    Boolean(meRes?.user) &&
-    (meRes?.user?.roleName || "").trim().toLowerCase() !== "cashier";
+  const { data: meFallback } = useGetMe({ query: { enabled: !currentUser } });
+  const resolvedUser = currentUser ?? meFallback?.user;
+  const hideTodaySell = !resolvedUser || isCashierRole(resolvedUser);
   const {
     data: orders = [],
     isLoading,
@@ -958,9 +962,9 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
       endDate = dateTo;
     }
 
-    const matches = orders.filter((order) => {
+    return orders.filter((order) => {
       if (filter === "active" && (!order.session_id || !activeSessionIds.has(order.session_id))) return false;
-      if (filter !== "active" && filter !== "all" && filter !== "recent" && order.status !== filter) return false;
+      if (filter !== "active" && filter !== "all" && order.status !== filter) return false;
 
       const orderDate = getIndiaDateKey(order.created_at);
       if (startDate && orderDate < startDate) return false;
@@ -986,13 +990,6 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
       }
       return true;
     });
-
-    if (filter === "recent") {
-      return [...matches].sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-      );
-    }
-    return matches;
   }, [orders, activeSessions, filter, dateRange, dateFrom, dateTo, tableFilter, paymentFilter, searchQuery]);
 
   const displayedOrders = useMemo(() => {
@@ -1070,15 +1067,11 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
       }
     }
 
-    const todaySell = showTodaySell
-      ? (() => {
-          const todayDateKey = getIndiaDateKey(new Date());
-          return calculateDaySellTotal(
-            orders as any[],
-            (o) => getIndiaDateKey(o.created_at || "") === todayDateKey,
-          );
-        })()
-      : 0;
+    const todayDateKey = getIndiaDateKey(new Date());
+    const todaySell = calculateDaySellTotal(
+      orders as any[],
+      (o) => getIndiaDateKey(o.created_at || "") === todayDateKey,
+    );
 
     return {
       counts,
@@ -1087,7 +1080,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
       servedReadyForBillCount,
       todaySell,
     };
-  }, [orders, activeSessions, showTodaySell]);
+  }, [orders, activeSessions]);
 
   if (isLoading) {
     return (
@@ -1104,273 +1097,6 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
     servedReadyForBillCount,
     todaySell,
   } = orderHeaderStats;
-
-  const renderOrderCard = (order: Order, fallbackTable: string, showTableBadge = false) => {
-    const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending;
-    const nextStep = NEXT_STATUS[order.status];
-    const orderTable = String(order.table_number || order.table_id || fallbackTable || "Walk-in").trim();
-    const displayTable = /^\d+$/.test(orderTable) ? `Table ${orderTable}` : orderTable;
-
-    return (
-      <div
-        key={order.id}
-        className={`rounded-xl border p-4 flex flex-col justify-between space-y-3 shadow-2xs transition-all relative overflow-hidden ${
-          order.status === "cancelled"
-            ? "bg-rose-50/30 border-rose-200/60 opacity-60"
-            : order.status === "served"
-            ? "bg-teal-50/20 border-teal-200"
-            : "bg-card border-border hover:border-[#ECD7A9]"
-        }`}
-      >
-        {/* Order Header */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <span className="text-[15px] font-extrabold tracking-tight tabular-nums text-foreground">
-                Order #{getOrderDisplayNumber(order)}
-              </span>
-              {showTableBadge && (
-                <span className="px-2 py-0.5 rounded-md bg-[#FAF3E6] text-[#7B4E35] border border-[#ECD7A9] text-[11px] font-bold">
-                  {displayTable}
-                </span>
-              )}
-              <span
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
-              >
-                {cfg.icon} {cfg.label}
-              </span>
-              {showTableBadge && order.is_paid && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
-                  Paid
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {order.status !== "cancelled" && !order.is_paid && !order.session_is_paid && (
-                <button
-                  type="button"
-                  onClick={() => setEditingOrder(order)}
-                  title="Edit order"
-                  className="text-muted-foreground/70 hover:text-[#8E6314] transition-colors p-1 rounded-md hover:bg-[#FAF3E6]"
-                >
-                  <Pencil size={13} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => deleteOrder(order.id)}
-                title="Delete order"
-                className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          </div>
-
-          {/* Guest identifier & submission time */}
-          <div className="flex items-center justify-between gap-2 text-xs text-[#5E544B] tabular-nums">
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
-                <Users size={11} />
-                {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
-              </span>
-              {order.customer_phone && (
-                <a
-                  href={`tel:${order.customer_phone}`}
-                  className="inline-flex items-center gap-1 font-mono font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 text-[11px]"
-                >
-                  {order.customer_phone}
-                </a>
-              )}
-              {order.pickup_time && (
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[11px]">
-                  <Clock size={10} />
-                  Pickup: {order.pickup_time}
-                </span>
-              )}
-            </div>
-            <span className="flex flex-col items-end leading-tight text-[10.5px] text-muted-foreground shrink-0">
-              <span>{formatOrderDate(order.created_at)}</span>
-              <span>{formatOrderTime(order.created_at)}</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Order Items */}
-        <div className="space-y-1.5 border-t border-border pt-2.5">
-          {order.order_items && order.order_items.length > 0 ? (
-            order.order_items.map((item) => (
-              <div
-                key={item.id}
-                className="flex justify-between items-baseline gap-2.5"
-              >
-                <div className="flex items-baseline gap-2 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#FAF3E6] border border-[#ECD7A9] text-[#7B4E35] font-extrabold text-[11.5px] tabular-nums shrink-0 leading-none">
-                    {item.quantity}×
-                  </span>
-                  <span className="text-foreground font-semibold text-[13.5px] sm:text-sm leading-snug">
-                    {item.item_name}
-                  </span>
-                </div>
-                <span className="text-[#5E544B] font-semibold text-xs sm:text-[13px] tabular-nums shrink-0">
-                  ₹{item.price * item.quantity}
-                </span>
-              </div>
-            ))
-          ) : (
-            <p className="text-xs text-muted-foreground italic">No items recorded</p>
-          )}
-        </div>
-
-        {order.notes && (
-          <p className="text-[11px] text-muted-foreground italic border-t border-border pt-1.5">
-            Note: {order.notes}
-          </p>
-        )}
-
-        {/* Order Footer with Individual Status Progression Button */}
-        <div className="flex items-center justify-between border-t border-border pt-2.5">
-          <div>
-            {Number(order.discount) > 0 ? (
-              <div>
-                <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground tabular-nums">
-                  <span>Subtotal: {formatINR(order.subtotal)}</span>
-                  <span className="text-emerald-600 font-semibold">
-                    ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
-                  </span>
-                </div>
-                <p className="text-base sm:text-[17px] font-extrabold tabular-nums text-foreground">
-                  {formatINR(order.total)}
-                </p>
-              </div>
-            ) : (
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Subtotal</p>
-                <p className="text-base sm:text-[17px] font-extrabold tabular-nums text-foreground">
-                  {formatINR(order.total)}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {nextStep && (
-            <Button
-              size="sm"
-              disabled={updatingOrderId === order.id}
-              onClick={() => updateOrderStatus(order.id, nextStep.next)}
-              className="text-xs font-semibold"
-            >
-              {updatingOrderId === order.id ? (
-                <Loader2 size={12} className="animate-spin mr-1" />
-              ) : null}
-              {nextStep.label}
-            </Button>
-          )}
-
-          {order.status === "served" && (
-            <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
-              <Utensils size={12} /> Served
-            </span>
-          )}
-
-          {order.status === "completed" && (
-            <span className="text-xs font-semibold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-full border border-stone-200">
-              ✓ Paid & Closed
-            </span>
-          )}
-        </div>
-
-        {/* Per-Order KOT Print / Reprint Action */}
-        {order.status !== "cancelled" && (order.order_items?.length ?? 0) > 0 && (() => {
-          const items = order.order_items ?? [];
-          const unprintedCount = items.filter((it) => !it.kot_id).length;
-          const hasPrinted = items.some((it) => Boolean(it.kot_id));
-          const kotPrintStatus =
-            order.kot_print_status ||
-            items.find((it) => it.kot_status)?.kot_status ||
-            (hasPrinted ? "PENDING" : null);
-
-          const statusLabel =
-            unprintedCount > 0
-              ? hasPrinted
-                ? `${unprintedCount} new item(s) unprinted`
-                : "KOT not printed"
-              : kotPrintStatus === "PRINTED"
-              ? "KOT Printed"
-              : kotPrintStatus === "FAILED"
-              ? `KOT Print Failed${order.kot_print_error ? `: ${order.kot_print_error}` : ""}`
-              : kotPrintStatus === "UNCERTAIN"
-              ? "Verify KOT physical print"
-              : kotPrintStatus === "PROCESSING"
-              ? "KOT Sending to printer..."
-              : "KOT Queued for printer...";
-
-          const statusToneClass =
-            unprintedCount === 0 && kotPrintStatus === "PRINTED"
-              ? "text-emerald-700 font-medium"
-              : unprintedCount === 0 && kotPrintStatus === "FAILED"
-              ? "text-rose-700 font-medium"
-              : unprintedCount === 0 && (kotPrintStatus === "PENDING" || kotPrintStatus === "PROCESSING" || kotPrintStatus === "UNCERTAIN")
-              ? "text-amber-700 font-medium"
-              : "text-muted-foreground";
-
-          return (
-            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
-              <span className={`text-[11px] truncate ${statusToneClass}`} title={statusLabel}>
-                {statusLabel}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {unprintedCount === 0 && kotPrintStatus === "FAILED" && order.kot_job_id && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={retryingJobId === order.kot_job_id}
-                    onClick={() => handleRetryKotJob(order.kot_job_id!, order.id)}
-                    className="h-7 px-2.5 text-[11px] font-semibold border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
-                  >
-                    {retryingJobId === order.kot_job_id ? (
-                      <Loader2 size={11} className="mr-1 animate-spin" />
-                    ) : (
-                      <RefreshCw size={11} className="mr-1" />
-                    )}
-                    Retry Print
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setPrintPreviewTarget({
-                      type: "KOT",
-                      orderId: order.id,
-                      tableNumber: orderTable,
-                    })
-                  }
-                  className={`h-7 px-2.5 text-[11px] font-semibold ${
-                    unprintedCount > 0
-                      ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
-                      : "border-stone-200 text-stone-700 hover:bg-stone-100"
-                  }`}
-                >
-                  {unprintedCount > 0 ? (
-                    <>
-                      <ChefHat size={12} className="mr-1" />
-                      {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
-                    </>
-                  ) : (
-                    <>
-                      <RotateCcw size={11} className="mr-1" />
-                      {kotPrintStatus === "PRINTED" ? "Reprint KOT" : "Preview / Print"}
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          );
-        })()}
-      </div>
-    );
-  };
 
   return (
     <div ref={ordersScopeRef} className="space-y-6">
@@ -1397,62 +1123,58 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
             New KOT / Bill
           </Button>
 
-          {showTodaySell && (
-            <>
-              {/* Printer Status Pill */}
-              <button
-                type="button"
-                onClick={() => setPrintHistoryModal({ open: true })}
-                title={printerStatus?.printer?.reason || "Click to open Print Queue & History"}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                  printerStatus?.serviceOnline && printerStatus?.printer?.online
-                    ? "bg-emerald-500/10 text-emerald-800 border-emerald-500/30 hover:bg-emerald-500/15"
-                    : "bg-rose-500/10 text-rose-800 border-rose-500/30 hover:bg-rose-500/15"
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    printerStatus?.serviceOnline && printerStatus?.printer?.online
-                      ? "bg-emerald-500"
-                      : "bg-rose-500 animate-pulse"
-                  }`}
-                />
-                <Printer size={13} />
-                <span>
-                  {printerStatus === null
-                    ? "Checking Printer..."
-                    : printerStatus.serviceOnline && printerStatus.printer.online
-                    ? `Printer Online`
-                    : `Printer Offline`}
-                </span>
-                {printerStatus && printerStatus.dbQueue.failedCount > 0 && (
-                  <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                    {printerStatus.dbQueue.failedCount} Failed
-                  </span>
-                )}
-              </button>
+          {/* Printer Status Pill */}
+          <button
+            type="button"
+            onClick={() => setPrintHistoryModal({ open: true })}
+            title={printerStatus?.printer?.reason || "Click to open Print Queue & History"}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+              printerStatus?.serviceOnline && printerStatus?.printer?.online
+                ? "bg-emerald-500/10 text-emerald-800 border-emerald-500/30 hover:bg-emerald-500/15"
+                : "bg-rose-500/10 text-rose-800 border-rose-500/30 hover:bg-rose-500/15"
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                printerStatus?.serviceOnline && printerStatus?.printer?.online
+                  ? "bg-emerald-500"
+                  : "bg-rose-500 animate-pulse"
+              }`}
+            />
+            <Printer size={13} />
+            <span>
+              {printerStatus === null
+                ? "Checking Printer..."
+                : printerStatus.serviceOnline && printerStatus.printer.online
+                ? `Printer Online`
+                : `Printer Offline`}
+            </span>
+            {printerStatus && printerStatus.dbQueue.failedCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                {printerStatus.dbQueue.failedCount} Failed
+              </span>
+            )}
+          </button>
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPrintHistoryModal({ open: true })}
-                className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
-              >
-                <History size={14} className="mr-2" />
-                Print History
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={exportFilteredOrders}
-                disabled={filteredOrders.length === 0}
-                className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
-              >
-                <Download size={14} className="mr-2" />
-                Export CSV ({filteredOrders.length})
-              </Button>
-            </>
-          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPrintHistoryModal({ open: true })}
+            className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
+          >
+            <History size={14} className="mr-2" />
+            Print History
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={exportFilteredOrders}
+            disabled={filteredOrders.length === 0}
+            className="active:scale-95 transition-all duration-150 hover:shadow-md hover:border-primary/50 hover:bg-primary/5"
+          >
+            <Download size={14} className="mr-2" />
+            Export CSV ({filteredOrders.length})
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -1470,7 +1192,11 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
       </div>
 
       {/* Dashboard Stats */}
-      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${showTodaySell ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+      <div
+        className={`grid grid-cols-2 gap-3 sm:gap-4 ${
+          hideTodaySell ? "md:grid-cols-3" : "md:grid-cols-4"
+        }`}
+      >
         <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
           <p className="text-xs font-medium text-[#5E544B]">Active Tables</p>
           <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-foreground">
@@ -1492,7 +1218,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
           </p>
         </div>
 
-        {showTodaySell && (
+        {!hideTodaySell && (
           <div className="orders-stat-card bg-card border border-border rounded-xl px-4 py-3.5">
             <p className="text-xs font-medium text-[#5E544B]">Today&apos;s Sell</p>
             <p className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight tabular-nums leading-none text-foreground">
@@ -1512,46 +1238,12 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
           (searchQuery.trim() ? 1 : 0);
 
         const activeStatusLabel =
-          filter === "active"
-            ? "Active Tables"
-            : filter === "recent"
-            ? "Recent Orders"
-            : filter.charAt(0).toUpperCase() + filter.slice(1);
+          filter === "active" ? "Active Tables" : filter.charAt(0).toUpperCase() + filter.slice(1);
 
         return (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
-                <div
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-0.5"
-                  role="group"
-                  aria-label="Orders view"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setFilter("active")}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      filter === "active"
-                        ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    Active Tables ({counts.active ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilter("recent")}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                      filter === "recent"
-                        ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Clock size={12} />
-                    <span>Recent Orders</span>
-                  </button>
-                </div>
-
                 <Button
                   type="button"
                   variant="outline"
@@ -1637,7 +1329,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                     Order Status
                   </p>
                   <div className="flex gap-2 flex-wrap">
-                    {["active", "recent", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
+                    {["active", "all", "pending", "accepted", "preparing", "ready", "served", "completed", "cancelled"].map(
                       (s) => (
                         <button
                           key={s}
@@ -1649,11 +1341,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                               : "bg-background text-muted-foreground border-border/80 hover:border-[#ECD7A9] hover:text-foreground"
                           }`}
                         >
-                          {s === "active"
-                            ? "Active Tables"
-                            : s === "recent"
-                            ? "Recent Orders"
-                            : s.charAt(0).toUpperCase() + s.slice(1)}
+                          {s === "active" ? "Active Tables" : s.charAt(0).toUpperCase() + s.slice(1)}
                           {counts[s] !== undefined ? (
                             <span className="ml-1 opacity-80">({counts[s]})</span>
                           ) : null}
@@ -1750,29 +1438,9 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
         );
       })()}
 
-      {/* Grouped Table List or Recent Orders Feed */}
+      {/* Grouped Table List */}
       <div className="space-y-6">
         {(() => {
-          if (filter === "recent") {
-            if (displayedOrders.length === 0) {
-              return (
-                <div className="text-center py-14 px-6 border border-dashed border-border/90 bg-card/70 rounded-xl space-y-2">
-                  <div className="w-11 h-11 rounded-full bg-muted/70 text-[#645A50] mx-auto flex items-center justify-center">
-                    <Clock size={20} />
-                  </div>
-                  <p className="font-semibold text-sm text-foreground">No recent orders found</p>
-                </div>
-              );
-            }
-            return (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
-                {displayedOrders.map((order) =>
-                  renderOrderCard(order, String(order.table_number || order.table_id || "Walk-in"), true),
-                )}
-              </div>
-            );
-          }
-
           const filteredGroups = visibleTableGroups;
 
           if (filteredGroups.length === 0) {
@@ -1826,7 +1494,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
             const trimmedTableNum = group.tableNumber.trim();
             const isNumericTable = /^\d+$/.test(trimmedTableNum);
             const sessionTitle = isNumericTable ? `Table ${trimmedTableNum}` : trimmedTableNum;
-            const canRenameSession = Boolean(activeSession) && !isNumericTable;
+            const canRenameSession = Boolean(activeSession);
             const isEditingThisName = Boolean(activeSession) && editingSessionId === activeSession!.id;
             const itemSourceOrders = validSessionOrders.length > 0 ? displayedOrders.filter((o) => o.status !== "cancelled") : displayedOrders;
             const compactItems = itemSourceOrders.flatMap((ord) => ord.order_items ?? []);
@@ -1987,11 +1655,11 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-sans text-[17px] font-bold tracking-[-0.015em] text-foreground truncate">
+                      <span className="font-sans text-[15px] font-bold tracking-[-0.01em] text-foreground truncate">
                         {sessionTitle}
                       </span>
                       {unservedCount > 0 ? (
-                        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
+                        <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
                           {unservedCount} active
                         </span>
                       ) : activeSession ? (
@@ -2004,19 +1672,19 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                             {autoCloseLabel === "Closing..." ? autoCloseLabel : `Closes in ${autoCloseLabel}`}
                           </span>
                         ) : (
-                          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-800 border border-teal-500/25">
+                          <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-800 border border-teal-500/25">
                             {validSessionOrders.length > 0 ? "Ready" : "Open"}
                           </span>
                         )
                       ) : (
-                        <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
+                        <span className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200">
                           {group.statusLabel || "Past"}
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="font-sans text-[17px] font-extrabold tabular-nums text-[#7B4E35]">
+                      <span className="font-sans text-[15px] font-bold tabular-nums text-foreground">
                         {formatINR(tableTotal)}
                       </span>
                       <ChevronDown
@@ -2028,7 +1696,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                   </div>
 
                   {!isExpanded && (
-                    <div className="border-t border-border/60 pt-2 space-y-1.5">
+                    <div className="border-t border-border/60 pt-2 space-y-1">
                       {compactItems.length === 0 ? (
                         <p className="text-xs text-muted-foreground italic">
                           No orders placed yet — tap for options
@@ -2038,15 +1706,15 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                           {visibleCompactItems.map((item) => (
                             <div
                               key={item.id}
-                              className="flex items-center justify-between gap-2 text-[13px] leading-snug"
+                              className="flex items-center justify-between gap-2 text-xs leading-snug"
                             >
-                              <span className="text-foreground font-medium truncate">
-                                <span className="font-extrabold text-[#7B4E35] tabular-nums mr-1.5">
+                              <span className="text-foreground/90 truncate">
+                                <span className="font-semibold text-[#8E6314] tabular-nums mr-1">
                                   {item.quantity}×
                                 </span>
                                 {item.item_name}
                               </span>
-                              <span className="text-xs text-[#5E544B] font-semibold tabular-nums shrink-0">
+                              <span className="text-[#5E544B] font-medium tabular-nums shrink-0">
                                 {formatINR(item.price * item.quantity)}
                               </span>
                             </div>
@@ -2086,7 +1754,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                                 setEditingSessionName("");
                               }
                             }}
-                            placeholder="Session name (e.g. Rahul)"
+                            placeholder="Session name (e.g. Rahul or 4)"
                             className="h-8 w-44 rounded-lg border border-[#D9BA78] bg-background px-2.5 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#B58428]/30"
                           />
                           <Button
@@ -2113,7 +1781,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                         </form>
                       ) : (
                         <div className="flex items-center gap-1.5">
-                          <span className="font-sans text-xl lg:text-[23px] font-extrabold tracking-[-0.02em] text-foreground">
+                          <span className="font-sans text-lg sm:text-xl font-bold tracking-[-0.015em] text-foreground">
                             {sessionTitle}
                           </span>
                           {canRenameSession && activeSession && (
@@ -2131,8 +1799,8 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                       )}
                       {activeSession ? (
                         <>
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
-                            <Users size={11} />
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
+                            <Users size={12} />
                             {activeSession.membersCount}/{activeSession.partySize} Guests
                           </span>
                           {activeSession.joinCode && (
@@ -2140,7 +1808,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                               PIN {activeSession.joinCode}
                             </span>
                           )}
-                          <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                          <span className="text-xs font-medium text-[#5E544B] tabular-nums">
                             Session #{activeSession.id}
                           </span>
                           {autoCloseLabel && (
@@ -2154,23 +1822,18 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                           )}
                         </>
                       ) : (
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
                           {group.statusLabel || "Past Session"} {group.sessionId ? `(#${group.sessionId})` : ""}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-baseline gap-2.5 tabular-nums">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                    <div className="flex items-center gap-2.5 text-xs text-[#5E544B] tabular-nums">
+                      <span>
                         {validSessionOrders.length} {validSessionOrders.length === 1 ? "order" : "orders"} placed
                       </span>
-                      <span className="text-muted-foreground/50" aria-hidden="true">·</span>
-                      <span className="inline-flex items-baseline gap-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          Total Bill
-                        </span>
-                        <span className="text-base lg:text-lg font-extrabold text-[#7B4E35]">
-                          {formatINR(tableTotal)}
-                        </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-foreground">
+                        Total Bill: {formatINR(tableTotal)}
                       </span>
                     </div>
                   </div>
@@ -2200,7 +1863,7 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                           maxLength={50}
                           autoFocus
                           onChange={(e) => setEditingSessionName(e.target.value)}
-                          placeholder="Session name (e.g. Rahul)"
+                          placeholder="Session name (e.g. Rahul or 4)"
                           className="h-8 flex-1 min-w-0 rounded-lg border border-[#D9BA78] bg-background px-2.5 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#B58428]/30"
                         />
                         <Button
@@ -2299,7 +1962,261 @@ export default function OrdersPage({ isActive = true }: { isActive?: boolean } =
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4 pt-0.5">
                     {[...displayedOrders]
                       .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-                      .map((order) => renderOrderCard(order, String(group.tableNumber), false))}
+                      .map((order) => {
+                      const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending;
+                      const nextStep = NEXT_STATUS[order.status];
+
+                      return (
+                        <div
+                          key={order.id}
+                          className={`rounded-xl border p-4 flex flex-col justify-between space-y-3 shadow-2xs transition-all relative overflow-hidden ${
+                            order.status === "cancelled"
+                              ? "bg-rose-50/30 border-rose-200/60 opacity-60"
+                              : order.status === "served"
+                              ? "bg-teal-50/20 border-teal-200"
+                              : "bg-card border-border hover:border-[#ECD7A9]"
+                          }`}
+                        >
+                          {/* Order Header */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-bold tracking-tight tabular-nums text-foreground">
+                                  Order #{getOrderDisplayNumber(order)}
+                                </span>
+                                <span
+                                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cfg.color}`}
+                                >
+                                  {cfg.icon} {cfg.label}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                {order.status !== "cancelled" && !order.is_paid && !order.session_is_paid && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingOrder(order)}
+                                    title="Edit order"
+                                    className="text-muted-foreground/70 hover:text-[#8E6314] transition-colors p-1 rounded-md hover:bg-[#FAF3E6]"
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => deleteOrder(order.id)}
+                                  title="Delete order"
+                                  className="text-muted-foreground/60 hover:text-destructive transition-colors p-1 rounded-md hover:bg-destructive/10"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Guest identifier & submission time */}
+                            <div className="flex items-center justify-between gap-2 text-xs text-[#5E544B] tabular-nums">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="inline-flex items-center gap-1 font-medium text-stone-700 bg-stone-100 px-2 py-0.5 rounded border border-stone-200 text-[11px]">
+                                  <Users size={11} />
+                                  {order.guest_name || (order.guest_member_id ? `Guest #${order.guest_member_id}` : order.customer_name || "Guest")}
+                                </span>
+                                {order.customer_phone && (
+                                  <a
+                                    href={`tel:${order.customer_phone}`}
+                                    className="inline-flex items-center gap-1 font-mono font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 text-[11px]"
+                                  >
+                                    {order.customer_phone}
+                                  </a>
+                                )}
+                                {order.pickup_time && (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-[11px]">
+                                    <Clock size={10} />
+                                    Pickup: {order.pickup_time}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="flex flex-col items-end leading-tight text-[11px] shrink-0">
+                                <span>{formatOrderDate(order.created_at)}</span>
+                                <span>{formatOrderTime(order.created_at)}</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Order Items */}
+                          <div className="space-y-1 border-t border-border pt-2 text-xs">
+                            {order.order_items && order.order_items.length > 0 ? (
+                              order.order_items.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex justify-between items-center text-muted-foreground"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="w-4 h-4 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-[9px]">
+                                      {item.quantity}
+                                    </span>
+                                    <span className="text-foreground font-medium text-xs">
+                                      {item.item_name}
+                                    </span>
+                                  </div>
+                                  <span className="text-foreground font-semibold text-xs">
+                                    ₹{item.price * item.quantity}
+                                  </span>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-xs text-muted-foreground italic">No items recorded</p>
+                            )}
+                          </div>
+
+                          {order.notes && (
+                            <p className="text-[11px] text-muted-foreground italic border-t border-border pt-1.5">
+                              Note: {order.notes}
+                            </p>
+                          )}
+
+                          {/* Order Footer with Individual Status Progression Button */}
+                          <div className="flex items-center justify-between border-t border-border pt-2">
+                            <div>
+                              {Number(order.discount) > 0 ? (
+                                <div>
+                                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                    <span>Subtotal: {formatINR(order.subtotal)}</span>
+                                    <span className="text-emerald-600 font-semibold">
+                                      ({order.promo_code ? `${order.promo_code}: ` : ""}-{formatINR(order.discount ?? 0)})
+                                    </span>
+                                  </div>
+                                  <p className="text-sm font-bold text-foreground">
+                                    {formatINR(order.total)}
+                                  </p>
+                                </div>
+                              ) : (
+                                <div>
+                                  <p className="text-xs text-muted-foreground">Subtotal</p>
+                                  <p className="text-sm font-bold text-foreground">
+                                    {formatINR(order.total)}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+
+                            {nextStep && (
+                              <Button
+                                size="sm"
+                                disabled={updatingOrderId === order.id}
+                                onClick={() => updateOrderStatus(order.id, nextStep.next)}
+                                className="text-xs font-semibold"
+                              >
+                                {updatingOrderId === order.id ? (
+                                  <Loader2 size={12} className="animate-spin mr-1" />
+                                ) : null}
+                                {nextStep.label}
+                              </Button>
+                            )}
+
+                            {order.status === "served" && (
+                              <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full border border-teal-200 flex items-center gap-1">
+                                <Utensils size={12} /> Served
+                              </span>
+                            )}
+
+                            {order.status === "completed" && (
+                              <span className="text-xs font-semibold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-full border border-stone-200">
+                                ✓ Paid & Closed
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Per-Order KOT Print / Reprint Action */}
+                          {order.status !== "cancelled" && (order.order_items?.length ?? 0) > 0 && (() => {
+                            const items = order.order_items ?? [];
+                            const unprintedCount = items.filter((it) => !it.kot_id).length;
+                            const hasPrinted = items.some((it) => Boolean(it.kot_id));
+                            const kotPrintStatus =
+                              order.kot_print_status ||
+                              items.find((it) => it.kot_status)?.kot_status ||
+                              (hasPrinted ? "PENDING" : null);
+                            const orderTable = String(order.table_number || order.table_id || group.tableNumber);
+
+                            const statusLabel =
+                              unprintedCount > 0
+                                ? hasPrinted
+                                  ? `${unprintedCount} new item(s) unprinted`
+                                  : "KOT not printed"
+                                : kotPrintStatus === "PRINTED"
+                                ? "KOT Printed"
+                                : kotPrintStatus === "FAILED"
+                                ? `KOT Print Failed${order.kot_print_error ? `: ${order.kot_print_error}` : ""}`
+                                : kotPrintStatus === "UNCERTAIN"
+                                ? "Verify KOT physical print"
+                                : kotPrintStatus === "PROCESSING"
+                                ? "KOT Sending to printer..."
+                                : "KOT Queued for printer...";
+
+                            const statusToneClass =
+                              unprintedCount === 0 && kotPrintStatus === "PRINTED"
+                                ? "text-emerald-700 font-medium"
+                                : unprintedCount === 0 && kotPrintStatus === "FAILED"
+                                ? "text-rose-700 font-medium"
+                                : unprintedCount === 0 && (kotPrintStatus === "PENDING" || kotPrintStatus === "PROCESSING" || kotPrintStatus === "UNCERTAIN")
+                                ? "text-amber-700 font-medium"
+                                : "text-muted-foreground";
+
+                            return (
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed border-border/70">
+                                <span className={`text-[11px] truncate ${statusToneClass}`} title={statusLabel}>
+                                  {statusLabel}
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {unprintedCount === 0 && kotPrintStatus === "FAILED" && order.kot_job_id && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={retryingJobId === order.kot_job_id}
+                                      onClick={() => handleRetryKotJob(order.kot_job_id!, order.id)}
+                                      className="h-7 px-2.5 text-[11px] font-semibold border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                                    >
+                                      {retryingJobId === order.kot_job_id ? (
+                                        <Loader2 size={11} className="mr-1 animate-spin" />
+                                      ) : (
+                                        <RefreshCw size={11} className="mr-1" />
+                                      )}
+                                      Retry Print
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      setPrintPreviewTarget({
+                                        type: "KOT",
+                                        orderId: order.id,
+                                        tableNumber: orderTable,
+                                      })
+                                    }
+                                    className={`h-7 px-2.5 text-[11px] font-semibold ${
+                                      unprintedCount > 0
+                                        ? "border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] hover:bg-[#f3e6cc]"
+                                        : "border-stone-200 text-stone-700 hover:bg-stone-100"
+                                    }`}
+                                  >
+                                    {unprintedCount > 0 ? (
+                                      <>
+                                        <ChefHat size={12} className="mr-1" />
+                                        {hasPrinted ? `Print KOT (+${unprintedCount})` : "Print KOT"}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <RotateCcw size={11} className="mr-1" />
+                                        {kotPrintStatus === "PRINTED" ? "Reprint KOT" : "Preview / Print"}
+                                      </>
+                                    )}
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 </div>

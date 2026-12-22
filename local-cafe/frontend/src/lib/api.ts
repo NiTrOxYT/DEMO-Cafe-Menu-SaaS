@@ -229,7 +229,7 @@ export interface ValidateOfferResponse {
   offer?: {
     id: number;
     title: string;
-    code: string;
+    code: string | null;
     couponOnly?: boolean;
     badge?: string;
     offerType: "discount" | "combo";
@@ -278,11 +278,6 @@ export function getCustomerAccessToken(): string | null {
   return null;
 }
 
-export function notifySoftwareUpdating(needsReload = false) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("cafe:software-updating", { detail: { needsReload } }));
-}
-
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
   const customerToken = getCustomerAccessToken();
@@ -298,9 +293,6 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   });
 
   if (!res.ok) {
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      notifySoftwareUpdating(false);
-    }
     const errorBody = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(errorBody.error || `Request failed with status ${res.status}`);
   }
@@ -367,6 +359,11 @@ export function hasUserPermission(
   if (required.length === 0) return true;
   const perms = user.permissions || [];
   return required.some((p) => perms.includes(p));
+}
+
+export function isCashierRole(user: AdminUserSession | null | undefined): boolean {
+  if (!user || user.isSystemAdmin) return false;
+  return /\bcashier\b/i.test(String(user.roleName || ""));
 }
 
 export async function getAdminMe(): Promise<{ user: AdminUserSession }> {
@@ -563,11 +560,11 @@ export async function getOffers(all = false): Promise<Offer[]> {
 }
 
 export async function validateOffer(
-  codeOrTarget: string | { code?: string; offerId?: number },
+  target: string | { code?: string; offerId?: number },
   subtotal: number,
-  items?: any[]
+  items?: any[],
 ): Promise<ValidateOfferResponse> {
-  const payload = typeof codeOrTarget === "string" ? { code: codeOrTarget } : codeOrTarget;
+  const payload = typeof target === "string" ? { code: target } : target;
   return request("/api/offers/validate", {
     method: "POST",
     body: JSON.stringify({ ...payload, subtotal, items }),
@@ -810,7 +807,7 @@ export async function getAnalytics(range = "all"): Promise<any> {
 }
 
 // ==========================================
-// EXPENSE MANAGEMENT
+// EXPENSES
 // ==========================================
 
 export const EXPENSE_CATEGORIES = [
@@ -829,64 +826,44 @@ export interface BusinessExpense {
   title: string;
   category: string;
   amount: number;
-  expenseDate: string; // YYYY-MM-DD (IST)
-  notes: string;
-  createdBy: string | null;
+  expenseDate: string;
+  notes?: string;
+  createdBy?: string | null;
   createdAt?: string;
 }
 
-export interface ExpensesResponse {
-  expenses: BusinessExpense[];
-  totalExpenses: number;
-}
-
-export const getExpensesQueryKey = (params?: {
-  startDate?: string;
-  endDate?: string;
-  category?: string;
-}) => ["admin", "expenses", params ?? {}] as const;
+export const getExpensesQueryKey = (params?: Record<string, unknown>) =>
+  ["admin", "expenses", params ?? {}] as const;
 
 export async function listExpenses(params?: {
   startDate?: string;
   endDate?: string;
   category?: string;
-}): Promise<ExpensesResponse> {
+}): Promise<{ expenses: BusinessExpense[]; totalExpenses: number }> {
   const qs = new URLSearchParams();
   if (params?.startDate) qs.set("startDate", params.startDate);
   if (params?.endDate) qs.set("endDate", params.endDate);
   if (params?.category && params.category !== "all") qs.set("category", params.category);
-  const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  return request<ExpensesResponse>(`/api/expenses${suffix}`);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/api/expenses${queryStr}`);
 }
 
 export async function createExpense(payload: {
   title: string;
   category: string;
   amount: number;
-  expenseDate: string;
+  expenseDate?: string;
   notes?: string;
 }): Promise<{ expense: BusinessExpense }> {
-  return request<{ expense: BusinessExpense }>("/api/expenses", {
+  return request("/api/expenses", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
 export async function deleteExpense(id: number): Promise<{ success: boolean; id: number }> {
-  return request<{ success: boolean; id: number }>(`/api/expenses/${id}`, {
+  return request(`/api/expenses/${id}`, {
     method: "DELETE",
-  });
-}
-
-export function useListExpenses(params?: {
-  startDate?: string;
-  endDate?: string;
-  category?: string;
-}) {
-  return useQuery({
-    queryKey: getExpensesQueryKey(params),
-    queryFn: () => listExpenses(params),
-    staleTime: 15_000,
   });
 }
 

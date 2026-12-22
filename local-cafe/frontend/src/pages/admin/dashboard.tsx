@@ -2,7 +2,7 @@ import React, { lazy, memo, Suspense, useEffect, useMemo, useState, useRef } fro
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { getOrderDisplayNumber, isLiveSessionOrder } from "@/lib/api";
+import { getOrderDisplayNumber, isCashierRole, isLiveSessionOrder } from "@/lib/api";
 import {
   calculateDaySellTotal,
   isCancelledOrder,
@@ -343,6 +343,7 @@ export default function AdminDashboard() {
     isError: meError,
   } = useGetMe({ query: q({ retry: false }) });
   const me = meResponse?.user;
+  const hideTodaySell = isCashierRole(me);
   const canViewSummary = hasUserPermission(me, "overview", "menu");
   const canViewOrders = hasUserPermission(me, "overview", "orders");
   const { data: orders = [], refetch: refetchOrders } = useListOrders({
@@ -835,11 +836,7 @@ export default function AdminDashboard() {
       label: "Analytics",
       icon: <BarChart3 size={16} />,
     },
-    {
-      tab: "expenses",
-      label: "Expense Management",
-      icon: <Wallet size={16} />,
-    },
+    { tab: "expenses", label: "Expense Management", icon: <Wallet size={16} /> },
     { tab: "qr", label: "QR Codes", icon: <QrCode size={16} /> },
     { tab: "printers", label: "Printers", icon: <Printer size={16} /> },
     { tab: "backups", label: "Backups & Restore", icon: <Archive size={16} /> },
@@ -944,16 +941,18 @@ export default function AdminDashboard() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                    revenueDelta >= 0
-                      ? "bg-emerald-500/15 text-emerald-700"
-                      : "bg-red-500/15 text-red-700"
-                  }`}
-                >
-                  {revenueDelta >= 0 ? "+" : ""}
-                  {Math.round(revenueDelta)}% vs yesterday
-                </span>
+                {!hideTodaySell && (
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-xs font-bold ${
+                      revenueDelta >= 0
+                        ? "bg-emerald-500/15 text-emerald-700"
+                        : "bg-red-500/15 text-red-700"
+                    }`}
+                  >
+                    {revenueDelta >= 0 ? "+" : ""}
+                    {Math.round(revenueDelta)}% vs yesterday
+                  </span>
+                )}
                 <Button variant="outline" size="sm" onClick={fetchOrders}>
                   <RefreshCw className="mr-2 h-4 w-4" />
                   Refresh
@@ -961,13 +960,19 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <OverviewMetricTile
-                icon={<BadgeIndianRupee className="h-5 w-5" />}
-                label="Today's Sell"
-                value={formatCurrency(todaySell)}
-                detail={`${todayOrders.length} orders today`}
-              />
+            <section
+              className={`grid gap-4 md:grid-cols-2 ${
+                hideTodaySell ? "xl:grid-cols-3" : "xl:grid-cols-4"
+              }`}
+            >
+              {!hideTodaySell && (
+                <OverviewMetricTile
+                  icon={<BadgeIndianRupee className="h-5 w-5" />}
+                  label="Today's Sell"
+                  value={formatCurrency(todaySell)}
+                  detail={`${todayOrders.length} orders today`}
+                />
+              )}
               <OverviewMetricTile
                 icon={<Clock3 className="h-5 w-5" />}
                 label="Pending orders"
@@ -1920,7 +1925,7 @@ export default function AdminDashboard() {
         {(resolvedTab === "orders" || visitedTabs.has("orders")) && (
           <div className={resolvedTab === "orders" ? "block" : "hidden"}>
             <Suspense fallback={<TabLoadingFallback />}>
-              <OrdersPage isActive={resolvedTab === "orders"} />
+              <OrdersPage isActive={resolvedTab === "orders"} currentUser={me} />
             </Suspense>
           </div>
         )}

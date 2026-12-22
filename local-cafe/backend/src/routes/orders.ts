@@ -17,7 +17,7 @@ import {
   broadcastOrderDeleted,
   broadcastSessionCreated,
 } from "../socket.js";
-import { validateOfferCode, validateOfferById } from "./offers.js";
+import { validateOfferCode, calculateBestEligibleOffer } from "./offers.js";
 import { deductOrderRawMaterials, reverseOrderRawMaterials } from "./rawMaterials.js";
 import { requireCustomerLocationOrAdmin } from "../lib/location.js";
 import { createRateLimiter } from "../lib/security.js";
@@ -790,11 +790,11 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
       (sum, item) => sum + Number(item.price) * Number(item.quantity),
       0,
     );
-    // Admin-created orders must never auto-apply offers
-    const appliedDiscount = 0;
-    const appliedOfferId: number | null = null;
-    const appliedPromoCode: string | null = null;
-    const calculatedTotal = Math.max(0, Math.round(calculatedSubtotal * 100) / 100);
+    const autoEval = await calculateBestEligibleOffer(calculatedSubtotal, verifiedItems);
+    const appliedDiscount = autoEval.bestOffer && autoEval.discountAmount > 0 ? autoEval.discountAmount : 0;
+    const appliedOfferId = autoEval.bestOffer?.id || null;
+    const appliedPromoCode = autoEval.bestOffer?.code || null;
+    const calculatedTotal = Math.max(0, Math.round((calculatedSubtotal - appliedDiscount) * 100) / 100);
 
     const statusToSet = initialStatus === "served" ? "served" : "accepted";
     const cleanedTableInput = String(rawTableNumber ?? "").trim() || "Walk-in";
@@ -1083,7 +1083,11 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
           res.status(403).json({ error: "This table session has finished and can no longer accept orders." });
           return;
         }
-        if (resolvedTableNumber && String(member.table_number) !== String(resolvedTableNumber)) {
+        if (
+          resolvedTableNumber &&
+          /^\d+$/.test(String(member.table_number).trim()) &&
+          String(member.table_number) !== String(resolvedTableNumber)
+        ) {
           res.status(403).json({
             error: "Your session belongs to a different table. Please switch to your own table before ordering.",
             code: "TABLE_MISMATCH",
@@ -1133,8 +1137,14 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     let appliedPromoCode: string | null = null;
     let appliedOfferId: number | null = null;
 
-    // Offers are never auto-applied: validate only what the guest explicitly selected (promoCode or offerId)
-    if (promoCode) {
+    // Automatically evaluate active, eligible offers and apply the best single discount
+    const autoEvaluation = await calculateBestEligibleOffer(calculatedSubtotal, items);
+    if (autoEvaluation.bestOffer && autoEvaluation.discountAmount > 0) {
+      appliedDiscount = autoEvaluation.discountAmount;
+      appliedOfferId = autoEvaluation.bestOffer.id;
+      appliedPromoCode = autoEvaluation.bestOffer.code || null;
+    } else if (promoCode) {
+      // Fallback for legacy promo-code requests
       const offerValidation = await validateOfferCode(promoCode, calculatedSubtotal, items);
       if (!offerValidation.valid) {
         res.status(400).json({ error: offerValidation.error || "Invalid promo code" });
@@ -1143,15 +1153,9 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       appliedDiscount = Number(offerValidation.discountAmount) || 0;
       appliedPromoCode = String(promoCode).trim().toUpperCase();
       appliedOfferId = offerValidation.offer?.id || null;
-    } else if (offerId) {
-      const offerValidation = await validateOfferById(Number(offerId), calculatedSubtotal, items);
-      if (!offerValidation.valid) {
-        res.status(400).json({ error: offerValidation.error || "Selected offer is not valid" });
-        return;
-      }
-      appliedDiscount = Number(offerValidation.discountAmount) || 0;
-      appliedPromoCode = offerValidation.offer?.code || null;
-      appliedOfferId = offerValidation.offer?.id || null;
+    } else if (discount) {
+      appliedDiscount = Math.min(calculatedSubtotal, Number(discount) || 0);
+      if (offerId) appliedOfferId = Number(offerId);
     }
 
     const calculatedTotal = Math.max(0, Math.round((calculatedSubtotal - appliedDiscount + Number(tax)) * 100) / 100);
@@ -1816,25 +1820,16 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
       (sum, item) => sum + Number(item.price) * Number(item.quantity),
       0,
     );
-    // Do not auto-apply new offers on order edit; only re-validate an offer already attached to the order
-    let appliedDiscount = 0;
-    let appliedOfferId: number | null = null;
-    let appliedPromoCode: string | null = null;
+    const autoEval = await calculateBestEligibleOffer(calculatedSubtotal, verifiedItems);
+    let appliedDiscount =
+      autoEval.bestOffer && autoEval.discountAmount > 0 ? autoEval.discountAmount : 0;
+    let appliedOfferId = autoEval.bestOffer?.id || null;
+    let appliedPromoCode = autoEval.bestOffer?.code || null;
 
-    if (existingOrder.promo_code) {
-      const reval = await validateOfferCode(existingOrder.promo_code, calculatedSubtotal, verifiedItems);
-      if (reval.valid && Number(reval.discountAmount) > 0) {
-        appliedDiscount = Number(reval.discountAmount) || 0;
-        appliedOfferId = reval.offer?.id || existingOrder.offer_id || null;
-        appliedPromoCode = existingOrder.promo_code;
-      }
-    } else if (existingOrder.offer_id) {
-      const reval = await validateOfferById(Number(existingOrder.offer_id), calculatedSubtotal, verifiedItems);
-      if (reval.valid && Number(reval.discountAmount) > 0) {
-        appliedDiscount = Number(reval.discountAmount) || 0;
-        appliedOfferId = reval.offer?.id || Number(existingOrder.offer_id);
-        appliedPromoCode = reval.offer?.code || null;
-      }
+    if (!appliedOfferId && existingOrder.promo_code && Number(existingOrder.discount || 0) > 0) {
+      appliedPromoCode = existingOrder.promo_code;
+      appliedOfferId = existingOrder.offer_id || null;
+      appliedDiscount = Math.min(calculatedSubtotal, Number(existingOrder.discount || 0));
     }
 
     const existingTax = Number(existingOrder.tax || 0);

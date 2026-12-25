@@ -853,7 +853,7 @@ export default function AdminDashboard() {
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="flex shrink-0 items-center gap-2">
               <img
-                src="/kusum-kunja-cafe-logo.png"
+                src="/kusum-kunja-cafe-logo.webp"
                 alt="Kusum Kunja Café logo"
                 className="w-9 h-9 rounded-full object-cover border border-[#ECD7A9] shadow-2xs"
               />

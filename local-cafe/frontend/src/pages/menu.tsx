@@ -31,6 +31,7 @@ import { OrderPlacedOverlay, PlacedOrderSummary } from "@/components/OrderPlaced
 import { QrOpeningLoader } from "@/components/QrOpeningLoader";
 import GooeyNav from "@/components/GooeyNav";
 import { SeasonalPendulumCard } from "@/components/ui/seasonal-pendulum-card";
+import { LiquidDrag, type LiquidDragItem } from "@/components/ui/liquid-drag";
 import { TextLoop } from "@/components/ui/text-loop";
 import GlareHover from "@/components/ui/glare-hover";
 
@@ -142,6 +143,45 @@ const FALLBACK_CATEGORY_IMAGES: Record<string, string> = {
   beverages:
     "https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=800&q=80",
 };
+
+const LIQUID_SARCASTIC_FOODS: LiquidDragItem[] = [
+  {
+    title: "CRISPY BITES™",
+    image: "/liquid-drag/chicken-bites.webp",
+    background: "#F4E1CC",
+    color: "#2D1810",
+    imageScale: 1.12,
+    alt: "Crispy golden fried chicken bites with dipping sauce",
+    tagline: "Definitely not sharing the last piece. Don't ask.",
+  },
+  {
+    title: "EMOTIONAL MOMOS™",
+    image: "/liquid-drag/momo.webp",
+    background: "#F2DFC9",
+    color: "#2D1B12",
+    imageScale: 1.16,
+    alt: "Plate of six steamed dumplings",
+    tagline: "Six steamed pillows pretending to be dinner.",
+  },
+  {
+    title: "NOODLE DRAMA™",
+    image: "/liquid-drag/noodles.webp",
+    background: "#DCE5D4",
+    color: "#1C2A19",
+    imageScale: 1.14,
+    alt: "Bowl of spicy masala noodles with chopsticks",
+    tagline: "Too spicy to rush. Too good to share.",
+  },
+  {
+    title: "WINGING IT™",
+    image: "/liquid-drag/chicken-wings.webp",
+    background: "#EED7D2",
+    color: "#2E1513",
+    imageScale: 1.14,
+    alt: "Spicy glazed chicken wings on a stoneware plate",
+    tagline: "Zero life plan. Maximum barbecue glaze.",
+  },
+];
 
 function formatINR(amount: number) {
   return `₹${Math.round(amount)}`;
@@ -775,7 +815,8 @@ export default function MenuPage() {
 
   const cachedLogoUrl = useMemo(() => {
     try {
-      return localStorage.getItem("local_cafe_logo_url") || "";
+      const saved = localStorage.getItem("local_cafe_logo_url") || "";
+      return saved === "/kusum-kunja-cafe-logo.png" ? "/kusum-kunja-cafe-logo.webp" : saved;
     } catch {
       return "";
     }
@@ -792,7 +833,7 @@ export default function MenuPage() {
   }, [settings]);
 
   const cafeLogoUrl =
-    settings?.logoUrl?.trim() || cachedLogoUrl || "/kusum-kunja-cafe-logo.png";
+    settings?.logoUrl?.trim() || cachedLogoUrl || "/kusum-kunja-cafe-logo.webp";
 
   const restaurantName =
     settings?.restaurantName ?? (cachedRestaurantName || "Kusum Kunja");
@@ -903,6 +944,7 @@ export default function MenuPage() {
   }, [searchOpen]);
   const [vegFilter, setVegFilter] = useState<"all" | "veg" | "nonveg">("all");
   const [showAllChefPicks, setShowAllChefPicks] = useState(false);
+  const [liquidFoodIndex, setLiquidFoodIndex] = useState(0);
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [itemReviews, setItemReviews] = useState<MenuItemReview[]>([]);
   const [myItemReview, setMyItemReview] = useState<MenuItemReview | null>(null);
@@ -2887,6 +2929,69 @@ export default function MenuPage() {
                       }}
                     />
 
+                    {/* 2b. Interactive LiquidDrag Cravings Card */}
+                    {(() => {
+                      const activeLiquidFood =
+                        LIQUID_SARCASTIC_FOODS[liquidFoodIndex] ?? LIQUID_SARCASTIC_FOODS[0];
+                      return (
+                        <section
+                          aria-label="Mood & Cravings Showcase"
+                          className="rounded-[20px] sm:rounded-[24px] border border-[#E5DDD1] overflow-hidden shadow-2xs bg-[#FFFDF9]"
+                        >
+                          <div className="w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-[19/10] min-h-[248px] max-h-[400px]">
+                            {!showOpeningLoader && (
+                              <LiquidDrag
+                                items={LIQUID_SARCASTIC_FOODS}
+                                initialIndex={0}
+                                duration={0.85}
+                                dragSensitivity={1}
+                                distortion={1}
+                                dispersion={1}
+                                shine={1}
+                                titleSize={0.92}
+                                imageSize={0.88}
+                                rotateImages={false}
+                                fontFamily="'Plus Jakarta Sans', 'Playfair Display', sans-serif"
+                                fontWeight={800}
+                                maxDpr={1.5}
+                                autoPlayMs={4200}
+                                paused={hasAnyOverlayOpen}
+                                draggable
+                                keyboard
+                                showArrows
+                                loop
+                                onIndexChange={setLiquidFoodIndex}
+                                ariaLabel="Sarcastic cafe cravings carousel"
+                              />
+                            )}
+                          </div>
+
+                          <div className="px-4 sm:px-6 py-3 border-t border-[#E5DDD1] flex items-center justify-between gap-3 bg-[#FFFDF9]">
+                            <p className="text-[12px] sm:text-[13px] font-medium text-[#29231F] leading-snug">
+                              {activeLiquidFood.tagline}
+                            </p>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#766B61] hidden xs:inline sm:inline">
+                                Swipe
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {LIQUID_SARCASTIC_FOODS.map((food, idx) => (
+                                  <span
+                                    key={food.title}
+                                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                                      idx === liquidFoodIndex
+                                        ? "w-5 bg-[#7B4E35]"
+                                        : "w-1.5 bg-[#29231F]/20"
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    })()}
+
                     {/* 3. Render Each Category Section With All Its Items */}
                     {sortedCategories.length > 0 ? (
                       sortedCategories.map((cat) => {
@@ -4311,7 +4416,7 @@ export default function MenuPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <img
-                      src="/kusum-kunja-cafe-logo.png"
+                      src="/kusum-kunja-cafe-logo.webp"
                       alt={restaurantName}
                       className="w-10 h-10 rounded-full object-cover shrink-0 bg-[#EFE7DA]"
                     />

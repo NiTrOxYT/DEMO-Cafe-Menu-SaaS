@@ -27,8 +27,9 @@
         }
       })();
     </script>
-    <link rel="icon" type="image/png" href="/kusum-kunja-cafe-logo.png" />
-    <link rel="apple-touch-icon" href="/kusum-kunja-cafe-logo.png" />
+    <link rel="icon" type="image/webp" href="/kusum-kunja-cafe-logo.webp" />
+    <link rel="preload" as="image" href="/kusum-kunja-cafe-logo.webp" type="image/webp" fetchpriority="high" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -38,26 +39,70 @@
     <script>
       (() => {
         let polling = false;
+        let pollTimer = null;
+
+        const isChunkOrModuleMessage = (msg) => {
+          const text = String(msg || "").toLowerCase();
+          return (
+            text.includes("dynamically imported module") ||
+            text.includes("importing a module script failed") ||
+            text.includes("chunkloaderror") ||
+            text.includes("loading chunk") ||
+            text.includes("failed to fetch dynamically imported module")
+          );
+        };
+
+        const canAutoReload = () => {
+          try {
+            const now = Date.now();
+            const last = Number(sessionStorage.getItem("cafe_last_update_reload") || "0");
+            if (now - last < 15000) return false;
+            sessionStorage.setItem("cafe_last_update_reload", String(now));
+            return true;
+          } catch {
+            return false;
+          }
+        };
+
+        const clearPendingPoll = () => {
+          if (pollTimer !== null) {
+            window.clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+          polling = false;
+        };
+
         const waitAndReload = () => {
           if (polling) return;
           polling = true;
           const poll = () => {
+            const root = document.getElementById("root");
+            if (root?.dataset.appMounted === "1") {
+              clearPendingPoll();
+              return;
+            }
             fetch("/api/health", { cache: "no-store" })
               .then((res) => {
                 if (res.ok) {
-                  window.location.reload();
+                  if (canAutoReload()) {
+                    window.location.reload();
+                  } else {
+                    clearPendingPoll();
+                  }
                 } else {
-                  window.setTimeout(poll, 2000);
+                  pollTimer = window.setTimeout(poll, 2000);
                 }
               })
-              .catch(() => window.setTimeout(poll, 2000));
+              .catch(() => {
+                pollTimer = window.setTimeout(poll, 2000);
+              });
           };
-          window.setTimeout(poll, 1500);
+          pollTimer = window.setTimeout(poll, 1500);
         };
 
         const showStartupError = (message) => {
           const root = document.getElementById("root");
-          if (!root || root.childElementCount) return;
+          if (!root || root.dataset.appMounted === "1" || root.childElementCount) return;
           root.dataset.startupError = message || "Updating software.";
           root.innerHTML =
             '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F8F5EF;color:#29231F;font-family:\'Plus Jakarta Sans\',system-ui,sans-serif">' +
@@ -69,8 +114,30 @@
             '<style>@keyframes cafeSpin{to{transform:rotate(360deg)}}</style>';
           waitAndReload();
         };
-        window.addEventListener("error", (event) => showStartupError(event.message), true);
-        window.addEventListener("unhandledrejection", (event) => showStartupError(event.reason?.message), true);
+
+        window.addEventListener(
+          "error",
+          (event) => {
+            const target = event.target;
+            if (target && target !== window) {
+              if (target instanceof HTMLScriptElement && /\/(assets|src)\//.test(target.src || "")) {
+                showStartupError("Failed to load application script");
+              }
+              return;
+            }
+            if (event instanceof ErrorEvent && (isChunkOrModuleMessage(event.message) || event.error)) {
+              showStartupError(event.message);
+            }
+          },
+          true
+        );
+
+        window.addEventListener("unhandledrejection", (event) => {
+          const msg = event.reason?.message || String(event.reason || "");
+          if (isChunkOrModuleMessage(msg)) {
+            showStartupError(msg);
+          }
+        });
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

@@ -65,6 +65,7 @@ export interface CategoryStat {
   name: string;
   revenue: number;
   ordersCount: number;
+  itemsCount?: number;
   percent: number;
 }
 
@@ -102,6 +103,7 @@ export interface TableStat {
 
 export interface ItemStat {
   name: string;
+  category?: string;
   quantity: number;
   revenue: number;
   orders: number;
@@ -137,6 +139,7 @@ export interface AnalyticsResult {
   hourlyDemand: ChartHourlyDemand[];
   revenueItems: ItemStat[];
   quantityItems: ItemStat[];
+  itemsByOrder?: ItemStat[];
   highValueOrders: Order[];
   customers: CustomerStats;
   categories: CategoryStat[];

@@ -12,7 +12,7 @@ interface QrOpeningLoaderProps {
   onComplete: () => void;
 }
 
-const DEFAULT_ADMIN_LOGO = "/kusum-kunja-cafe-logo.png";
+const DEFAULT_ADMIN_LOGO = "/kusum-kunja-cafe-logo.webp";
 
 /**
  * Single-stage Botanical Emerald launch choreography for Kusum Kunja:
@@ -60,6 +60,9 @@ export function QrOpeningLoader({
   const rightCurtainRef = useRef<HTMLDivElement>(null);
 
   const startedOpeningRef = useRef(false);
+  const activeTlRef = useRef<gsap.core.Timeline | null>(null);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   // Act 1: Animated splash directly on the #214734 screen.
   useGSAP(
@@ -94,46 +97,52 @@ export function QrOpeningLoader({
       gsap.set(rightCurtainRef.current, { xPercent: 0, force3D: true });
 
       const splashTl = gsap.timeline({
-        defaults: { force3D: true },
         onComplete: () => setSplashDone(true),
       });
 
       splashTl
         .to(
           logoWrapRef.current,
-          { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.25)" },
+          { scale: 1, opacity: 1, duration: 0.4, ease: "back.out(1.25)", force3D: true },
           0.02
         )
         .to(
           ringEl,
-          { strokeDashoffset: 0, duration: 0.72, ease: "power2.out" },
+          { strokeDashoffset: 0, duration: 0.72, ease: "power2.out", force3D: true },
           0.06
         )
         .fromTo(
           haloRef.current,
           { scale: 0.85, opacity: 0.48 },
-          { scale: 1.26, opacity: 0, duration: 0.68, ease: "power2.out" },
+          { scale: 1.26, opacity: 0, duration: 0.68, ease: "power2.out", force3D: true },
           0.1
         )
         .to(
           titleRef.current,
-          { yPercent: 0, opacity: 1, duration: 0.44, ease: "power3.out" },
+          { yPercent: 0, opacity: 1, duration: 0.44, ease: "power3.out", force3D: true },
           0.26
         )
         .to(
           ruleRef.current,
-          { scaleX: 1, duration: 0.34, ease: "power2.out" },
+          { scaleX: 1, duration: 0.34, ease: "power2.out", force3D: true },
           0.46
         )
         .to(
           subRef.current,
-          { y: 0, opacity: 1, duration: 0.32, ease: "power2.out" },
+          { y: 0, opacity: 1, duration: 0.32, ease: "power2.out", force3D: true },
           0.54
         )
-        .to({}, { duration: 0.25 });
+        .set(subRef.current, {}, "+=0.25");
     },
     { scope: scopeRef }
   );
+
+  useEffect(() => {
+    return () => {
+      activeTlRef.current?.kill();
+      activeTlRef.current = null;
+    };
+  }, []);
 
   // Act 2: Wait for fonts & layout settle behind the loader, then glide curtains open.
   useEffect(() => {
@@ -142,59 +151,32 @@ export function QrOpeningLoader({
     let cancelled = false;
     let raf1 = 0;
     let raf2 = 0;
-    let activeTl: gsap.core.Timeline | null = null;
-    const targetEl = revealTargetRef?.current ?? null;
 
     const launchSwipe = () => {
       if (cancelled || startedOpeningRef.current) return;
       startedOpeningRef.current = true;
 
       const root = scopeRef.current;
+      const done = () => onCompleteRef.current();
       if (!root || prefersReducedMotion()) {
         gsap.to(root, {
           opacity: 0,
           duration: 0.24,
           ease: "power2.out",
-          onComplete,
+          onComplete: done,
         });
         return;
       }
 
-      if (targetEl) {
-        gsap.set(targetEl, {
-          y: 16,
-          willChange: "transform",
-          force3D: true,
-        });
-      }
-
       const tl = gsap.timeline({
-        defaults: { force3D: true },
-        onComplete: () => {
-          if (targetEl) {
-            gsap.set(targetEl, { clearProps: "transform,willChange" });
-          }
-          onComplete();
-        },
+        onComplete: done,
       });
-      activeTl = tl;
-
-      if (targetEl) {
-        tl.to(
-          targetEl,
-          {
-            y: 0,
-            duration: 0.54,
-            ease: "power3.out",
-          },
-          0.04
-        );
-      }
+      activeTlRef.current = tl;
 
       tl.fromTo(
         darkHoodRef.current,
         { y: 12, opacity: 1 },
-        { y: -16, opacity: 0.95, duration: 0.22, ease: "power2.out" },
+        { y: -16, opacity: 0.95, duration: 0.22, ease: "power2.out", force3D: true },
         0
       );
 
@@ -205,6 +187,7 @@ export function QrOpeningLoader({
           scale: 1,
           duration: 0.26,
           ease: "back.out(1.2)",
+          force3D: true,
         },
         0.02
       );
@@ -216,6 +199,7 @@ export function QrOpeningLoader({
           opacity: 1,
           duration: 0.2,
           ease: "power2.out",
+          force3D: true,
         },
         0.02
       ).to(
@@ -224,6 +208,7 @@ export function QrOpeningLoader({
           y: 0,
           duration: 0.16,
           ease: "power2.inOut",
+          force3D: true,
         },
         0.22
       );
@@ -235,6 +220,7 @@ export function QrOpeningLoader({
           yPercent: -86,
           duration: 0.56,
           ease: "power3.inOut",
+          force3D: true,
         },
         0
       );
@@ -246,6 +232,7 @@ export function QrOpeningLoader({
           opacity: 0,
           duration: 0.2,
           ease: "power2.out",
+          force3D: true,
         },
         0.2
       );
@@ -258,6 +245,7 @@ export function QrOpeningLoader({
           scale: 0.94,
           duration: 0.18,
           ease: "power2.in",
+          force3D: true,
         },
         0.12
       );
@@ -268,6 +256,7 @@ export function QrOpeningLoader({
           xPercent: -102,
           duration: 0.42,
           ease: "expo.inOut",
+          force3D: true,
         },
         0.38
       );
@@ -278,6 +267,7 @@ export function QrOpeningLoader({
           xPercent: 102,
           duration: 0.42,
           ease: "expo.inOut",
+          force3D: true,
         },
         0.38
       );
@@ -300,12 +290,8 @@ export function QrOpeningLoader({
       cancelled = true;
       window.cancelAnimationFrame(raf1);
       window.cancelAnimationFrame(raf2);
-      if (targetEl) {
-        gsap.set(targetEl, { clearProps: "transform,willChange" });
-      }
-      activeTl?.kill();
     };
-  }, [splashDone, isGateReady, onComplete, revealTargetRef]);
+  }, [splashDone, isGateReady, revealTargetRef]);
 
   return (
     <div
@@ -317,6 +303,7 @@ export function QrOpeningLoader({
       style={
         {
           "--portal-w": "clamp(94px, 25vw, 124px)",
+          contain: "layout style paint",
         } as React.CSSProperties
       }
     >
@@ -450,8 +437,9 @@ export function QrOpeningLoader({
               <img
                 src={lockedLogo}
                 alt={`${lockedName} logo`}
-                decoding="sync"
+                decoding="async"
                 loading="eager"
+                fetchPriority="high"
                 onError={() => {
                   if (lockedLogo !== DEFAULT_ADMIN_LOGO) {
                     setLockedLogo(DEFAULT_ADMIN_LOGO);

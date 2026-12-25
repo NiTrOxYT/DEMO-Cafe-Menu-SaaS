@@ -7,12 +7,14 @@ import {
   isRevenueOrder,
 } from "./revenue";
 
-export function calculateCategoryStats(
-  orders: Order[],
+export interface CategoryLookup {
+  resolve: (item: { menu_item_id?: number | null; item_name?: string | null; name?: string | null; menu_items?: { name?: string | null } | null }) => string;
+}
+
+export function createCategoryLookup(
   categories: Category[],
-  menuItems: MenuItem[],
-  netRevenueMap: Map<number, number> = buildOrderNetRevenueMap(orders)
-): CategoryStat[] {
+  menuItems: MenuItem[]
+): CategoryLookup {
   const categoryMap: Record<number, string> = {};
   categories.forEach((cat) => {
     categoryMap[cat.id] = cat.name;
@@ -26,15 +28,37 @@ export function calculateCategoryStats(
     itemCategoryMap[item.name.trim().toLowerCase()] = catName;
   });
 
+  return {
+    resolve(item) {
+      const rawName = item.item_name || item.name || item.menu_items?.name || "";
+      const name = rawName.trim().toLowerCase();
+      const baseName = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+      return (
+        (item.menu_item_id ? itemCategoryById[Number(item.menu_item_id)] : undefined) ||
+        (name ? itemCategoryMap[name] : undefined) ||
+        (baseName ? itemCategoryMap[baseName] : undefined) ||
+        "Other"
+      );
+    },
+  };
+}
+
+export function calculateCategoryStats(
+  orders: Order[],
+  categories: Category[],
+  menuItems: MenuItem[],
+  netRevenueMap: Map<number, number> = buildOrderNetRevenueMap(orders),
+  lookup: CategoryLookup = createCategoryLookup(categories, menuItems)
+): CategoryStat[] {
   const categoryStats: Record<
     string,
-    { name: string; revenue: number; ordersCount: number }
+    { name: string; revenue: number; ordersCount: number; itemsCount: number }
   > = {};
 
   categories.forEach((cat) => {
-    categoryStats[cat.name] = { name: cat.name, revenue: 0, ordersCount: 0 };
+    categoryStats[cat.name] = { name: cat.name, revenue: 0, ordersCount: 0, itemsCount: 0 };
   });
-  categoryStats["Other"] = { name: "Other", revenue: 0, ordersCount: 0 };
+  categoryStats["Other"] = { name: "Other", revenue: 0, ordersCount: 0, itemsCount: 0 };
 
   orders.forEach((order) => {
     if (isCancelledOrder(order) || isClosedUnpaidOrder(order)) return;
@@ -53,17 +77,14 @@ export function calculateCategoryStats(
       const name = rawName.trim().toLowerCase();
       if (!name && !item.menu_item_id) return;
 
-      const baseName = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
-      const catName =
-        (item.menu_item_id ? itemCategoryById[Number(item.menu_item_id)] : undefined) ||
-        itemCategoryMap[name] ||
-        (baseName ? itemCategoryMap[baseName] : undefined) ||
-        "Other";
+      const catName = lookup.resolve(item);
+      const qty = Number(item.quantity ?? 1);
 
       if (!categoryStats[catName]) {
-        categoryStats[catName] = { name: catName, revenue: 0, ordersCount: 0 };
+        categoryStats[catName] = { name: catName, revenue: 0, ordersCount: 0, itemsCount: 0 };
       }
 
+      categoryStats[catName].itemsCount += qty;
       if (isPaid) {
         categoryStats[catName].revenue += lineTotals[idx] * netScale;
       }

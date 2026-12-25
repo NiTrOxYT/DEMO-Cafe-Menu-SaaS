@@ -137,6 +137,7 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
     return formatDateKey(makeIndiaDate(year, month, day - 6, false));
   });
   const [customTo, setCustomTo] = useState<string>(() => formatDateKey(new Date()));
+  const [selectedItemCategory, setSelectedItemCategory] = useState<string>("");
 
   useEffect(() => {
     loadData(false);
@@ -230,6 +231,30 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
       ),
     [expenses, range, customFrom, customTo],
   );
+
+  const categoriesByOrderCount = useMemo(() => {
+    if (!report) return [];
+    return [...report.categories].sort(
+      (a, b) =>
+        b.ordersCount - a.ordersCount ||
+        (b.itemsCount ?? 0) - (a.itemsCount ?? 0) ||
+        b.revenue - a.revenue
+    );
+  }, [report]);
+
+  const activeItemCategory = useMemo(() => {
+    if (selectedItemCategory === "ALL") return "ALL";
+    if (selectedItemCategory && categoriesByOrderCount.some((c) => c.name === selectedItemCategory)) {
+      return selectedItemCategory;
+    }
+    return categoriesByOrderCount[0]?.name || "ALL";
+  }, [selectedItemCategory, categoriesByOrderCount]);
+
+  const rankedItemsInCategory = useMemo(() => {
+    const all = report?.itemsByOrder ?? [];
+    if (activeItemCategory === "ALL") return all;
+    return all.filter((item) => (item.category || "Other") === activeItemCategory);
+  }, [report, activeItemCategory]);
 
   if (isLoading && !report) {
     return (
@@ -842,6 +867,88 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
             </Panel>
           </section>
 
+          <Panel
+            title="Item order count by category"
+            subtitle="Select a category first, then view its items ranked by order count."
+          >
+            {categoriesByOrderCount.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No category order data in this range.</p>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  {categoriesByOrderCount.map((cat, idx) => {
+                    const isSelected = activeItemCategory === cat.name;
+                    return (
+                      <button
+                        key={cat.name}
+                        type="button"
+                        onClick={() => setSelectedItemCategory(cat.name)}
+                        className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all ${
+                          isSelected
+                            ? "border-[#8E6314] bg-[#FAF3E6] text-foreground shadow-2xs"
+                            : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                            isSelected
+                              ? "bg-[#8E6314] text-white"
+                              : "bg-background border border-border text-muted-foreground"
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span className="font-semibold text-foreground">{cat.name}</span>
+                        <span className="rounded-full bg-background/90 border border-border/60 px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#8E6314]">
+                          {cat.ordersCount} {cat.ordersCount === 1 ? "order" : "orders"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItemCategory("ALL")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                      activeItemCategory === "ALL"
+                        ? "border-[#8E6314] bg-[#FAF3E6] text-[#8E6314] shadow-2xs"
+                        : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                    }`}
+                  >
+                    All categories ({(analytics.itemsByOrder ?? []).length})
+                  </button>
+                </div>
+
+                {rankedItemsInCategory.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-2">
+                    No item orders recorded for {activeItemCategory} in this range.
+                  </p>
+                ) : (
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {rankedItemsInCategory.map((item, index) => {
+                      const maxOrders = rankedItemsInCategory[0]?.orders || 1;
+                      const detailParts = [
+                        ...(activeItemCategory === "ALL" && item.category ? [item.category] : []),
+                        `${item.quantity} qty`,
+                        formatCurrency(item.revenue),
+                      ];
+                      return (
+                        <RankRow
+                          key={`${item.category || "Other"}-${item.name}`}
+                          rank={index + 1}
+                          name={item.name}
+                          value={`${item.orders} ${item.orders === 1 ? "order" : "orders"}`}
+                          detail={detailParts.join(" · ")}
+                          percent={(item.orders / maxOrders) * 100}
+                          compact
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </Panel>
+
           <section className="grid gap-4 lg:grid-cols-2">
             <Panel
               title="Menu winners by revenue"
@@ -877,7 +984,7 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
                       rank={index + 1}
                       name={item.name}
                       value={`${item.quantity} sold`}
-                      detail={formatCurrency(item.revenue)}
+                      detail={`${item.orders} ${item.orders === 1 ? "order" : "orders"} · ${formatCurrency(item.revenue)}`}
                       percent={(item.quantity / max) * 100}
                     />
                   );

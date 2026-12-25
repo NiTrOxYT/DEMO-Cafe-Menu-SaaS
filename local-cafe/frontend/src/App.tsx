@@ -49,11 +49,53 @@ function isUpdateOrChunkError(error: Error | null): boolean {
     msg.includes("chunkloaderror") ||
     msg.includes("loading chunk") ||
     msg.includes("preload") ||
-    msg.includes("updating our software") ||
-    msg.includes("status 502") ||
-    msg.includes("status 503") ||
-    msg.includes("status 504")
+    msg.includes("updating our software")
   );
+}
+
+function hasRecentlyReloadedBuild(targetBuild?: string | null): boolean {
+  const now = Date.now();
+  try {
+    const lastSession = Number(sessionStorage.getItem("cafe_last_update_reload") || "0");
+    if (now - lastSession < 15000) return true;
+    if (targetBuild && sessionStorage.getItem("cafe_reloaded_build") === targetBuild) {
+      return true;
+    }
+  } catch {}
+  try {
+    const raw = localStorage.getItem("cafe_reloaded_build_meta");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { build?: string; at?: number };
+      if (parsed?.at && now - parsed.at < 15000) return true;
+      if (targetBuild && parsed?.build === targetBuild && parsed?.at && now - parsed.at < 180000) {
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
+function tryGuardedReload(targetBuild?: string | null): boolean {
+  if (hasRecentlyReloadedBuild(targetBuild)) return false;
+  const now = Date.now();
+  try {
+    sessionStorage.setItem("cafe_last_update_reload", String(now));
+    if (targetBuild) {
+      sessionStorage.setItem("cafe_reloaded_build", targetBuild);
+    }
+  } catch {}
+  try {
+    localStorage.setItem(
+      "cafe_reloaded_build_meta",
+      JSON.stringify({ build: targetBuild || null, at: now })
+    );
+  } catch {}
+  try {
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function UpdatingSoftwareScreen({ errorDetail }: { errorDetail?: string }) {
@@ -95,8 +137,13 @@ class AppErrorBoundary extends Component<
       const pollAndReload = () => {
         fetch("/api/health", { cache: "no-store" })
           .then((res) => {
-            if (res.ok) window.location.reload();
-            else window.setTimeout(pollAndReload, 1800);
+            if (res.ok) {
+              if (!tryGuardedReload()) {
+                this.setState({ error: null });
+              }
+            } else {
+              window.setTimeout(pollAndReload, 1800);
+            }
           })
           .catch(() => window.setTimeout(pollAndReload, 1800));
       };
@@ -140,10 +187,14 @@ function SoftwareUpdatingGuard() {
   const [updating, setUpdating] = useState(false);
   const needsReloadRef = useRef(false);
   const pollingRef = useRef(false);
+  const targetBuildRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const startPolling = (mustReload: boolean) => {
+    const mountedAt = Date.now();
+
+    const startPolling = (mustReload: boolean, targetBuild?: string | null) => {
       if (mustReload) needsReloadRef.current = true;
+      if (targetBuild) targetBuildRef.current = targetBuild;
       setUpdating(true);
       if (pollingRef.current) return;
       pollingRef.current = true;
@@ -160,19 +211,11 @@ function SoftwareUpdatingGuard() {
             const finish = () => {
               pollingRef.current = false;
               if (needsReloadRef.current) {
-                try {
-                  const last = Number(sessionStorage.getItem("cafe_last_update_reload") || "0");
-                  if (Date.now() - last > 8000) {
-                    sessionStorage.setItem("cafe_last_update_reload", String(Date.now()));
-                    window.location.reload();
-                    return;
-                  }
-                } catch {
-                  window.location.reload();
-                  return;
-                }
+                const reloaded = tryGuardedReload(targetBuildRef.current);
+                if (reloaded) return;
               }
               needsReloadRef.current = false;
+              targetBuildRef.current = null;
               setUpdating(false);
               void qc.invalidateQueries();
             };
@@ -188,7 +231,8 @@ function SoftwareUpdatingGuard() {
       window.setTimeout(poll, 900);
     };
 
-    const checkForNewFrontendBuild = async () => {
+    const checkForNewFrontendBuild = async (force = false) => {
+      if (!force && Date.now() - mountedAt < 5000) return;
       const currentMarker = getCurrentBuildMarker();
       if (!currentMarker) return;
       try {
@@ -202,14 +246,18 @@ function SoftwareUpdatingGuard() {
         const html = await res.text();
         if (currentMarker.startsWith("build:")) {
           const metaMatch = html.match(/<meta\s+name=["']app-build["']\s+content=["']([^"']+)["']/i);
-          if (metaMatch?.[1] && `build:${metaMatch[1]}` !== currentMarker) {
-            startPolling(true);
+          const remoteBuild = metaMatch?.[1] ? `build:${metaMatch[1]}` : null;
+          if (remoteBuild && remoteBuild !== currentMarker) {
+            if (hasRecentlyReloadedBuild(remoteBuild)) return;
+            startPolling(true, remoteBuild);
           }
           return;
         }
         const scriptMatch = html.match(/src=["'](\/assets\/index-[^"']+\.js)["']/);
-        if (scriptMatch?.[1] && `script:${scriptMatch[1]}` !== currentMarker) {
-          startPolling(true);
+        const remoteScript = scriptMatch?.[1] ? `script:${scriptMatch[1]}` : null;
+        if (remoteScript && remoteScript !== currentMarker) {
+          if (hasRecentlyReloadedBuild(remoteScript)) return;
+          startPolling(true, remoteScript);
         }
       } catch {
         // Ignore transient offline hiccups on passive checks
@@ -218,7 +266,8 @@ function SoftwareUpdatingGuard() {
 
     const onPreloadError = (event: Event) => {
       event.preventDefault();
-      startPolling(true);
+      // Only reload if a newer build is actually live; ignore transient mobile network hiccups on background prewarms
+      void checkForNewFrontendBuild(true);
     };
 
     const onCustomUpdating = (event: Event) => {
@@ -232,8 +281,15 @@ function SoftwareUpdatingGuard() {
       }
     };
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void checkForNewFrontendBuild(true);
+      }
+    };
+
     window.addEventListener("vite:preloadError", onPreloadError);
     window.addEventListener("cafe:software-updating", onCustomUpdating);
+    window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibilityChange);
     const unsubSocket = onSocketConnect(() => {
       void checkForNewFrontendBuild();
@@ -247,6 +303,7 @@ function SoftwareUpdatingGuard() {
     return () => {
       window.removeEventListener("vite:preloadError", onPreloadError);
       window.removeEventListener("cafe:software-updating", onCustomUpdating);
+      window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubSocket();
       window.clearInterval(intervalId);

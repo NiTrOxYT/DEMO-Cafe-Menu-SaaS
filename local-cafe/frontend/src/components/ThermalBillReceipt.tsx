@@ -1,7 +1,7 @@
 import { BillPreviewResponse } from "@/lib/api";
 
 function resolveLogoSrc(logoUrl?: string | null) {
-  if (!logoUrl) return "/kusum-kunja-cafe-logo.png";
+  if (!logoUrl) return "/kusum-kunja-cafe-logo.webp";
   if (logoUrl.startsWith("/objects/")) return `/api/storage${logoUrl}`;
   return logoUrl;
 }

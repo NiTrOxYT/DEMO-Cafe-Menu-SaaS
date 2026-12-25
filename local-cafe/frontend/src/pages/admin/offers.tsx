@@ -31,12 +31,27 @@ import {
   ShoppingBag,
   ExternalLink,
   Info,
+  Check,
+  ChevronsUpDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import {
   Dialog,
   DialogContent,
@@ -842,21 +857,12 @@ export default function OffersPage() {
                         >
                           <div className="flex-1">
                             {menuItems.length > 0 ? (
-                              <Select
-                                value={item.menuItemId ? String(item.menuItemId) : ""}
-                                onValueChange={(val) => handleComboItemChange(idx, Number(val))}
-                              >
-                                <SelectTrigger className="h-8 text-xs">
-                                  <SelectValue placeholder="Select item..." />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {menuItems.map((m) => (
-                                    <SelectItem key={m.id} value={String(m.id)}>
-                                      {m.name} (₹{m.price})
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <ComboMenuItemPicker
+                                menuItems={menuItems}
+                                value={item.menuItemId}
+                                fallbackName={item.name}
+                                onSelect={(menuItemId) => handleComboItemChange(idx, menuItemId)}
+                              />
                             ) : (
                               <Input
                                 value={item.name}
@@ -1080,6 +1086,83 @@ export default function OffersPage() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function ComboMenuItemPicker({
+  menuItems,
+  value,
+  fallbackName,
+  onSelect,
+}: {
+  menuItems: MenuItem[];
+  value?: number;
+  fallbackName?: string;
+  onSelect: (menuItemId: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = value ? menuItems.find((m) => m.id === value) : undefined;
+  const label = selected
+    ? `${selected.name} (₹${selected.price})`
+    : fallbackName || "Select item...";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen} modal>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          className="h-8 w-full justify-between px-2.5 text-xs font-normal"
+        >
+          <span className="truncate text-left">{label}</span>
+          <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        avoidCollisions
+        collisionPadding={16}
+        className="z-[70] w-[var(--radix-popover-trigger-width)] min-w-[260px] max-w-[calc(100vw-2rem)] p-0"
+      >
+        <Command>
+          <CommandInput placeholder="Search menu items..." className="h-9 text-xs" />
+          <CommandList className="max-h-[240px] overflow-y-auto overscroll-contain">
+            <CommandEmpty className="py-4 text-xs text-muted-foreground">
+              No matching menu item found.
+            </CommandEmpty>
+            <CommandGroup>
+              {menuItems.map((m) => {
+                const isSelected = m.id === value;
+                return (
+                  <CommandItem
+                    key={m.id}
+                    value={`${m.name} ${m.categoryName || ""} ${m.id}`}
+                    onSelect={() => {
+                      onSelect(m.id);
+                      setOpen(false);
+                    }}
+                    className="text-xs py-2 cursor-pointer"
+                  >
+                    <Check
+                      className={`mr-1.5 h-3.5 w-3.5 shrink-0 ${
+                        isSelected ? "opacity-100 text-amber-700" : "opacity-0"
+                      }`}
+                    />
+                    <span className="flex-1 truncate">{m.name}</span>
+                    <span className="ml-2 shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">
+                      ₹{m.price}
+                    </span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
 

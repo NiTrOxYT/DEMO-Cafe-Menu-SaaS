@@ -12,7 +12,7 @@ import {
   isRevenueOrder,
 } from "./revenue";
 import { calculateCustomerStats } from "./customers";
-import { calculateCategoryStats } from "./categories";
+import { calculateCategoryStats, createCategoryLookup } from "./categories";
 import { generateDayTrend, generateHourlyDemand } from "./charts";
 import { validateAnalytics } from "./validation";
 
@@ -85,10 +85,11 @@ export function calculateAnalytics(
       : 0;
 
   // 5. Avg Items & Rates
+  const categoryLookup = createCategoryLookup(categories, menuItems);
   let totalItemsCount = 0;
   const itemStats: Record<
     string,
-    { name: string; quantity: number; revenue: number; orders: number }
+    { name: string; category: string; quantity: number; revenue: number; orders: number }
   > = {};
   const tableStats: Record<
     string,
@@ -149,6 +150,7 @@ export function calculateAnalytics(
 
       itemStats[name] = itemStats[name] || {
         name,
+        category: categoryLookup.resolve(item),
         quantity: 0,
         revenue: 0,
         orders: 0,
@@ -172,8 +174,12 @@ export function calculateAnalytics(
     : 0;
 
   // 6. Winners, Tables & Demand
-  const revenueItems = Object.values(itemStats).sort((a, b) => b.revenue - a.revenue);
-  const quantityItems = Object.values(itemStats).sort((a, b) => b.quantity - a.quantity);
+  const allItemStats = Object.values(itemStats);
+  const revenueItems = [...allItemStats].sort((a, b) => b.revenue - a.revenue);
+  const quantityItems = [...allItemStats].sort((a, b) => b.quantity - a.quantity);
+  const itemsByOrder = [...allItemStats].sort(
+    (a, b) => b.orders - a.orders || b.quantity - a.quantity || b.revenue - a.revenue
+  );
   const topTables = Object.values(tableStats)
     .sort((a, b) => b.revenue - a.revenue)
     .slice(0, 5);
@@ -197,7 +203,13 @@ export function calculateAnalytics(
   const customers = calculateCustomerStats(scopedOrders);
 
   // 8. Category & Payment Mode Metrics
-  const categoryStats = calculateCategoryStats(scopedOrders, categories, menuItems, netRevenueMap);
+  const categoryStats = calculateCategoryStats(
+    scopedOrders,
+    categories,
+    menuItems,
+    netRevenueMap,
+    categoryLookup
+  );
   const paymentModes = calculatePaymentModes(scopedOrders, netRevenueMap);
 
   const result: AnalyticsResult = {
@@ -223,6 +235,7 @@ export function calculateAnalytics(
     hourlyDemand: hourlyDemandRaw.filter((h, idx) => idx >= 9 || h.orders > 0),
     revenueItems: revenueItems.slice(0, 8),
     quantityItems: quantityItems.slice(0, 8),
+    itemsByOrder,
     highValueOrders,
     customers,
     categories: categoryStats,

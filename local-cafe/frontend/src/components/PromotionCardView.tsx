@@ -3,7 +3,7 @@ import { ArrowLeft, ExternalLink, Globe, Hand, RotateCw, Sparkles } from "lucide
 import type { SocialLinkItem } from "@/lib/api";
 import Lanyard from "./Lanyard";
 
-const FALLBACK_LOGO_URL = "/kusum-kunja-cafe-logo.png";
+const FALLBACK_LOGO_URL = "/kusum-kunja-cafe-logo.webp";
 
 interface PromotionCardTextures {
   frontImage: string;

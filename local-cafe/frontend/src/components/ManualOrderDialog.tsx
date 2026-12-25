@@ -26,6 +26,7 @@ import {
   ChefHat,
   Loader2,
   Minus,
+  Package,
   Plus,
   Receipt,
   Search,
@@ -276,7 +277,28 @@ export function ManualOrderDialog({
     setCart((prev) => prev.filter((c) => c.key !== key));
   }
 
+  function toggleItemPack(key: string) {
+    setCart((prev) =>
+      prev.map((c) =>
+        c.key === key
+          ? { ...c, specialInstructions: c.specialInstructions === "PACK" ? undefined : "PACK" }
+          : c,
+      ),
+    );
+  }
+
+  function setAllItemsPack(packAll: boolean) {
+    setCart((prev) =>
+      prev.map((c) => ({ ...c, specialInstructions: packAll ? "PACK" : undefined })),
+    );
+  }
+
   const cartItemCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  const packedLineCount = useMemo(
+    () => cart.filter((c) => c.specialInstructions === "PACK").length,
+    [cart],
+  );
+  const allItemsPacked = cart.length > 0 && packedLineCount === cart.length;
   const subtotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
   const existingSessionTotal = effectiveSession?.totalAmount ?? 0;
   const combinedSubtotal = existingSessionTotal + subtotal;
@@ -284,14 +306,35 @@ export function ManualOrderDialog({
   const payablePreview = Math.max(0, combinedSubtotal - extraDiscount);
 
   function buildOrderPayloadItems() {
+    const hasAnyPack = packedLineCount > 0;
     return cart.map((c) => ({
       menuItemId: c.menuItemId,
       name: c.sizeLabel ? `${c.name} (${c.sizeLabel})` : c.name,
       quantity: c.quantity,
       price: c.price,
       variations: c.sizeLabel ? [c.sizeLabel] : undefined,
-      specialInstructions: c.specialInstructions || undefined,
+      specialInstructions: hasAnyPack
+        ? c.specialInstructions === "PACK"
+          ? "PACK"
+          : "DINE-IN"
+        : c.specialInstructions || undefined,
     }));
+  }
+
+  function buildOrderNotesWithPack() {
+    const trimmed = orderNotes.trim();
+    if (packedLineCount === 0) return trimmed || undefined;
+    const summary =
+      packedLineCount === cart.length
+        ? "Pack: Whole order"
+        : `Pack: ${cart
+            .filter((c) => c.specialInstructions === "PACK")
+            .map((c) => `${c.sizeLabel ? `${c.name} (${c.sizeLabel})` : c.name} x${c.quantity}`)
+            .join(", ")} | Dine-in: ${cart
+            .filter((c) => c.specialInstructions !== "PACK")
+            .map((c) => `${c.sizeLabel ? `${c.name} (${c.sizeLabel})` : c.name} x${c.quantity}`)
+            .join(", ")}`;
+    return trimmed ? `${trimmed} • ${summary}` : summary;
   }
 
   async function handleSubmitOrder(printKot: boolean) {
@@ -303,7 +346,7 @@ export function ManualOrderDialog({
         sessionId: effectiveSession?.id,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
-        notes: orderNotes.trim() || undefined,
+        notes: buildOrderNotesWithPack(),
         enqueueKot: printKot,
         initialStatus: "accepted",
         items: buildOrderPayloadItems(),
@@ -362,7 +405,7 @@ export function ManualOrderDialog({
         sessionId: effectiveSession.id,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
-        notes: orderNotes.trim() || undefined,
+        notes: buildOrderNotesWithPack(),
         enqueueKot: false,
         initialStatus: "served",
         items: buildOrderPayloadItems(),
@@ -425,7 +468,7 @@ export function ManualOrderDialog({
         sessionId: effectiveSession?.id,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
-        notes: orderNotes.trim() || undefined,
+        notes: buildOrderNotesWithPack(),
         enqueueKot: alsoPrintKotWithBill,
         initialStatus: "served",
         items: buildOrderPayloadItems(),
@@ -878,13 +921,28 @@ export function ManualOrderDialog({
                 </span>
               </div>
               {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCart([])}
-                  className="text-[11px] text-rose-600 hover:underline font-medium"
-                >
-                  Clear
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setAllItemsPack(!allItemsPacked)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide transition-colors ${
+                      allItemsPacked
+                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                        : "bg-background text-muted-foreground border-border hover:text-foreground"
+                    }`}
+                    title="Mark all items to Pack or clear Pack selection"
+                  >
+                    <Package size={10} />
+                    {allItemsPacked ? "All Packed" : "Pack All"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCart([])}
+                    className="text-[11px] text-rose-600 hover:underline font-medium"
+                  >
+                    Clear
+                  </button>
+                </div>
               )}
             </div>
 
@@ -915,6 +973,23 @@ export function ManualOrderDialog({
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleItemPack(entry.key)}
+                        className={`h-7 px-2 rounded-md border text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 transition-colors shrink-0 ${
+                          entry.specialInstructions === "PACK"
+                            ? "bg-amber-100 text-amber-800 border-amber-300"
+                            : "bg-background text-muted-foreground border-border hover:bg-muted/60"
+                        }`}
+                        title={
+                          entry.specialInstructions === "PACK"
+                            ? "Marked to Pack (click for Dine-in)"
+                            : "Mark this item to Pack"
+                        }
+                      >
+                        <Package size={11} />
+                        {entry.specialInstructions === "PACK" ? "Pack" : "Dine"}
+                      </button>
                       <Button
                         type="button"
                         variant="outline"

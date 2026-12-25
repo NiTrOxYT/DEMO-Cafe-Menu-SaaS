@@ -1220,6 +1220,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
                   'item_name', oi.item_name,
                   'quantity', oi.quantity,
                   'price', oi.price,
+                  'special_instructions', oi.special_instructions,
                   'created_at', oi.created_at
                 )
               ) FILTER (WHERE oi.id IS NOT NULL),
@@ -1447,6 +1448,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
                 'item_name', oi.item_name,
                 'quantity', oi.quantity,
                 'price', oi.price,
+                'special_instructions', oi.special_instructions,
                 'created_at', oi.created_at
               )
             ) FILTER (WHERE oi.id IS NOT NULL),

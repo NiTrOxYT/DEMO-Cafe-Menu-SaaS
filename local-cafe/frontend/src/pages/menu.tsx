@@ -65,6 +65,7 @@ import {
   Leaf,
   Star,
   ShoppingBag,
+  Package,
   Heart,
   ArrowLeft,
   ArrowRight,
@@ -662,17 +663,28 @@ interface PendingCheckout {
   createdAt: number;
 }
 
+function getCartItemPackKey(item: { id: number | string; sizeLabel?: string | null }): string {
+  return `${item.id}-${item.sizeLabel || "base"}`;
+}
+
 function computeCheckoutSignature(
   tableNumber: string | number | undefined,
   items: any[],
   notes: string,
   offerId?: number | null,
   promoCode?: string | null,
-  pickup?: { name: string; phone: string; time: string }
+  pickup?: { name: string; phone: string; time: string },
+  packSelections?: Record<string, boolean>,
 ): string {
   const sortedItems = [...items]
-    .map((i) => ({ id: i.id, qty: i.quantity, price: Number(i.price) }))
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .map((i) => ({
+      id: i.id,
+      size: i.sizeLabel || "",
+      qty: i.quantity,
+      price: Number(i.price),
+      pack: packSelections ? Boolean(packSelections[getCartItemPackKey(i)]) : false,
+    }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.size.localeCompare(b.size)));
   return JSON.stringify({
     table: String(tableNumber || "1"),
     items: sortedItems,
@@ -1102,6 +1114,9 @@ export default function MenuPage() {
   const [selectedPartySize, setSelectedPartySize] = useState<number>(2);
   const [isJoiningSession, setIsJoiningSession] = useState<boolean>(false);
   const [orderNotes, setOrderNotes] = useState<string>("");
+  const [packOrderRequested, setPackOrderRequested] = useState<boolean>(false);
+  const [showPackConfirmModal, setShowPackConfirmModal] = useState<boolean>(false);
+  const [packSelectedKeys, setPackSelectedKeys] = useState<Record<string, boolean>>({});
   const [isPlacingOrder, setIsPlacingOrder] = useState<boolean>(false);
   const isSubmittingOrderRef = useRef<boolean>(false);
   const pendingCheckoutRef = useRef<PendingCheckout | null>(null);
@@ -1574,7 +1589,10 @@ export default function MenuPage() {
     }
   };
 
-  const handlePlaceOrder = async () => {
+  const handlePlaceOrder = async (options?: {
+    skipPackPrompt?: boolean;
+    packMap?: Record<string, boolean>;
+  }) => {
     if (!isPickupMode && (!hasTable || !tableNumber)) {
       setShowNoTableModal(true);
       return;
@@ -1607,12 +1625,47 @@ export default function MenuPage() {
       } catch { }
     }
 
+    if (cart.items.length === 0 || isSubmittingOrderRef.current) return;
+
+    // When "Pack the order" is checked, prompt guest to confirm which items to pack vs dine-in
+    if (!options?.skipPackPrompt && !isPickupMode && packOrderRequested) {
+      const initialSelections: Record<string, boolean> = {};
+      for (const item of cart.items) {
+        initialSelections[getCartItemPackKey(item)] = true;
+      }
+      setPackSelectedKeys(initialSelections);
+      setCartOpen(false);
+      setShowPackConfirmModal(true);
+      return;
+    }
+
     // Synchronous submit lock blocks accidental double-taps immediately
-    if (isSubmittingOrderRef.current || cart.items.length === 0) return;
     isSubmittingOrderRef.current = true;
     setIsPlacingOrder(true);
 
     const checkoutKey = isPickupMode ? "pickup" : tableNumber;
+    const activePackMap = !isPickupMode && packOrderRequested ? (options?.packMap ?? packSelectedKeys) : undefined;
+    const packedCount = activePackMap
+      ? cart.items.filter((item) => Boolean(activePackMap[getCartItemPackKey(item)])).length
+      : 0;
+    const hasPackedItems = packedCount > 0;
+
+    let finalOrderNotes = orderNotes.trim();
+    if (hasPackedItems && activePackMap) {
+      const packSummary =
+        packedCount === cart.items.length
+          ? "Pack: Whole order"
+          : (() => {
+              const packedLabels = cart.items
+                .filter((item) => Boolean(activePackMap[getCartItemPackKey(item)]))
+                .map((item) => `${item.sizeLabel ? `${item.name} (${item.sizeLabel})` : item.name} x${item.quantity}`);
+              const dineInLabels = cart.items
+                .filter((item) => !activePackMap[getCartItemPackKey(item)])
+                .map((item) => `${item.sizeLabel ? `${item.name} (${item.sizeLabel})` : item.name} x${item.quantity}`);
+              return `Pack: ${packedLabels.join(", ")} | Dine-in: ${dineInLabels.join(", ")}`;
+            })();
+      finalOrderNotes = finalOrderNotes ? `${finalOrderNotes} • ${packSummary}` : packSummary;
+    }
 
     try {
       const guestToken = "";
@@ -1623,12 +1676,13 @@ export default function MenuPage() {
       const currentSignature = computeCheckoutSignature(
         isPickupMode ? "Pickup" : tableNumber,
         cart.items,
-        orderNotes,
+        finalOrderNotes,
         appliedOffer?.id,
         activePromoCode,
         isPickupMode
           ? { name: trimmedPickupName, phone: trimmedPickupPhone, time: trimmedPickupTime }
-          : undefined
+          : undefined,
+        hasPackedItems ? activePackMap : undefined,
       );
 
       // Check if there is an unresolved pending checkout for the exact same payload
@@ -1668,13 +1722,17 @@ export default function MenuPage() {
           orderType: "dine_in" as const,
           tableId: Number(tableNumber || 1),
         }),
-        items: cart.items.map((item) => ({
-          menuItemId: item.id,
-          name: item.sizeLabel ? `${item.name} (${item.sizeLabel})` : item.name,
-          quantity: item.quantity,
-          price: item.price,
-        })),
-        notes: orderNotes.trim() || undefined,
+        items: cart.items.map((item) => {
+          const isPacked = hasPackedItems && activePackMap ? Boolean(activePackMap[getCartItemPackKey(item)]) : false;
+          return {
+            menuItemId: item.id,
+            name: item.sizeLabel ? `${item.name} (${item.sizeLabel})` : item.name,
+            quantity: item.quantity,
+            price: item.price,
+            ...(hasPackedItems ? { specialInstructions: isPacked ? "PACK" : "DINE-IN" } : {}),
+          };
+        }),
+        notes: finalOrderNotes || undefined,
         subtotal: cart.total,
         discount: appliedOffer?.discountAmount || 0,
         promoCode: activePromoCode,
@@ -1713,6 +1771,9 @@ export default function MenuPage() {
       setOfferActionError(null);
       setCartOpen(false);
       setOrderNotes("");
+      setPackOrderRequested(false);
+      setShowPackConfirmModal(false);
+      setPackSelectedKeys({});
       if (isPickupMode) {
         setPickupTime("");
         setPickupCustomClock("");
@@ -2077,6 +2138,7 @@ export default function MenuPage() {
     searchOpen ||
     selectedItem ||
     cartOpen ||
+    showPackConfirmModal ||
     placedOrderSummary ||
     showOffers ||
     showPromotion ||
@@ -3551,6 +3613,26 @@ export default function MenuPage() {
                 {/* Sticky Drawer Footer with Place Order Button */}
                 {cart.items.length > 0 && (
                   <div className="flex-shrink-0 bg-[#FFFDF9] border-t border-[#E5DDD1] px-5 sm:px-6 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
+                    {!isPickupMode && (
+                      <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1] cursor-pointer select-none hover:border-[#7B4E35]/50 transition-colors">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={packOrderRequested}
+                            onChange={(e) => setPackOrderRequested(e.target.checked)}
+                            className="w-4 h-4 rounded accent-[#7B4E35] cursor-pointer shrink-0"
+                          />
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Package size={15} className="text-[#7B4E35] shrink-0" />
+                            <span className="text-xs font-bold text-[#29231F]">Pack the order</span>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-medium text-[#766B61] shrink-0">
+                          {packOrderRequested ? "Select items next" : "Takeaway / Partial"}
+                        </span>
+                      </label>
+                    )}
+
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between items-center text-[#766B61]">
                         <span>Subtotal</span>
@@ -3573,7 +3655,7 @@ export default function MenuPage() {
                     <button
                       type="button"
                       disabled={isPlacingOrder || cart.items.length === 0}
-                      onClick={handlePlaceOrder}
+                      onClick={() => handlePlaceOrder()}
                       className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                     >
                       {isPlacingOrder ? (
@@ -3594,6 +3676,168 @@ export default function MenuPage() {
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Confirm Items to Pack Modal */}
+          {showPackConfirmModal && cart.items.length > 0 && (
+            <div
+              className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#191410]/60 overscroll-contain touch-none"
+              onClick={() => {
+                if (!isPlacingOrder) {
+                  setShowPackConfirmModal(false);
+                  setCartOpen(true);
+                }
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="pack-confirm-title"
+                className="cafe-modal-enter w-full sm:max-w-md max-h-[85dvh] flex flex-col bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl border border-[#E5DDD1] shadow-2xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-4 border-b border-[#E5DDD1] flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Package size={17} className="text-[#7B4E35]" />
+                      <h3 id="pack-confirm-title" className="font-serif text-lg font-bold text-[#29231F]">
+                        Please confirm the items you want to pack
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#766B61] mt-1">
+                      Selected items will be packed. Unselected items will be served as dine-in.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isPlacingOrder}
+                    onClick={() => {
+                      setShowPackConfirmModal(false);
+                      setCartOpen(true);
+                    }}
+                    className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#29231F] hover:bg-[#EFE7DA] shrink-0"
+                    aria-label="Close pack confirmation"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {(() => {
+                  const packedItemCount = cart.items.filter((it) => Boolean(packSelectedKeys[getCartItemPackKey(it)])).length;
+                  const dineInItemCount = cart.items.length - packedItemCount;
+                  return (
+                    <div className="px-5 py-2 bg-[#F8F5EF] border-b border-[#E5DDD1] flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[#766B61]">
+                        {packedItemCount} Pack • {dineInItemCount} Dine-in
+                      </span>
+                      {cart.items.length > 1 && (
+                        <div className="flex items-center gap-3 font-semibold text-[#7B4E35]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: Record<string, boolean> = {};
+                              for (const it of cart.items) next[getCartItemPackKey(it)] = true;
+                              setPackSelectedKeys(next);
+                            }}
+                            className="hover:underline cursor-pointer"
+                          >
+                            Pack all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPackSelectedKeys({})}
+                            className="text-[#766B61] hover:underline cursor-pointer"
+                          >
+                            All dine-in
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 py-3 space-y-2">
+                  {cart.items.map((item) => {
+                    const key = getCartItemPackKey(item);
+                    const isPacked = Boolean(packSelectedKeys[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          setPackSelectedKeys((prev) => ({
+                            ...prev,
+                            [key]: !prev[key],
+                          }))
+                        }
+                        className={`w-full flex items-center gap-3 p-2.5 rounded-2xl border text-left transition-colors cursor-pointer ${
+                          isPacked
+                            ? "bg-[#FDF6EE] border-[#7B4E35]/50"
+                            : "bg-[#F8F5EF] border-[#E5DDD1]"
+                        }`}
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            isPacked
+                              ? "bg-[#7B4E35] border-[#7B4E35] text-white"
+                              : "bg-white border-[#C8BEB0] text-transparent"
+                          }`}
+                        >
+                          <Check size={13} strokeWidth={3} />
+                        </span>
+                        <img
+                          src={getImageSrc(item.imageUrl, item.name)}
+                          alt={item.name}
+                          className="w-10 h-10 rounded-xl object-cover bg-[#EFE7DA] shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-serif font-bold text-xs sm:text-sm text-[#29231F] truncate">
+                            {item.name}
+                            {item.sizeLabel ? ` (${item.sizeLabel})` : ""}
+                          </p>
+                          <p className="text-[11px] font-semibold text-[#766B61]">
+                            Qty: {item.quantity}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide shrink-0 ${
+                            isPacked
+                              ? "bg-[#7B4E35]/15 text-[#7B4E35]"
+                              : "bg-[#EFF5EE] text-[#1E4B2C]"
+                          }`}
+                        >
+                          {isPacked ? "Pack" : "Dine-in"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-4 sm:p-5 border-t border-[#E5DDD1] bg-[#FFFDF9] flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isPlacingOrder}
+                    onClick={() => {
+                      setShowPackConfirmModal(false);
+                      setCartOpen(true);
+                    }}
+                    className="px-4 py-3 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] text-xs font-bold text-[#29231F] hover:bg-[#EFE7DA] disabled:opacity-50 cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPlacingOrder}
+                    onClick={() => handlePlaceOrder({ skipPackPrompt: true, packMap: packSelectedKeys })}
+                    className="flex-1 py-3 px-4 rounded-full bg-[#7B4E35] text-white font-bold text-xs sm:text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                  >
+                    {isPlacingOrder
+                      ? "Sending to Kitchen..."
+                      : `Confirm & Place Order • ${formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}`}
+                  </button>
+                </div>
               </div>
             </div>
           )}

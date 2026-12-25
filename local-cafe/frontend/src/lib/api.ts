@@ -529,7 +529,7 @@ export async function createOrder(
     customerName?: string;
     customerPhone?: string;
     pickupTime?: string;
-    items: Array<{ menuItemId?: number; name: string; quantity: number; price: number }>;
+    items: Array<{ menuItemId?: number; name: string; quantity: number; price: number; specialInstructions?: string }>;
     notes?: string;
     subtotal?: number;
     discount?: number;

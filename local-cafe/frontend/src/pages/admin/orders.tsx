@@ -263,6 +263,37 @@ export default function OrdersPage({
   const bellOpenRef = useRef(false);
   bellOpenRef.current = bellOpen;
   const baselineMaxOrderIdRef = useRef<number | null>(null);
+  const [servedHintItemIds, setServedHintItemIds] = useState<Record<number, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const saved = localStorage.getItem("admin_orders_served_item_hints");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleItemServedHint = useCallback((itemId: number) => {
+    setServedHintItemIds((prev) => {
+      const next = { ...prev };
+      if (next[itemId]) {
+        delete next[itemId];
+      } else {
+        next[itemId] = true;
+      }
+      try {
+        const keys = Object.keys(next);
+        if (keys.length > 500) {
+          for (const k of keys.slice(0, keys.length - 500)) {
+            delete next[Number(k)];
+          }
+        }
+        localStorage.setItem("admin_orders_served_item_hints", JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   const { toast } = useToast();
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
@@ -1649,24 +1680,68 @@ export default function OrdersPage({
                 {/* Order Items */}
                 <div className="space-y-1 border-t border-border pt-2 text-xs">
                   {order.order_items && order.order_items.length > 0 ? (
-                    order.order_items.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex justify-between items-center text-muted-foreground"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-4 h-4 rounded-full bg-primary/10 text-primary font-bold flex items-center justify-center text-[9px]">
-                            {item.quantity}
+                    order.order_items.map((item) => {
+                      const isMarkedServed = Boolean(servedHintItemIds[item.id]);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleItemServedHint(item.id)}
+                          aria-pressed={isMarkedServed}
+                          title={
+                            isMarkedServed
+                              ? "Marked as served — click to reset"
+                              : "Click item to mark green (served)"
+                          }
+                          className={`w-full flex justify-between items-center text-left rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors cursor-pointer select-none ${
+                            isMarkedServed
+                              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80"
+                              : "text-muted-foreground hover:bg-muted/60"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0 pr-2">
+                            <span
+                              className={`w-4 h-4 rounded-full font-bold flex items-center justify-center text-[9px] shrink-0 transition-colors ${
+                                isMarkedServed
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-primary/10 text-primary"
+                              }`}
+                            >
+                              {item.quantity}
+                            </span>
+                            <span
+                              className={`text-xs transition-colors ${
+                                isMarkedServed
+                                  ? "text-emerald-700 font-semibold"
+                                  : "text-foreground font-medium"
+                              }`}
+                            >
+                              {item.item_name}
+                            </span>
+                            {item.special_instructions === "PACK" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold uppercase tracking-wide">
+                                Pack
+                              </span>
+                            ) : item.special_instructions === "DINE-IN" ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold uppercase tracking-wide">
+                                Dine-in
+                              </span>
+                            ) : item.special_instructions ? (
+                              <span className="text-[10px] text-muted-foreground italic">
+                                ({item.special_instructions})
+                              </span>
+                            ) : null}
+                          </div>
+                          <span
+                            className={`font-semibold text-xs shrink-0 ${
+                              isMarkedServed ? "text-emerald-700" : "text-foreground"
+                            }`}
+                          >
+                            ₹{item.price * item.quantity}
                           </span>
-                          <span className="text-foreground font-medium text-xs">
-                            {item.item_name}
-                          </span>
-                        </div>
-                        <span className="text-foreground font-semibold text-xs">
-                          ₹{item.price * item.quantity}
-                        </span>
-                      </div>
-                    ))
+                        </button>
+                      );
+                    })
                   ) : (
                     <p className="text-xs text-muted-foreground italic">No items recorded</p>
                   )}
@@ -2108,22 +2183,39 @@ export default function OrdersPage({
                         </p>
                       ) : (
                         <>
-                          {visibleCompactItems.map((item) => (
-                            <div
-                              key={item.id}
-                              className="flex items-center justify-between gap-2 text-xs leading-snug"
-                            >
-                              <span className="text-foreground/90 truncate">
-                                <span className="font-semibold text-[#8E6314] tabular-nums mr-1">
-                                  {item.quantity}×
+                          {visibleCompactItems.map((item) => {
+                            const isMarkedServed = Boolean(servedHintItemIds[item.id]);
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 text-xs leading-snug"
+                              >
+                                <span
+                                  className={`truncate ${
+                                    isMarkedServed
+                                      ? "text-emerald-700 font-semibold"
+                                      : "text-foreground/90"
+                                  }`}
+                                >
+                                  <span
+                                    className={`font-semibold tabular-nums mr-1 ${
+                                      isMarkedServed ? "text-emerald-600" : "text-[#8E6314]"
+                                    }`}
+                                  >
+                                    {item.quantity}×
+                                  </span>
+                                  {item.item_name}
                                 </span>
-                                {item.item_name}
-                              </span>
-                              <span className="text-[#5E544B] font-medium tabular-nums shrink-0">
-                                {formatINR(item.price * item.quantity)}
-                              </span>
-                            </div>
-                          ))}
+                                <span
+                                  className={`font-medium tabular-nums shrink-0 ${
+                                    isMarkedServed ? "text-emerald-700" : "text-[#5E544B]"
+                                  }`}
+                                >
+                                  {formatINR(item.price * item.quantity)}
+                                </span>
+                              </div>
+                            );
+                          })}
                           {hiddenItemsCount > 0 && (
                             <p className="text-[11px] font-medium text-[#8E6314]">
                               +{hiddenItemsCount} more {hiddenItemsCount === 1 ? "item" : "items"} · Tap to expand

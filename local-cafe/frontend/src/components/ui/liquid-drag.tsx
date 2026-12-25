@@ -322,11 +322,16 @@ function createRenderer(canvas: HTMLCanvasElement, items: LiquidDragItem[], refr
       const prev = at(base - 1);
       const a = load(current);
       const b = progress ? load(next) : a;
-      if (!progress) {
-        if (a.ready) {
-          load(next);
-          load(prev);
+      if (a.ready) {
+        load(next);
+        load(prev);
+        if (items.length <= 12) {
+          for (let i = 0; i < items.length; i++) {
+            load(i);
+          }
         }
+      }
+      if (!progress && items.length > 12) {
         cache.forEach((entry, index) => {
           if (index !== current && index !== next && index !== prev) remove(entry, index);
         });
@@ -436,6 +441,7 @@ export function LiquidDrag({
       id: number;
       x: number;
       origin: number;
+      resumeGoal: number;
       time: number;
       speed: number;
       bounds: DOMRect;
@@ -449,7 +455,10 @@ export function LiquidDrag({
     } = null;
 
     function refresh() {
-      if (!frame) frame = requestAnimationFrame(tick);
+      if (!frame) {
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
     }
 
     let renderer = createRenderer(canvas, slides, refresh);
@@ -518,14 +527,17 @@ export function LiquidDrag({
       const lead = target - position;
       target = opts.loop ? to : at(to);
       const next = at(target);
-      const distance = Math.min(1, Math.abs(target - position));
-      const length = Math.max(0, opts.duration) * (release ? 800 : 1000 * Math.sqrt(distance));
+      const rawDistance = Math.abs(target - position);
+      const distance = Math.min(1, rawDistance);
+      // Scale catch-up speed when user spams rapid swipes/clicks across multiple slides
+      const spamScale = rawDistance > 1 ? 1 / Math.min(1.85, 0.85 + rawDistance * 0.35) : 1;
+      const length = Math.max(0, opts.duration) * (release ? 720 : 880 * Math.sqrt(distance)) * spamScale;
       tween = {
         from: position,
         to: target,
         start: performance.now(),
         length: position === target ? 0 : length,
-        momentum: release && distance > 0 ? clamp((1.38 * lead) / (target - position), 0, 1) : null,
+        momentum: release && distance > 0 && rawDistance <= 1.25 ? clamp((1.38 * lead) / (target - position), 0, 1) : null,
       };
       if (next !== selected) {
         selected = next;
@@ -538,8 +550,9 @@ export function LiquidDrag({
     function go(step: number) {
       if (count < 2 || drag) return;
       pointerY = 0.5;
-      const next = (tween?.to ?? selected) + step;
-      if (Math.abs(next - position) > 2 || (!latest.current.loop && at(next) !== next)) return;
+      const anchor = tween ? tween.to : Math.round(position);
+      const next = anchor + step;
+      if (!latest.current.loop && at(next) !== next) return;
       animate(next, false);
     }
 
@@ -555,10 +568,24 @@ export function LiquidDrag({
       }
       lastInteractAtRef.current = performance.now();
       const bounds = host!.getBoundingClientRect();
-      host!.setPointerCapture(e.pointerId);
+      try {
+        host!.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures during rapid pointer restarts on touch devices
+      }
       host!.style.cursor = "grabbing";
-      host!.focus({ preventScroll: true });
-      drag = { id: e.pointerId, x: e.clientX, origin: position, time: e.timeStamp, speed: 0, bounds };
+      if (e.pointerType !== "touch") {
+        host!.focus({ preventScroll: true });
+      }
+      drag = {
+        id: e.pointerId,
+        x: e.clientX,
+        origin: position,
+        resumeGoal: tween ? tween.to : position,
+        time: e.timeStamp,
+        speed: 0,
+        bounds,
+      };
       tween = null;
       velocity = 0;
       target = position;
@@ -568,8 +595,8 @@ export function LiquidDrag({
     function move(e: PointerEvent) {
       if (!drag || drag.id !== e.pointerId) return;
       const { bounds, origin, x } = drag;
-      const delta = ((x - e.clientX) * latest.current.dragSensitivity) / bounds.width;
-      const value = clamp(origin + delta, Math.ceil(origin) - 1, Math.floor(origin) + 1);
+      const delta = ((x - e.clientX) * latest.current.dragSensitivity) / Math.max(1, bounds.width);
+      const value = clamp(origin + delta, origin - 2.5, origin + 2.5);
       const next = latest.current.loop ? value : at(value);
       const speed = ((next - target) * 1000) / Math.max(8, e.timeStamp - drag.time);
       drag.speed = 0.4 * drag.speed + 0.6 * speed;
@@ -582,12 +609,41 @@ export function LiquidDrag({
     function up(e: PointerEvent) {
       if (!drag || drag.id !== e.pointerId) return;
       lastInteractAtRef.current = performance.now();
-      const { origin, speed, time } = drag;
+      const { origin, resumeGoal, speed, time } = drag;
       const delta = target - origin;
-      const flick = e.timeStamp - time < 100 && Math.abs(speed) > 0.55 && Math.abs(delta) > 0.025;
-      const advance = e.type === "pointerup" && (Math.abs(delta) > 0.15 || flick);
-      const to = advance ? (delta > 0 ? Math.floor(origin) + 1 : Math.ceil(origin) - 1) : Math.round(origin);
+      const flick = Math.abs(speed) > 0.42 && Math.abs(delta) > 0.015 && (e.timeStamp - time < 160 || e.type === "pointercancel");
+      const advance =
+        e.type === "pointerup" || e.type === "lostpointercapture"
+          ? Math.abs(delta) > 0.11 || flick
+          : flick;
+      let to: number;
+      if (advance) {
+        if (delta > 0) {
+          to =
+            target > Math.floor(origin) + 1.1
+              ? Math.ceil(target - 0.15)
+              : resumeGoal > origin + 0.05
+                ? Math.round(resumeGoal) + 1
+                : Math.floor(origin) + 1;
+        } else {
+          to =
+            target < Math.ceil(origin) - 1.1
+              ? Math.floor(target + 0.15)
+              : resumeGoal < origin - 0.05
+                ? Math.round(resumeGoal) - 1
+                : Math.ceil(origin) - 1;
+        }
+      } else {
+        to = Math.abs(delta) < 0.04 ? Math.round(resumeGoal) : Math.round(target);
+      }
       drag = null;
+      try {
+        if (host!.hasPointerCapture?.(e.pointerId)) {
+          host!.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore if already released
+      }
       host!.style.cursor = latest.current.draggable ? "grab" : "";
       animate(to, true);
     }
@@ -748,6 +804,7 @@ export function LiquidDrag({
             className={`liquid-drag__arrow liquid-drag__${step < 0 ? "prev" : "next"}`}
             aria-label={step < 0 ? "Previous slide" : "Next slide"}
             disabled={!loop && (index + step < 0 || index + step >= count)}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               lastInteractAtRef.current = performance.now();
               controls.current?.go(step);

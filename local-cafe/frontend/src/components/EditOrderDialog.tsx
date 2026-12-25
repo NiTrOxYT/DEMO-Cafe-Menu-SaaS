@@ -24,6 +24,7 @@ import {
   CheckCircle2,
   Loader2,
   Minus,
+  Package,
   Pencil,
   Plus,
   Search,
@@ -253,10 +254,21 @@ export function EditOrderDialog({
     [editableItems],
   );
 
+  function toggleItemPack(key: string) {
+    setEditableItems((prev) =>
+      prev.map((it) =>
+        it.key === key
+          ? { ...it, specialInstructions: it.specialInstructions === "PACK" ? null : "PACK" }
+          : it,
+      ),
+    );
+  }
+
   async function handleSave() {
     if (!order || editableItems.length === 0 || saving) return;
     setSaving(true);
     try {
+      const hasAnyPack = editableItems.some((it) => it.specialInstructions === "PACK");
       const updated = await editOrder(order.id, {
         items: editableItems.map((it) => ({
           ...(it.id ? { id: it.id } : {}),
@@ -265,7 +277,16 @@ export function EditOrderDialog({
           quantity: it.quantity,
           price: it.price,
           variations: it.variations,
-          specialInstructions: it.specialInstructions ?? null,
+          specialInstructions:
+            hasAnyPack
+              ? it.specialInstructions === "PACK"
+                ? "PACK"
+                : !it.specialInstructions || it.specialInstructions === "DINE-IN"
+                  ? "DINE-IN"
+                  : it.specialInstructions
+              : it.specialInstructions === "DINE-IN"
+                ? null
+                : it.specialInstructions ?? null,
         })),
         notes: notes.trim() || null,
       });
@@ -635,6 +656,23 @@ export function EditOrderDialog({
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleItemPack(entry.key)}
+                        className={`h-7 px-2 rounded-md border text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 transition-colors shrink-0 ${
+                          entry.specialInstructions === "PACK"
+                            ? "bg-amber-100 text-amber-800 border-amber-300"
+                            : "bg-background text-muted-foreground border-border hover:bg-muted/60"
+                        }`}
+                        title={
+                          entry.specialInstructions === "PACK"
+                            ? "Marked to Pack (click for Dine-in)"
+                            : "Mark this item to Pack"
+                        }
+                      >
+                        <Package size={11} />
+                        {entry.specialInstructions === "PACK" ? "Pack" : "Dine"}
+                      </button>
                       <Button
                         type="button"
                         variant="outline"

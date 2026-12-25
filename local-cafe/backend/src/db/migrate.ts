@@ -728,6 +728,25 @@ export async function runMigrations() {
       );
       CREATE INDEX IF NOT EXISTS idx_business_expenses_date ON business_expenses(expense_date DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_business_expenses_category ON business_expenses(category);
+
+      -- 17. Admin Web Push VAPID keys & device subscriptions
+      CREATE TABLE IF NOT EXISTS push_vapid_keys (
+        id INTEGER PRIMARY KEY DEFAULT 1,
+        public_key TEXT NOT NULL,
+        private_key TEXT NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id SERIAL PRIMARY KEY,
+        admin_user_id INTEGER REFERENCES admin_users(id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        user_agent TEXT,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions(updated_at DESC);
     `);
 
     console.log("[Migration] Schema migration completed successfully with zero copied production rows.");

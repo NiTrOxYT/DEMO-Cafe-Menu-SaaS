@@ -18,6 +18,8 @@ import {
   onSocketConnect,
 } from "@/lib/socket";
 import { initOrderNotificationSound, playOrderNotificationSound } from "@/lib/orderSound";
+import { showHiddenAdminOrderNotification } from "@/lib/adminPush";
+import { AdminNotificationBridge } from "@/components/AdminNotificationBridge";
 import * as z from "zod";
 import { animateStaggerIn, useGSAP } from "@/lib/gsap";
 import {
@@ -64,6 +66,7 @@ import {
   RefreshCw,
   ShoppingBag,
   Sparkles,
+  Bell,
   Percent,
   Boxes,
   AlertTriangle,
@@ -536,17 +539,21 @@ export default function AdminDashboard() {
     const unsubCreated = onOrderCreated((newOrder) => {
       setLatestOrder(newOrder);
       if (newOrder?.id) upsertOrderInCache(queryClient, newOrder);
-      setNewOrderPopup(true);
-      toast({
-        title: "🔔 New Order",
-        description: `Order #${getOrderDisplayNumber(newOrder)}`,
-      });
+      const isPendingGuestOrder = newOrder?.status === "pending";
+      if (isPendingGuestOrder) {
+        setNewOrderPopup(true);
+        toast({
+          title: "🔔 New Table Order!",
+          description: `Order #${getOrderDisplayNumber(newOrder)}`,
+        });
 
-      playOrderNotificationSound();
+        playOrderNotificationSound();
+        void showHiddenAdminOrderNotification(newOrder);
 
-      setTimeout(() => {
-        setNewOrderPopup(false);
-      }, 8000);
+        setTimeout(() => {
+          setNewOrderPopup(false);
+        }, 8000);
+      }
     });
 
     const unsubUpdated = onOrderUpdated((updatedOrder) => {
@@ -559,6 +566,7 @@ export default function AdminDashboard() {
       });
 
       playOrderNotificationSound();
+      void showHiddenAdminOrderNotification(updatedOrder);
 
       setTimeout(() => {
         setNewOrderPopup(false);
@@ -874,7 +882,7 @@ export default function AdminDashboard() {
                 >
                   {icon} {label}
                   {tab === "orders" && pendingOrders > 0 && (
-                    <span className="ml-1 bg-amber-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2">
+                    <span className="ml-1 bg-rose-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.2 animate-pulse">
                       {pendingOrders}
                     </span>
                   )}
@@ -883,6 +891,34 @@ export default function AdminDashboard() {
             </nav>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {canViewOrders && (
+              <button
+                type="button"
+                onClick={() => switchTab("orders")}
+                title={
+                  pendingOrders > 0
+                    ? `${pendingOrders} pending guest order(s) waiting for acceptance`
+                    : "View orders"
+                }
+                aria-label={
+                  pendingOrders > 0
+                    ? `${pendingOrders} pending orders waiting for acceptance`
+                    : "View orders"
+                }
+                className={`relative inline-flex items-center justify-center h-8 w-8 rounded-md border transition-all cursor-pointer ${
+                  pendingOrders > 0
+                    ? "bg-rose-600 text-white border-rose-700 hover:bg-rose-700 shadow-md shadow-rose-500/40 ring-2 ring-rose-400/70 animate-pulse"
+                    : "bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/60"
+                }`}
+              >
+                <Bell size={15} className={pendingOrders > 0 ? "animate-bounce" : ""} />
+                {pendingOrders > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-rose-700 border border-rose-300 text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                    {pendingOrders > 99 ? "99+" : pendingOrders}
+                  </span>
+                )}
+              </button>
+            )}
             {me.roleName && (
               <Badge variant="outline" className="hidden xl:inline-flex border-[#ECD7A9] bg-[#FAF3E6] text-[#8E6314] text-[10px]">
                 {me.roleName}
@@ -921,6 +957,7 @@ export default function AdminDashboard() {
             </button>
           ))}
         </div>
+        <AdminNotificationBridge />
       </header>
 
       <main ref={adminMainRef} className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">

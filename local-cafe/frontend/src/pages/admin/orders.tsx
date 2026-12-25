@@ -84,6 +84,7 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { initOrderNotificationSound, playOrderNotificationSound } from "@/lib/orderSound";
+import { showHiddenAdminOrderNotification } from "@/lib/adminPush";
 
 const STATUS_CONFIG: Record<
   string,
@@ -641,10 +642,14 @@ export default function OrdersPage({
 
     // Listen to Socket.IO order events
     const unsubCreated = onOrderCreated((newOrder) => {
-      if (isActiveRef.current) {
+      const isPendingGuestOrder = newOrder?.status === "pending";
+      if (isPendingGuestOrder) {
+        void showHiddenAdminOrderNotification(newOrder);
+      }
+      if (isActiveRef.current && isPendingGuestOrder) {
         playOrderNotificationSound();
         toast({
-          title: "⚡ New Order Received!",
+          title: "⚡ New Table Order Received!",
           description: `Table ${newOrder.table_number || newOrder.table_id || 1} placed Order #${getOrderDisplayNumber(newOrder)}`,
         });
       }
@@ -653,10 +658,12 @@ export default function OrdersPage({
         if (baselineMaxOrderIdRef.current !== null && newOrder.id > baselineMaxOrderIdRef.current) {
           baselineMaxOrderIdRef.current = newOrder.id;
         }
-        if (bellOpenRef.current) {
-          setBellSessionHighlightIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
-        } else {
-          setUnseenOrderIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
+        if (isPendingGuestOrder) {
+          if (bellOpenRef.current) {
+            setBellSessionHighlightIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
+          } else {
+            setUnseenOrderIds((prev) => (prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev]));
+          }
         }
       }
       if (isActiveRef.current) {
@@ -665,6 +672,7 @@ export default function OrdersPage({
     });
 
     const unsubUpdated = onOrderUpdated((updatedOrder) => {
+      void showHiddenAdminOrderNotification(updatedOrder);
       if (isActiveRef.current) {
         playOrderNotificationSound();
         toast({
@@ -1141,7 +1149,29 @@ export default function OrdersPage({
     };
   }, [orders, activeSessions]);
 
-  // Track newly arrived orders across background polls until admin opens the bell
+  const pendingGuestOrders = useMemo(
+    () => orders.filter((o) => o.status === "pending"),
+    [orders],
+  );
+  const hasPendingOrders = pendingGuestOrders.length > 0;
+
+  // Replay sound alert periodically for newly received pending orders until accepted
+  useEffect(() => {
+    if (!isActive || !hasPendingOrders) return;
+    const recentThresholdMs = 15 * 60 * 1000;
+    const hasRecentPending = pendingGuestOrders.some((o) => {
+      const ts = new Date(o.created_at).getTime();
+      return Number.isFinite(ts) && Date.now() - ts < recentThresholdMs;
+    });
+    if (!hasRecentPending) return;
+
+    const timer = window.setInterval(() => {
+      playOrderNotificationSound();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [isActive, hasPendingOrders, pendingGuestOrders]);
+
+  // Track newly arrived orders across background polls until admin accepts or opens the bell
   useEffect(() => {
     if (orders.length === 0) return;
     const maxId = orders.reduce((m, o) => (o.id > m ? o.id : m), 0);
@@ -1152,12 +1182,16 @@ export default function OrdersPage({
     if (maxId > baselineMaxOrderIdRef.current) {
       const prevMax = baselineMaxOrderIdRef.current;
       baselineMaxOrderIdRef.current = maxId;
-      const freshIds = orders.filter((o) => o.id > prevMax).map((o) => o.id);
-      if (freshIds.length > 0) {
+      const freshOrders = orders.filter((o) => o.id > prevMax);
+      const freshPendingIds = freshOrders.filter((o) => o.status === "pending").map((o) => o.id);
+      if (freshPendingIds.length > 0) {
+        if (isActiveRef.current) {
+          playOrderNotificationSound();
+        }
         if (bellOpenRef.current) {
-          setBellSessionHighlightIds((prev) => Array.from(new Set([...freshIds, ...prev])));
+          setBellSessionHighlightIds((prev) => Array.from(new Set([...freshPendingIds, ...prev])));
         } else {
-          setUnseenOrderIds((prev) => Array.from(new Set([...freshIds, ...prev])));
+          setUnseenOrderIds((prev) => Array.from(new Set([...freshPendingIds, ...prev])));
         }
       }
     }
@@ -1372,23 +1406,45 @@ export default function OrdersPage({
                     type="button"
                     onClick={openOrdersBell}
                     aria-label={
-                      unseenOrderIds.length > 0
+                      hasPendingOrders
+                        ? `${pendingGuestOrders.length} pending guest order(s) waiting for acceptance`
+                        : unseenOrderIds.length > 0
                         ? `Unseen and recent orders (${unseenOrderIds.length} new)`
                         : "Unseen and recent orders"
                     }
-                    title="New / unaccepted table orders & recent orders"
-                    className={`relative inline-flex items-center justify-center h-8 w-8 rounded-md transition-colors cursor-pointer ${
-                      bellOpen || filter === "recent"
+                    title={
+                      hasPendingOrders
+                        ? `${pendingGuestOrders.length} order(s) waiting to be accepted`
+                        : "New / unaccepted table orders & recent orders"
+                    }
+                    className={`relative inline-flex items-center justify-center h-8 w-8 rounded-md transition-all cursor-pointer ${
+                      hasPendingOrders
+                        ? "bg-rose-600 text-white border border-rose-700 hover:bg-rose-700 shadow-md shadow-rose-500/40 ring-2 ring-rose-400/70 animate-pulse"
+                        : bellOpen || filter === "recent"
                         ? "bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9]"
                         : unseenOrderIds.length > 0
                         ? "bg-amber-500/10 text-amber-800 hover:bg-amber-500/20"
                         : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                     }`}
                   >
-                    <Bell size={15} className={unseenOrderIds.length > 0 ? "animate-bounce" : ""} />
-                    {unseenOrderIds.length > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
-                        {unseenOrderIds.length > 99 ? "99+" : unseenOrderIds.length}
+                    <Bell
+                      size={15}
+                      className={hasPendingOrders || unseenOrderIds.length > 0 ? "animate-bounce" : ""}
+                    />
+                    {(hasPendingOrders || unseenOrderIds.length > 0) && (
+                      <span
+                        className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs ${
+                          hasPendingOrders
+                            ? "bg-white text-rose-700 border border-rose-300"
+                            : "bg-rose-600 text-white"
+                        }`}
+                      >
+                        {(() => {
+                          const displayCount = hasPendingOrders
+                            ? pendingGuestOrders.length
+                            : unseenOrderIds.length;
+                          return displayCount > 99 ? "99+" : displayCount;
+                        })()}
                       </span>
                     )}
                   </button>

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLocation } from "wouter";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { AdminPermissionKey, hasUserPermission, useGetMe } from "@/lib/api";
+import { AdminNotificationBridge } from "@/components/AdminNotificationBridge";
 import { Button } from "@/components/ui/button";
 
 export function AdminRouteGuard({
@@ -51,5 +52,10 @@ export function AdminRouteGuard({
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      <AdminNotificationBridge />
+      {children}
+    </>
+  );
 }

@@ -32,6 +32,7 @@ export function initOrderNotificationSound(): void {
         audio.muted = false;
         unlocked = true;
         window.removeEventListener("pointerdown", unlock);
+        window.removeEventListener("touchstart", unlock);
         window.removeEventListener("keydown", unlock);
       })
       .catch(() => {
@@ -40,6 +41,7 @@ export function initOrderNotificationSound(): void {
   };
 
   window.addEventListener("pointerdown", unlock, { passive: true });
+  window.addEventListener("touchstart", unlock, { passive: true });
   window.addEventListener("keydown", unlock, { passive: true });
 }
 
@@ -50,6 +52,9 @@ export function playOrderNotificationSound(): void {
   lastPlayedAt = now;
 
   try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate([220, 90, 220]);
+    }
     const audio = getSharedAudio();
     if (!audio) return;
     audio.muted = false;

@@ -23,6 +23,7 @@ import { requireCustomerLocationOrAdmin } from "../lib/location.js";
 import { createRateLimiter } from "../lib/security.js";
 import { enqueueOrderKotJob } from "../lib/kotQueue.js";
 import { isAnyPrinterOnlineNow } from "../lib/printerClient.js";
+import { sendNewOrderPushNotification } from "../lib/pushNotifications.js";
 
 const router = Router();
 
@@ -1386,6 +1387,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       });
     }
     broadcastOrderCreated(order);
+    void sendNewOrderPushNotification(order, "new");
 
     // Return order with plain capability token for customer storage
     delete order.order_access_token_hash;
@@ -1605,6 +1607,9 @@ router.post("/orders/:id/append", requireCustomerLocationOrAdmin, async (req: Re
 
     // Broadcast realtime update to admin and table session room
     broadcastOrderUpdated(fullOrder);
+    if (!isAdminStaff) {
+      void sendNewOrderPushNotification(fullOrder, "updated");
+    }
 
     delete fullOrder.order_access_token_hash;
     res.json(fullOrder);

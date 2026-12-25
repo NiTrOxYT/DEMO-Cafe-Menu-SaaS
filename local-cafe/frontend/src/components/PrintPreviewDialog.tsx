@@ -299,7 +299,7 @@ export function PrintPreviewDialog({
         if (!kotPreview) return;
         const res =
           kotPreview.mode === "REPRINT" && kotPreview.kotId
-            ? await reprintKot(kotPreview.kotId)
+            ? await reprintKot(kotPreview.kotId, target.orderId)
             : await printOrderKot(target.orderId);
         const job = res.printJob;
         if (browserPrintAfter && receiptRef.current) {

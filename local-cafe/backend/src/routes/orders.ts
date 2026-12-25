@@ -1748,7 +1748,7 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
     }
 
     const existingItemsRes = await client.query(
-      `SELECT oi.id, oi.quantity, oi.price, oi.item_name, koi.kot_id
+      `SELECT oi.id, oi.quantity, oi.price, oi.item_name, oi.special_instructions, koi.kot_id
        FROM order_items oi
        LEFT JOIN kot_order_items koi ON koi.order_item_id = oi.id
        WHERE oi.order_id = $1`,
@@ -1764,7 +1764,7 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
 
     const retainedIds = new Set<number>();
     const newItemsToInsert: any[] = [];
-    const kotUnlinkIds: number[] = [];
+    let anyItemEdited = false;
 
     for (const item of verifiedItems) {
       const existingRow = item.id ? existingById.get(item.id) : null;
@@ -1772,6 +1772,13 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
         retainedIds.add(existingRow.id);
         const qtyChanged = Number(existingRow.quantity) !== Number(item.quantity);
         const priceChanged = Number(existingRow.price) !== Number(item.price);
+        const instrChanged =
+          item.specialInstructions !== undefined &&
+          String(existingRow.special_instructions || "").trim() !==
+            String(item.specialInstructions || "").trim();
+        if (qtyChanged || priceChanged || instrChanged) {
+          anyItemEdited = true;
+        }
         if (qtyChanged || priceChanged || item.specialInstructions !== undefined) {
           await client.query(
             `UPDATE order_items
@@ -1786,9 +1793,6 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
             ],
           );
         }
-        if (existingRow.kot_id && Number(item.quantity) > Number(existingRow.quantity)) {
-          kotUnlinkIds.push(existingRow.id);
-        }
       } else {
         newItemsToInsert.push(item);
       }
@@ -1799,20 +1803,15 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
       .filter((rowId: number) => !retainedIds.has(rowId));
 
     if (removedIds.length > 0) {
+      anyItemEdited = true;
       await client.query(
         `DELETE FROM order_items WHERE order_id = $1 AND id = ANY($2::int[])`,
         [id, removedIds],
       );
     }
 
-    if (kotUnlinkIds.length > 0) {
-      await client.query(
-        `DELETE FROM kot_order_items WHERE order_item_id = ANY($1::int[])`,
-        [kotUnlinkIds],
-      );
-    }
-
     if (newItemsToInsert.length > 0) {
+      anyItemEdited = true;
       await insertOrderItemsBatch(client, id, newItemsToInsert);
     }
 
@@ -1851,7 +1850,12 @@ router.patch("/orders/:id", requirePermission("orders"), async (req: Request, re
       notes !== undefined
         ? String(notes || "").trim() || null
         : existingOrder.notes;
+    const notesChanged =
+      String(nextNotes || "").trim() !== String(existingOrder.notes || "").trim();
     const hadAnyKot = existingItemsRes.rows.some((r: any) => Boolean(r.kot_id));
+    if (hadAnyKot && (anyItemEdited || notesChanged)) {
+      await client.query(`DELETE FROM kot_order_items WHERE order_id = $1`, [id]);
+    }
     const latestDescriptions = verifiedItems.map((it) => `${it.quantity}x ${it.name}`);
 
     const updateRes = await client.query(

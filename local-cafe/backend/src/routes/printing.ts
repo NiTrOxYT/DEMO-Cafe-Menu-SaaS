@@ -10,7 +10,7 @@ import {
   normalizePrinterProfile,
 } from "../lib/printTemplates.js";
 import { getLogoBitmapForUrl } from "../lib/logoBitmap.js";
-import { enqueueOrderKotJob } from "../lib/kotQueue.js";
+import { buildOrderKotNotes, enqueueOrderKotJob } from "../lib/kotQueue.js";
 import {
   fetchPrinterStatus,
   fetchAvailablePrinters,
@@ -390,7 +390,8 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
   try {
     const orderId = parseInt(String(req.params.id), 10);
     const orderRes = await query(
-      `SELECT id, daily_order_number, session_id, table_id, table_number, status, notes, created_at
+      `SELECT id, daily_order_number, session_id, table_id, table_number,
+              customer_name, customer_phone, pickup_time, status, notes, created_at
        FROM orders WHERE id = $1`,
       [orderId]
     );
@@ -423,26 +424,24 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
     const settings = await getCafeSettings();
     const tableNum = String(order.table_number || order.table_id || "1");
     const displayOrderNum = Number(order.daily_order_number || order.id);
-    const orderNotes = order.notes && String(order.notes).trim()
-      ? [{ orderId: displayOrderNum, note: String(order.notes).trim() }]
-      : [];
+    const orderNotes = buildOrderKotNotes(order);
+    const allOrderItems = itemsRes.rows.map((r) => ({
+      orderItemId: r.order_item_id,
+      orderId: r.order_id,
+      itemName: r.item_name,
+      quantity: Number(r.quantity),
+      variations: r.variations || null,
+      specialInstructions: r.special_instructions || null,
+    }));
 
     if (unprintedRows.length > 0) {
-      const items = unprintedRows.map((r) => ({
-        orderItemId: r.order_item_id,
-        orderId: r.order_id,
-        itemName: r.item_name,
-        quantity: Number(r.quantity),
-        variations: r.variations || null,
-        specialInstructions: r.special_instructions || null,
-      }));
       const rendered = renderKotTicket({
         cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
         kotNumber: "NEW KOT",
         tableNumber: tableNum,
         orderNumbers: [displayOrderNum],
-        createdAt: new Date(),
-        items,
+        createdAt: order.created_at || new Date(),
+        items: allOrderItems,
         orderNotes,
         isReprint: false,
         profile: settings,
@@ -464,36 +463,19 @@ router.get("/orders/:id/kot-preview", requirePermission("printers", "orders"), a
       return;
     }
 
-    // All items already belong to a KOT -> prepare reprint preview for the latest KOT on this order
+    // All items already belong to a KOT -> prepare reprint preview using the full current order
     const latestKotId = itemsRes.rows[itemsRes.rows.length - 1].kot_id;
     const kotRes = await query("SELECT * FROM kot_records WHERE id = $1", [latestKotId]);
     const origKot = kotRes.rows[0];
-    const snapshot = origKot?.items_snapshot || {};
-    const items = Array.isArray(snapshot) ? snapshot : snapshot.items || itemsRes.rows.map((r) => ({
-      orderItemId: r.order_item_id,
-      orderId: r.order_id,
-      itemName: r.item_name,
-      quantity: Number(r.quantity),
-      variations: r.variations || null,
-      specialInstructions: r.special_instructions || null,
-    }));
-    const snapNotes = Array.isArray(snapshot) ? orderNotes : snapshot.orderNotes || orderNotes;
-
-    const origOrderIds = Array.isArray(origKot?.order_ids) ? origKot.order_ids.map(Number) : [order.id];
-    const displayNumsRes = await query(
-      `SELECT id, COALESCE(daily_order_number, id) AS display_num FROM orders WHERE id = ANY($1::int[]) ORDER BY id ASC`,
-      [origOrderIds]
-    );
-    const displayNums = displayNumsRes.rows.length > 0 ? displayNumsRes.rows.map((r) => Number(r.display_num)) : [displayOrderNum];
 
     const rendered = renderKotTicket({
       cafeName: settings.restaurant_name || "Kusum Kunja Cafe",
       kotNumber: origKot?.kot_number || `KOT-${latestKotId}`,
       tableNumber: tableNum,
-      orderNumbers: displayNums,
+      orderNumbers: [displayOrderNum],
       createdAt: origKot?.created_at || order.created_at,
-      items,
-      orderNotes: snapNotes,
+      items: allOrderItems,
+      orderNotes,
       isReprint: true,
       profile: settings,
     });
@@ -899,18 +881,50 @@ router.post("/kots/:id/reprint", requirePermission("printers", "orders"), async 
     targetKot = origRes.rows[0];
 
     const snapshot = targetKot.items_snapshot || {};
-    const items = Array.isArray(snapshot) ? snapshot : snapshot.items || [];
-    const orderNotes = Array.isArray(snapshot) ? [] : snapshot.orderNotes || [];
-    const orderIds = Array.isArray(targetKot.order_ids) ? targetKot.order_ids.map(Number) : [];
-    const displayNumsRes = orderIds.length > 0
-      ? await client.query(
-          `SELECT id, COALESCE(daily_order_number, id) AS display_num FROM orders WHERE id = ANY($1::int[]) ORDER BY id ASC`,
-          [orderIds]
-        )
-      : { rows: [] };
-    const displayOrderNumbers = displayNumsRes.rows.length > 0
-      ? displayNumsRes.rows.map((r) => Number(r.display_num))
-      : orderIds;
+    const requestedOrderId = Number(req.body?.orderId);
+    const kotOrderIds = Array.isArray(targetKot.order_ids) ? targetKot.order_ids.map(Number) : [];
+    const targetOrderIds =
+      Number.isInteger(requestedOrderId) && requestedOrderId > 0
+        ? [requestedOrderId]
+        : kotOrderIds;
+
+    let items = Array.isArray(snapshot) ? snapshot : snapshot.items || [];
+    let orderNotes = Array.isArray(snapshot) ? [] : snapshot.orderNotes || [];
+    let displayOrderNumbers = targetOrderIds;
+
+    if (targetOrderIds.length > 0) {
+      const liveOrdersRes = await client.query(
+        `SELECT id, daily_order_number, customer_name, customer_phone, pickup_time, notes
+         FROM orders
+         WHERE id = ANY($1::int[]) AND status != 'cancelled'
+         ORDER BY id ASC`,
+        [targetOrderIds]
+      );
+      const liveItemsRes = await client.query(
+        `SELECT oi.id AS order_item_id, oi.order_id, oi.item_name, oi.quantity,
+                oi.variations, oi.special_instructions
+         FROM order_items oi
+         JOIN orders o ON oi.order_id = o.id
+         WHERE oi.order_id = ANY($1::int[]) AND o.status != 'cancelled'
+         ORDER BY oi.order_id ASC, oi.id ASC`,
+        [targetOrderIds]
+      );
+
+      if (liveItemsRes.rows.length > 0) {
+        items = liveItemsRes.rows.map((r) => ({
+          orderItemId: r.order_item_id,
+          orderId: r.order_id,
+          itemName: r.item_name,
+          quantity: Number(r.quantity),
+          variations: r.variations || null,
+          specialInstructions: r.special_instructions || null,
+        }));
+      }
+      if (liveOrdersRes.rows.length > 0) {
+        displayOrderNumbers = liveOrdersRes.rows.map((r) => Number(r.daily_order_number || r.id));
+        orderNotes = liveOrdersRes.rows.flatMap((o) => buildOrderKotNotes(o));
+      }
+    }
 
     const settings = await getCafeSettings();
     const rendered = renderKotTicket({

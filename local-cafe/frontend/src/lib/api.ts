@@ -1892,8 +1892,14 @@ export async function printSessionKot(sessionId: number): Promise<{ kot: KotReco
   return request(`/api/sessions/${sessionId}/kot`, { method: "POST" });
 }
 
-export async function reprintKot(kotId: number): Promise<{ kot: KotRecord; printJob: PrintJobRecord }> {
-  return request(`/api/kots/${kotId}/reprint`, { method: "POST" });
+export async function reprintKot(
+  kotId: number,
+  orderId?: number
+): Promise<{ kot: KotRecord; printJob: PrintJobRecord }> {
+  return request(`/api/kots/${kotId}/reprint`, {
+    method: "POST",
+    body: orderId ? JSON.stringify({ orderId }) : undefined,
+  });
 }
 
 export async function generateSessionBill(

@@ -3,6 +3,22 @@ import { pool, query } from "../db/index.js";
 import { renderKotTicket } from "./printTemplates.js";
 import { applyJobStatusToDb, dispatchPrintJob } from "./printerClient.js";
 
+export function buildOrderKotNotes(order: {
+  id: number;
+  daily_order_number?: number | null;
+  pickup_time?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  notes?: string | null;
+}) {
+  const displayOrderNum = Number(order.daily_order_number || order.id);
+  const pickupSummary = order.pickup_time
+    ? `Pickup: ${String(order.pickup_time).trim()}${order.customer_name ? ` | ${String(order.customer_name).trim()}` : ""}${order.customer_phone ? ` (${String(order.customer_phone).trim()})` : ""}`
+    : "";
+  const combinedNote = [pickupSummary, order.notes ? String(order.notes).trim() : ""].filter(Boolean).join(" — ");
+  return combinedNote ? [{ orderId: displayOrderNum, note: combinedNote }] : [];
+}
+
 export async function enqueueOrderKotJob(
   orderId: number,
   options: { auto?: boolean; waitForPrint?: boolean } = {},
@@ -35,23 +51,24 @@ export async function enqueueOrderKotJob(
       throw Object.assign(new Error("Cannot print KOT for a cancelled order"), { status: 400 });
     }
 
-    const unprintedRes = await client.query(
+    const allItemsRes = await client.query(
       `SELECT
         oi.id AS order_item_id,
         oi.order_id,
         oi.item_name,
         oi.quantity,
         oi.variations,
-        oi.special_instructions
+        oi.special_instructions,
+        koi.kot_id
        FROM order_items oi
        LEFT JOIN kot_order_items koi ON oi.id = koi.order_item_id
        WHERE oi.order_id = $1
-         AND koi.order_item_id IS NULL
        ORDER BY oi.id ASC`,
       [orderId],
     );
 
-    if (unprintedRes.rows.length === 0) {
+    const hasUnprintedItems = allItemsRes.rows.some((r) => !r.kot_id);
+    if (allItemsRes.rows.length === 0 || !hasUnprintedItems) {
       await client.query("ROLLBACK");
       if (options.auto) return { skipped: true, reason: "NO_UNPRINTED_ITEMS" };
       throw Object.assign(
@@ -74,15 +91,9 @@ export async function enqueueOrderKotJob(
     const kotNumber = `KOT-${String(seqRes.rows[0].seq).padStart(5, "0")}`;
     const tableNum = String(order.table_number || order.table_id || "1");
     const displayOrderNum = Number(order.daily_order_number || order.id);
-    const pickupSummary = order.pickup_time
-      ? `Pickup: ${String(order.pickup_time).trim()}${order.customer_name ? ` | ${String(order.customer_name).trim()}` : ""}${order.customer_phone ? ` (${String(order.customer_phone).trim()})` : ""}`
-      : "";
-    const combinedNote = [pickupSummary, order.notes ? String(order.notes).trim() : ""].filter(Boolean).join(" — ");
-    const orderNotes = combinedNote
-      ? [{ orderId: displayOrderNum, note: combinedNote }]
-      : [];
+    const orderNotes = buildOrderKotNotes(order);
 
-    const itemsSnapshot = unprintedRes.rows.map((r) => ({
+    const itemsSnapshot = allItemsRes.rows.map((r) => ({
       orderItemId: r.order_item_id,
       orderId: r.order_id,
       itemName: r.item_name,
@@ -132,18 +143,17 @@ export async function enqueueOrderKotJob(
     );
     createdKot = kotInsert.rows[0];
 
-    if (unprintedRes.rows.length > 0) {
-      await client.query(
-        `INSERT INTO kot_order_items (order_item_id, kot_id, order_id, created_at)
-         SELECT u_item_id, $2, u_order_id, NOW()
-         FROM unnest($1::int[], $3::int[]) AS t(u_item_id, u_order_id)`,
-        [
-          unprintedRes.rows.map((r) => Number(r.order_item_id)),
-          createdKot.id,
-          unprintedRes.rows.map((r) => Number(r.order_id)),
-        ],
-      );
-    }
+    await client.query("DELETE FROM kot_order_items WHERE order_id = $1", [order.id]);
+    await client.query(
+      `INSERT INTO kot_order_items (order_item_id, kot_id, order_id, created_at)
+       SELECT u_item_id, $2, u_order_id, NOW()
+       FROM unnest($1::int[], $3::int[]) AS t(u_item_id, u_order_id)`,
+      [
+        allItemsRes.rows.map((r) => Number(r.order_item_id)),
+        createdKot.id,
+        allItemsRes.rows.map((r) => Number(r.order_id)),
+      ],
+    );
 
     const jobInsert = await client.query(
       `INSERT INTO print_jobs (

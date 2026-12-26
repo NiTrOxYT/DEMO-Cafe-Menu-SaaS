@@ -34,6 +34,11 @@ import { SeasonalPendulumCard } from "@/components/ui/seasonal-pendulum-card";
 import { LiquidDrag, type LiquidDragItem } from "@/components/ui/liquid-drag";
 import { TextLoop } from "@/components/ui/text-loop";
 import GlareHover from "@/components/ui/glare-hover";
+import ClickSpark from "@/components/ClickSpark";
+import ShinyText from "@/components/ShinyText";
+import Counter from "@/components/Counter";
+import FadeContent from "@/components/FadeContent";
+import SlideCommit from "@/components/SlideCommit";
 
 const Grainient = lazy(() => import("@/components/ui/grainient"));
 const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
@@ -452,7 +457,189 @@ function useCart() {
 }
 
 // ==========================================
-// FOOD CARD (Optimized & Memoized)
+// CHEF'S PICK SHOWCASE CARD (Photo-Forward & Zero-Lag)
+// ==========================================
+const ChefPickCard = memo(function ChefPickCard({
+  item,
+  cartQty,
+  onAdd,
+  onRemove,
+  onClick,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  item: MenuItem;
+  cartQty: number;
+  onAdd: (sourceEl?: HTMLElement | null) => void;
+  onRemove: () => void;
+  onClick: () => void;
+  isFavorite: boolean;
+  onToggleFavorite: (e: React.MouseEvent) => void;
+}) {
+  const imgSrc = getImageSrc(item.imageUrl, item.name);
+  const badgeLabel =
+    item.badge ||
+    (item.name.toLowerCase().includes("cappuccino") || item.isBestseller ? "BESTSELLER" : "CHEF'S PICK");
+  const hasSizes = Boolean(item.sizes && item.sizes.length > 0);
+  const displayPrice = hasSizes
+    ? `From ${formatINR(Math.min(...item.sizes!.map((s) => s.price)))}`
+    : formatINR(item.price);
+  const showDietary = isDietaryCategory(item.categoryName);
+
+  return (
+    <article
+      onClick={onClick}
+      className={`group relative flex flex-col overflow-hidden rounded-[22px] border cursor-pointer card-smooth-press transition-[transform,box-shadow,border-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
+        cartQty > 0
+          ? "bg-gradient-to-b from-[#FFFDF9] to-[#F8ECDA] border-[#7B4E35]/65 ring-1 ring-[#7B4E35]/20 shadow-[0_14px_30px_-14px_rgba(123,78,53,0.35)]"
+          : "bg-[#FFFDF9] border-[#E4DACB] shadow-[0_8px_22px_-12px_rgba(41,35,31,0.14)] hover:border-[#C9B393]"
+      }`}
+    >
+      {/* Hero Food Frame */}
+      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#EFE7DA]">
+        <img
+          src={imgSrc}
+          alt={item.name}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#191410]/65 via-[#191410]/10 to-black/15" />
+
+        {/* Top Row: Ribbon Badge + Heart */}
+        <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#231C18]/85 px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-[#F4D9A6] ring-1 ring-white/15 backdrop-blur-xs">
+            {badgeLabel === "BESTSELLER" ? "★ Bestseller" : badgeLabel === "NEW" ? "✦ New" : "♛ Chef's Pick"}
+          </span>
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            className="w-7 h-7 rounded-full bg-[#231C18]/55 backdrop-blur-xs flex items-center justify-center text-white hover:text-[#FF6B6B] transition-colors btn-smooth-press-sm"
+            aria-label={`Favorite ${item.name}`}
+          >
+            <Heart size={13} fill={isFavorite ? "#FF5A5F" : "none"} strokeWidth={2} />
+          </button>
+        </div>
+
+        {/* Bottom Row on Image: Frosted Rating + Dietary Dot */}
+        <div className="absolute bottom-2.5 inset-x-2.5 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#231C18]/78 px-2 py-0.5 text-[10.5px] font-bold text-[#FFFDF9] backdrop-blur-xs">
+            <Star size={10} fill="#F4C15D" className="text-[#F4C15D]" />
+            <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
+            {(item.reviewCount ?? 0) > 0 && (
+              <span className="font-normal text-white/75">({item.reviewCount})</span>
+            )}
+          </span>
+          <div className="flex items-center gap-1.5">
+            {item.isSpicy && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-600/90 px-2 py-0.5 text-[9.5px] font-bold text-white">
+                <Flame size={10} />
+                Spicy
+              </span>
+            )}
+            {showDietary && (
+              <span
+                title={item.isVeg ? "Vegetarian" : "Non-Vegetarian"}
+                aria-label={item.isVeg ? "Vegetarian" : "Non-Vegetarian"}
+                className={`inline-flex h-4 w-4 items-center justify-center rounded-[4px] border bg-white shadow-2xs ${
+                  item.isVeg ? "border-[#24963F]" : "border-[#E23744]"
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${item.isVeg ? "bg-[#24963F]" : "bg-[#E23744]"}`} />
+              </span>
+            )}
+          </div>
+        </div>
+
+        {!item.available && (
+          <div className="absolute inset-0 bg-[#F8F5EF]/85 flex items-center justify-center z-10">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-[#766B61] bg-white px-3 py-1 rounded-full border border-[#E5DDD1]">
+              Sold Out
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Warm Editorial Details + Tactile Footer */}
+      <div className="flex-1 flex flex-col justify-between gap-3 p-3.5 sm:p-4">
+        <div className="space-y-1">
+          <h3 className="font-serif font-bold text-[16px] sm:text-[17px] text-[#1D1612] leading-snug line-clamp-1">
+            {item.name}
+          </h3>
+          {item.description ? (
+            <p className="text-[11.5px] text-[#6B5E52] line-clamp-2 leading-[1.45] font-sans">
+              {item.description}
+            </p>
+          ) : (
+            <p className="text-[11px] italic text-[#8D7F71]">Handcrafted fresh to order</p>
+          )}
+        </div>
+
+        <div
+          className="pt-2.5 border-t border-[#EAE0D0]/85 flex items-center justify-between gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="min-w-0">
+            <span className="block font-sans font-extrabold text-[15px] sm:text-[16px] text-[#1D1612] tabular-nums leading-tight">
+              {displayPrice}
+            </span>
+            {hasSizes && (
+              <span className="text-[9.5px] font-medium text-[#8A7C6E] tracking-tight">
+                Customisable
+              </span>
+            )}
+          </div>
+
+          {item.available &&
+            (cartQty === 0 ? (
+              <button
+                type="button"
+                onClick={(e) => onAdd(e.currentTarget)}
+                className="h-8 px-3.5 rounded-xl bg-[#231C18] text-[#FFFDF9] font-bold text-[11px] uppercase tracking-wider shadow-[0_4px_12px_-4px_rgba(35,28,24,0.45)] hover:bg-[#7B4E35] flex items-center gap-1 transition-colors btn-smooth-press shrink-0"
+                aria-label={`Add ${item.name}`}
+              >
+                <span>Add</span>
+                <Plus size={12} strokeWidth={2.5} />
+              </button>
+            ) : (
+              <div className="cafe-stepper-in h-8 min-w-[84px] flex items-center justify-between gap-1.5 bg-[#7B4E35] text-white rounded-xl px-2 shadow-[0_6px_14px_-4px_rgba(123,78,53,0.45)] shrink-0">
+                <button
+                  type="button"
+                  onClick={onRemove}
+                  className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  aria-label={`Remove ${item.name}`}
+                >
+                  <Minus size={12} strokeWidth={2.5} />
+                </button>
+                <Counter
+                  value={cartQty}
+                  fontSize={12}
+                  fontWeight={700}
+                  textColor="#FFFFFF"
+                  motionBlur={false}
+                  intro={false}
+                  duration={0.32}
+                  bounce={0.18}
+                  fade={0.16}
+                />
+                <button
+                  type="button"
+                  onClick={(e) => onAdd(e.currentTarget)}
+                  className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  aria-label={`Add one more ${item.name}`}
+                >
+                  <Plus size={12} strokeWidth={2.5} />
+                </button>
+              </div>
+            ))}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+// ==========================================
+// FOOD CARD (Editorial Cafe Print Card)
 // ==========================================
 const FoodCard = memo(function FoodCard({
   item,
@@ -473,7 +660,6 @@ const FoodCard = memo(function FoodCard({
 }) {
   const imgSrc = getImageSrc(item.imageUrl, item.name);
 
-  // Auto assign badges if not specified
   let badgeLabel = item.badge;
   if (!badgeLabel) {
     if (item.name.toLowerCase().includes("cappuccino") || item.isBestseller) {
@@ -493,12 +679,15 @@ const FoodCard = memo(function FoodCard({
   return (
     <div
       onClick={onClick}
-      className="menu-food-card group flex items-stretch justify-between gap-3 sm:gap-4 bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-3.5 sm:p-4 hover:border-[#C9B79C] transition-colors cursor-pointer min-w-0 card-smooth-press"
+      className={`menu-food-card group relative flex items-stretch justify-between gap-3.5 sm:gap-4 rounded-[22px] border p-3.5 sm:p-4 cursor-pointer min-w-0 card-smooth-press transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
+        cartQty > 0
+          ? "bg-gradient-to-br from-[#FFFDF9] via-[#FDF5E8] to-[#F7E8D0] border-[#7B4E35]/60 ring-1 ring-[#7B4E35]/15 shadow-[0_12px_28px_-12px_rgba(123,78,53,0.3)] before:content-[''] before:absolute before:left-0 before:top-4 before:bottom-4 before:w-1 before:rounded-r-full before:bg-[#7B4E35]"
+          : "bg-[#FFFDF9] border-[#E4DACB] shadow-[0_2px_12px_-5px_rgba(41,35,31,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] hover:border-[#C6B193] hover:shadow-[0_14px_28px_-14px_rgba(123,78,53,0.22)]"
+      }`}
     >
-      {/* Left Column: Dietary Icon, Badge, Title, Rating, Price, Description */}
-      <div className="flex-1 min-w-0 flex flex-col justify-between">
+      {/* Left Column: Dietary Icon, Editorial Tags, Title, Tasting Note, Grounded Price */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
         <div>
-          {/* Dietary FSSAI indicator + Bestseller/Chef/Spicy tags */}
           {(isDietaryCategory(item.categoryName) || badgeLabel || item.isSpicy) && (
             <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
               {isDietaryCategory(item.categoryName) &&
@@ -521,22 +710,22 @@ const FoodCard = memo(function FoodCard({
                 ))}
 
               {badgeLabel === "BESTSELLER" && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#FAF2E2] border border-[#E8CF9B] text-[9.5px] font-bold uppercase tracking-wider text-[#885D12]">
                   ★ Bestseller
                 </span>
               )}
               {badgeLabel === "CHEF'S PICK" && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#FAF3E6] border border-[#ECD7A9] text-[10px] font-bold uppercase tracking-wide text-[#8E6314]">
+                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#FAF2E2] border border-[#E8CF9B] text-[9.5px] font-bold uppercase tracking-wider text-[#885D12]">
                   ♛ Chef&apos;s Pick
                 </span>
               )}
               {badgeLabel === "NEW" && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[9.5px] font-bold uppercase tracking-wider text-emerald-800">
                   New
                 </span>
               )}
               {item.isSpicy && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10px] font-semibold text-orange-800">
+                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-[9.5px] font-semibold text-orange-800">
                   <Flame size={10} aria-hidden="true" />
                   Spicy
                 </span>
@@ -544,33 +733,39 @@ const FoodCard = memo(function FoodCard({
             </div>
           )}
 
-          <h3 className="font-serif font-bold text-[15px] sm:text-[16px] text-[#29231F] leading-snug line-clamp-2">
+          <h3 className="font-serif font-bold text-[16px] sm:text-[17.5px] text-[#1D1612] leading-[1.22] tracking-[-0.012em] line-clamp-2">
             {item.name}
           </h3>
 
-          <div className="mt-1 flex items-center gap-2">
-            <span className="font-sans font-bold text-[14px] sm:text-[15px] text-[#29231F] tabular-nums">
-              {displayPrice}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded bg-[#FAF3E6] border border-[#ECD7A9]/80 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#8A5A3B]">
-              <Star size={9} fill="currentColor" />
-              <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
-              <span className="font-normal text-[#766B61]">({item.reviewCount ?? 0})</span>
-            </span>
-          </div>
-
           {item.description && (
-            <p className="mt-1.5 text-[12px] text-[#766B61] line-clamp-2 leading-relaxed font-sans">
+            <p className="mt-1.5 text-[12px] text-[#6B5E52] line-clamp-2 leading-[1.45] font-sans">
               {item.description}
             </p>
           )}
         </div>
+
+        {/* Baseline Price + Size Cue */}
+        <div className="mt-2.5 pt-2 border-t border-[#EFE7DA]/85 flex flex-wrap items-baseline gap-2">
+          <span className="font-sans font-extrabold text-[15.5px] sm:text-[16.5px] text-[#1D1612] tabular-nums tracking-tight">
+            {displayPrice}
+          </span>
+          {hasSizes && (
+            <span className="text-[10px] font-semibold text-[#8A5A3B] bg-[#FAF3E6] px-1.5 py-0.5 rounded-md border border-[#ECD7A9]/70">
+              Sizes
+            </span>
+          )}
+          {cartQty > 0 && (
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#7B4E35]">
+              · In Order
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Right Column: Compact Zomato Square Thumbnail + Floating ADD Button */}
-      <div className="shrink-0 flex flex-col items-center justify-start">
-        <div className={`relative w-[clamp(88px,26vw,114px)] sm:w-32 ${hasSizes && item.available ? "mb-4" : "mb-2.5"}`}>
-          <div className="relative w-[clamp(88px,26vw,114px)] h-[clamp(88px,26vw,114px)] sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E5DDD1]">
+      {/* Right Column: Mounted Photo Frame + Cleanly Docked Action Pill */}
+      <div className="shrink-0 w-[clamp(96px,26vw,118px)] sm:w-32 flex flex-col items-center justify-between gap-2">
+        <div className="w-full p-1 rounded-[18px] bg-[#F2E9DA] border border-[#E5D7C3] shadow-2xs">
+          <div className="relative aspect-square w-full rounded-[14px] overflow-hidden bg-[#EFE7DA]">
             <img
               src={imgSrc}
               alt={item.name}
@@ -578,15 +773,22 @@ const FoodCard = memo(function FoodCard({
               decoding="async"
               className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300 ease-out"
             />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#191410]/65 via-[#191410]/20 to-transparent" />
+
+            {/* Frosted Rating Pill Inside Bottom-Left of Photo */}
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#231C18]/78 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-[#FFFDF9] backdrop-blur-xs">
+              <Star size={9} fill="#F4C15D" className="text-[#F4C15D]" />
+              <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
+            </span>
 
             {/* Favorite Heart */}
             <button
               type="button"
               onClick={onToggleFavorite}
-              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#29231F]/60 flex items-center justify-center text-white hover:text-[#D84040] transition-colors z-10 btn-smooth-press-sm"
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#231C18]/55 flex items-center justify-center text-white hover:text-[#FF6B6B] transition-colors z-10 btn-smooth-press-sm"
               aria-label="Favorite"
             >
-              <Heart size={12} fill={isFavorite ? "#D84040" : "none"} strokeWidth={2} />
+              <Heart size={11.5} fill={isFavorite ? "#FF5A5F" : "none"} strokeWidth={2} />
             </button>
 
             {!item.available && (
@@ -597,57 +799,53 @@ const FoodCard = memo(function FoodCard({
               </div>
             )}
           </div>
+        </div>
 
-          {/* Signature Floating ADD / Qty Stepper */}
-          {item.available && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center"
-            >
-              {cartQty === 0 ? (
+        {/* Cleanly Docked Action Pill Underneath Frame */}
+        {item.available && (
+          <div onClick={(e) => e.stopPropagation()} className="w-full">
+            {cartQty === 0 ? (
+              <button
+                type="button"
+                onClick={(e) => onAdd(e.currentTarget)}
+                className="h-8 w-full px-3 rounded-xl bg-[#FAF2E4] border border-[#7B4E35]/40 text-[#6F432B] font-bold text-[11.5px] tracking-wider uppercase shadow-2xs hover:bg-[#231C18] hover:text-white hover:border-[#231C18] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
+                aria-label={`Add ${item.name}`}
+              >
+                <span>Add</span>
+                <Plus size={12} strokeWidth={2.5} />
+              </button>
+            ) : (
+              <div className="cafe-stepper-in h-8 w-full flex items-center justify-between gap-1 bg-[#231C18] text-white rounded-xl px-2 shadow-[0_6px_14px_-5px_rgba(35,28,24,0.45)]">
+                <button
+                  type="button"
+                  onClick={onRemove}
+                  className="w-6 h-6 rounded-lg flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  aria-label={`Remove ${item.name}`}
+                >
+                  <Minus size={12} strokeWidth={2.5} />
+                </button>
+                <Counter
+                  value={cartQty}
+                  fontSize={12}
+                  fontWeight={700}
+                  textColor="#FFFFFF"
+                  motionBlur={false}
+                  intro={false}
+                  duration={0.32}
+                  bounce={0.18}
+                  fade={0.16}
+                />
                 <button
                   type="button"
                   onClick={(e) => onAdd(e.currentTarget)}
-                  className="h-8 min-w-[clamp(76px,22vw,88px)] px-3.5 sm:px-4 rounded-lg bg-[#FFFDF9] border border-[#7B4E35]/45 text-[#7B4E35] font-bold text-xs tracking-wide uppercase shadow-sm hover:bg-[#FAF3E6] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
-                  aria-label={`Add ${item.name}`}
+                  className="w-6 h-6 rounded-lg flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  aria-label={`Add one more ${item.name}`}
                 >
-                  <span>Add</span>
                   <Plus size={12} strokeWidth={2.5} />
                 </button>
-              ) : (
-                <div className="cafe-stepper-in h-8 min-w-[clamp(76px,22vw,88px)] flex items-center justify-between gap-2 bg-[#7B4E35] text-white rounded-lg px-2 shadow-sm">
-                  <button
-                    type="button"
-                    onClick={onRemove}
-                    className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
-                    aria-label={`Remove ${item.name}`}
-                  >
-                    <Minus size={12} strokeWidth={2.5} />
-                  </button>
-                  <span
-                    key={cartQty}
-                    className="cafe-qty-pop text-xs font-bold min-w-3 text-center tabular-nums"
-                  >
-                    {cartQty}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => onAdd(e.currentTarget)}
-                    className="w-5 h-5 rounded flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
-                    aria-label={`Add one more ${item.name}`}
-                  >
-                    <Plus size={12} strokeWidth={2.5} />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {hasSizes && item.available && (
-          <span className="text-[9px] text-[#766B61] font-medium tracking-tight mt-0.5">
-            customisable
-          </span>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -957,6 +1155,7 @@ export default function MenuPage() {
   const [vegFilter, setVegFilter] = useState<"all" | "veg" | "nonveg">("all");
   const [showAllChefPicks, setShowAllChefPicks] = useState(false);
   const [liquidFoodIndex, setLiquidFoodIndex] = useState(0);
+  const [slideOrderError, setSlideOrderError] = useState("Order failed");
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [itemReviews, setItemReviews] = useState<MenuItemReview[]>([]);
   const [myItemReview, setMyItemReview] = useState<MenuItemReview | null>(null);
@@ -1592,9 +1791,11 @@ export default function MenuPage() {
   const handlePlaceOrder = async (options?: {
     skipPackPrompt?: boolean;
     packMap?: Record<string, boolean>;
+    throwOnError?: boolean;
   }) => {
     if (!isPickupMode && (!hasTable || !tableNumber)) {
       setShowNoTableModal(true);
+      if (options?.throwOnError) throw new Error("Scan a table QR code first");
       return;
     }
 
@@ -1606,16 +1807,19 @@ export default function MenuPage() {
       if (!trimmedPickupName) {
         setPickupError("Please enter your name for pickup.");
         pickupSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (options?.throwOnError) throw new Error("Enter your pickup name");
         return;
       }
       if (trimmedPickupPhone.replace(/\D/g, "").length < 10) {
         setPickupError("Please enter a valid phone number (at least 10 digits).");
         pickupSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (options?.throwOnError) throw new Error("Enter valid phone number");
         return;
       }
       if (!trimmedPickupTime) {
         setPickupError("Please select a pickup timing.");
         pickupSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (options?.throwOnError) throw new Error("Select pickup timing");
         return;
       }
       setPickupError(null);
@@ -1625,7 +1829,10 @@ export default function MenuPage() {
       } catch { }
     }
 
-    if (cart.items.length === 0 || isSubmittingOrderRef.current) return;
+    if (cart.items.length === 0 || isSubmittingOrderRef.current) {
+      if (options?.throwOnError) throw new Error("Please wait or check your cart");
+      return;
+    }
 
     // When "Pack the order" is checked, prompt guest to confirm which items to pack vs dine-in
     if (!options?.skipPackPrompt && !isPickupMode && packOrderRequested) {
@@ -1790,9 +1997,13 @@ export default function MenuPage() {
       console.error(err);
       if (err?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(err?.message || "")) {
         await verifyLocationAndAccess(false);
+        if (options?.throwOnError) throw new Error("Session refreshed, slide again");
         return;
       }
       // Retain pendingCheckoutRef and sessionStorage intact on error/lost response for retry
+      if (options?.throwOnError) {
+        throw err instanceof Error ? err : new Error("Failed to place order");
+      }
       alert(err.message || "Failed to place order. Please try again.");
     } finally {
       // Synchronous submit lock resets in finally to allow retrying or new submissions
@@ -2282,8 +2493,18 @@ export default function MenuPage() {
               >
                 <ShoppingBag size={16} />
                 {cart.count > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 w-4.5 h-4.5 rounded-full bg-[#7B4E35] text-white text-[10px] font-bold flex items-center justify-center">
-                    {cart.count}
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#7B4E35] text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
+                    <Counter
+                      value={cart.count}
+                      fontSize={10}
+                      fontWeight={700}
+                      textColor="#FFFFFF"
+                      motionBlur={false}
+                      intro={false}
+                      duration={0.32}
+                      bounce={0.2}
+                      fade={0.18}
+                    />
                   </span>
                 )}
               </button>
@@ -2582,6 +2803,15 @@ export default function MenuPage() {
             </div>
           )}
 
+          <ClickSpark
+            sparkColor={["#B58428", "#7B4E35", "#D9A86C"]}
+            sparkSize={9}
+            sparkRadius={16}
+            sparkCount={6}
+            duration={320}
+            easing="ease-out"
+            className="h-auto"
+          >
           <div className="max-w-md md:max-w-2xl lg:max-w-4xl mx-auto px-[clamp(10px,3vw,16px)] sm:px-6 pt-2.5 sm:pt-3 space-y-3.5 sm:space-y-5">
             {/* ==================================================== */}
             {/* 2. HERO BANNER SECTION                               */}
@@ -2632,11 +2862,17 @@ export default function MenuPage() {
                   {/* Top Row: Eyebrow + Compact Mobile Logo Seal */}
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="space-y-2 sm:space-y-2.5 flex-1 min-w-0">
-                      <div className="menu-hero-stagger inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFFDF9]/82 border border-[#E5DDD1] shadow-2xs max-w-full">
+                      <div className="menu-hero-stagger inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFFDF9]/85 border border-[#E5DDD1] shadow-2xs max-w-full">
                         <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#7B4E35] shrink-0" />
-                        <p className="font-mono text-[clamp(8.5px,2.3vw,10px)] sm:text-[10.5px] uppercase tracking-[0.12em] sm:tracking-[0.18em] font-bold text-[#6E452C] whitespace-nowrap">
-                          GOOD VIBES ARE OUT OF STOCK
-                        </p>
+                        <ShinyText
+                          text="GOOD VIBES ARE OUT OF STOCK"
+                          color="#6E452C"
+                          shineColor="#D99B52"
+                          speed={2.8}
+                          delay={2.2}
+                          disabled={hasAnyOverlayOpen}
+                          className="font-mono text-[clamp(8.5px,2.3vw,10px)] sm:text-[10.5px] uppercase tracking-[0.12em] sm:tracking-[0.18em] font-bold whitespace-nowrap"
+                        />
                       </div>
 
                       {/* Main Heading */}
@@ -2770,40 +3006,152 @@ export default function MenuPage() {
             </section>
 
             {/* ==================================================== */}
-            {/* 3. CATEGORY SCROLLER (Exact Match to Reference)      */}
+            {/* 2b. SEASONAL & CRAVINGS SHOWCASE CARDS               */}
+            {/* ==================================================== */}
+            <SeasonalPendulumCard
+              charmImage={DEFAULT_SEASONAL_DISH}
+              ctaLabel={settings?.discoverButtonLabel?.trim() || "Fine, Show Me"}
+              paused={hasAnyOverlayOpen}
+              onAction={() => {
+                const targetCategory =
+                  (settings?.discoverCategoryId
+                    ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
+                    : undefined) ??
+                  sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
+                  sortedCategories[0];
+                if (targetCategory) {
+                  setSelectedCategory(targetCategory.id);
+                  scrollToTarget("#category-scroller", 72);
+                }
+              }}
+            />
+
+            {(() => {
+              const activeLiquidFood =
+                LIQUID_SARCASTIC_FOODS[liquidFoodIndex] ?? LIQUID_SARCASTIC_FOODS[0];
+              return (
+                <section
+                  aria-label="Mood & Cravings Showcase"
+                  className="rounded-[20px] sm:rounded-[24px] border border-[#E5DDD1] overflow-hidden shadow-2xs bg-[#FFFDF9]"
+                >
+                  <div className="w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-[19/10] min-h-[248px] max-h-[400px]">
+                    {!showOpeningLoader && (
+                      <LiquidDrag
+                        items={LIQUID_SARCASTIC_FOODS}
+                        initialIndex={0}
+                        duration={0.85}
+                        dragSensitivity={1}
+                        distortion={1}
+                        dispersion={1}
+                        shine={1}
+                        titleSize={0.92}
+                        imageSize={0.88}
+                        rotateImages={false}
+                        fontFamily="'Plus Jakarta Sans', 'Playfair Display', sans-serif"
+                        fontWeight={800}
+                        maxDpr={1.5}
+                        autoPlayMs={4200}
+                        paused={hasAnyOverlayOpen}
+                        draggable
+                        keyboard
+                        showArrows
+                        loop
+                        onIndexChange={setLiquidFoodIndex}
+                        ariaLabel="Sarcastic cafe cravings carousel"
+                      />
+                    )}
+                  </div>
+
+                  <div className="px-4 sm:px-6 py-3 border-t border-[#E5DDD1] flex items-center justify-between gap-3 bg-[#FFFDF9]">
+                    <p className="text-[12px] sm:text-[13px] font-medium text-[#29231F] leading-snug">
+                      {activeLiquidFood.tagline}
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#766B61] hidden xs:inline sm:inline">
+                        Swipe
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {LIQUID_SARCASTIC_FOODS.map((food, idx) => (
+                          <span
+                            key={food.title}
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                              idx === liquidFoodIndex
+                                ? "w-5 bg-[#7B4E35]"
+                                : "w-1.5 bg-[#29231F]/20"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
+            {/* ==================================================== */}
+            {/* 3. CATEGORY NAVIGATION DOCK & DIETARY CONTROLS       */}
             {/* ==================================================== */}
             {categoriesWithItems.length > 0 && (
-              <section id="category-scroller" className="space-y-2">
+              <section
+                id="category-scroller"
+                className="rounded-[22px] bg-[#FFFDF9]/95 border border-[#E4DACB] p-2.5 sm:p-3.5 shadow-[0_8px_24px_-12px_rgba(41,35,31,0.12)] space-y-2.5"
+              >
                 <div
                   ref={categoryBarRef}
-                  className="flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none"
+                  className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar"
                 >
                   {displayCategories.map((cat, idx) => {
                     const isSelected = selectedCategory === cat.id;
+                    const catCount =
+                      cat.id === null
+                        ? rawItems.filter((item) => item.available).length
+                        : rawItems.filter((item) => item.available && item.categoryId === cat.id).length;
                     return (
                       <button
                         key={cat.name + idx}
                         onClick={() => setSelectedCategory(cat.id)}
-                        className={`menu-cat-pill flex flex-col items-center justify-center min-w-[72px] sm:min-w-[80px] h-[74px] sm:h-[80px] rounded-2xl p-2 flex-shrink-0 btn-smooth-press ${isSelected
-                          ? "bg-[#7B4E35] text-white shadow-xs"
-                          : "bg-[#FFFDF9] text-[#29231F] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
-                          }`}
+                        className={`menu-cat-pill group inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full flex-shrink-0 btn-smooth-press transition-all duration-200 ${
+                          isSelected
+                            ? "bg-[#231C18] text-[#FFFDF9] shadow-[0_8px_18px_-8px_rgba(35,28,24,0.65)] ring-1 ring-[#D4A84D]/35"
+                            : "bg-[#F7F0E4] text-[#29231F] border border-[#E6D9C5] hover:border-[#C9B393] hover:bg-[#F1E6D4]"
+                        }`}
                       >
-                        <div className="mb-1.5 opacity-90">
-                          {getCategoryIcon(cat.name, 19)}
-                        </div>
-                        <span className="text-[11px] sm:text-[12px] font-semibold tracking-tight">
+                        <span
+                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                            isSelected
+                              ? "bg-[#7B4E35] text-[#FFFDF9]"
+                              : "bg-[#FFFDF9] text-[#7B4E35] border border-[#E6D9C5]"
+                          }`}
+                        >
+                          {getCategoryIcon(cat.name, 14)}
+                        </span>
+                        <span className="text-[12px] sm:text-[12.5px] font-semibold tracking-tight whitespace-nowrap">
                           {cat.name}
                         </span>
+                        {catCount > 0 && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none tabular-nums ${
+                              isSelected
+                                ? "bg-white/15 text-[#F4D9A6]"
+                                : "bg-[#EAE0CE] text-[#6B5E52]"
+                            }`}
+                          >
+                            {catCount}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Dietary Filter Buttons (Veg / Non-Veg) */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {/* Segmented Dietary Controls & Sort */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EFE7DA]">
                   {showDietaryFilter ? (
-                    <div className="flex items-center gap-1.5 sm:gap-2">
+                    <div
+                      role="group"
+                      aria-label="Dietary preference"
+                      className="inline-flex items-center p-1 rounded-full bg-[#EFE7DA] border border-[#E2D5C1]"
+                    >
                       {[
                         { id: "all", label: "All" },
                         { id: "veg", label: "Veg", icon: Leaf },
@@ -2815,12 +3163,26 @@ export default function MenuPage() {
                           <button
                             key={f.id}
                             onClick={() => setVegFilter(f.id as "all" | "veg" | "nonveg")}
-                            className={`px-[clamp(9px,2.6vw,14px)] py-1.5 rounded-full text-[clamp(11px,2.9vw,12px)] font-semibold flex items-center gap-1 sm:gap-1.5 whitespace-nowrap btn-smooth-press ${isSelected
-                              ? "bg-[#7B4E35] text-white shadow-2xs"
-                              : "bg-[#FFFDF9] text-[#766B61] border border-[#E5DDD1] hover:bg-[#EFE7DA]"
-                              }`}
+                            className={`px-[clamp(10px,2.8vw,14px)] py-1 rounded-full text-[clamp(11px,2.8vw,12px)] font-semibold flex items-center gap-1 whitespace-nowrap transition-all btn-smooth-press-sm ${
+                              isSelected
+                                ? "bg-[#231C18] text-[#FFFDF9] shadow-xs"
+                                : "text-[#6B5E52] hover:text-[#29231F]"
+                            }`}
                           >
-                            {Icon && <Icon size={12} className={f.id === "veg" ? "text-emerald-600" : f.id === "nonveg" ? "text-rose-500" : ""} />}
+                            {Icon && (
+                              <Icon
+                                size={11}
+                                className={
+                                  f.id === "veg"
+                                    ? isSelected
+                                      ? "text-emerald-400"
+                                      : "text-emerald-600"
+                                    : isSelected
+                                      ? "text-rose-400"
+                                      : "text-rose-500"
+                                }
+                              />
+                            )}
                             <span>{f.label}</span>
                           </button>
                         );
@@ -2829,12 +3191,12 @@ export default function MenuPage() {
                   ) : (
                     <div />
                   )}
-                  <label className="flex items-center gap-1.5 sm:gap-2 text-[clamp(11px,2.9vw,12px)] font-medium text-[#766B61]">
-                    <span>Sort</span>
+                  <label className="flex items-center gap-1.5 text-[clamp(11px,2.8vw,12px)] font-medium text-[#766B61]">
+                    <span className="hidden sm:inline">Sort</span>
                     <select
                       value={menuSort}
                       onChange={(event) => setMenuSort(event.target.value as MenuSort)}
-                      className="rounded-full border border-[#E5DDD1] bg-[#FFFDF9] px-2.5 sm:px-3 py-1.5 text-[clamp(11px,2.9vw,12px)] font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
+                      className="rounded-full border border-[#E2D5C1] bg-[#FAF4EA] px-3 py-1.5 text-[clamp(11px,2.8vw,12px)] font-semibold text-[#29231F] focus:outline-none focus:border-[#7B4E35]"
                       aria-label="Sort menu items"
                     >
                       <option value="recommended">Recommended</option>
@@ -2900,63 +3262,49 @@ export default function MenuPage() {
               <>
                 {/* SINGLE CATEGORY VIEW (When a specific category pill is clicked) */}
                 {selectedCategory !== null && (
-                  <section className="space-y-3 pt-2">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
-                        {sortedCategories.find((c) => c.id === selectedCategory)?.name ??
-                          displayCategories.find((c) => c.id === selectedCategory)?.name ??
-                          "Menu Items"}
-                      </h2>
-                      <span className="text-xs text-[#766B61] font-medium">
-                        {filtered.length} {filtered.length === 1 ? "item" : "items"}
-                      </span>
-                    </div>
-                    {filtered.length === 0 ? (
-                      <div className="py-10 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
-                        <p className="text-sm font-medium">No items available under this category with current filters</p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                        {sortedFiltered.map((item) => (
-                          <FoodCard
-                            key={item.id}
-                            item={item}
-                            cartQty={cartQtyMap.get(item.id) ?? 0}
-                            onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
-                            onRemove={() => cart.remove(item.id)}
-                            onClick={() => setSelectedItem(item)}
-                            isFavorite={favoritesSet.has(item.id)}
-                            onToggleFavorite={(e) => toggleFavorite(item.id, e)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-
-                {/* ALL MENU VIEW (Default view showing Chef's Picks + Seasonal Banner + ALL Categories) */}
-                {selectedCategory === null && (
-                  <>
-                    {/* 1. Chef's Picks Section */}
-                    {chefPicks.length > 0 && (
-                      <section className="space-y-3 pt-1">
-                        <div className="flex items-center justify-between">
-                          <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#29231F]">
-                            Chef's Picks
-                          </h2>
-                          {chefPicks.length > 6 && (
-                            <button
-                              onClick={() => setShowAllChefPicks((showAll) => !showAll)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
-                            >
-                              <span>{showAllChefPicks ? "Show Less" : "View All"}</span>
-                              <ArrowRight size={13} />
-                            </button>
-                          )}
+                  <FadeContent
+                    key={`cat-${selectedCategory}-${vegFilter}-${menuSort}`}
+                    trigger="mount"
+                    effect="fade"
+                    blur={false}
+                    duration={0.26}
+                    initialOpacity={0.72}
+                  >
+                    <section className="space-y-3 pt-1">
+                      <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#FAF2E3] to-[#EFE0C7] border border-[#E3CFAF] flex items-center justify-center text-[#7B4E35] shadow-2xs">
+                            {getCategoryIcon(
+                              sortedCategories.find((c) => c.id === selectedCategory)?.name ?? "",
+                              17,
+                            )}
+                          </div>
+                          <div>
+                            <h2 className="font-serif text-[22px] sm:text-[26px] font-bold text-[#1D1612] leading-tight">
+                              {sortedCategories.find((c) => c.id === selectedCategory)?.name ??
+                                displayCategories.find((c) => c.id === selectedCategory)?.name ??
+                                "Menu Items"}
+                            </h2>
+                            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#766B61]">
+                              {filtered.length} {filtered.length === 1 ? "selection" : "selections"}
+                            </p>
+                          </div>
                         </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                          {(showAllChefPicks ? chefPicks : chefPicks.slice(0, 6)).map((item) => (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategory(null)}
+                          className="rounded-full bg-[#FAF4EA] border border-[#E2D5C1] px-3 py-1 text-xs font-semibold text-[#7B4E35] hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+                        >
+                          All Categories
+                        </button>
+                      </div>
+                      {filtered.length === 0 ? (
+                        <div className="py-10 text-center text-[#766B61] bg-[#FFFDF9] rounded-2xl border border-[#E5DDD1] p-6">
+                          <p className="text-sm font-medium">No items available under this category with current filters</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+                          {sortedFiltered.map((item) => (
                             <FoodCard
                               key={item.id}
                               item={item}
@@ -2969,90 +3317,73 @@ export default function MenuPage() {
                             />
                           ))}
                         </div>
+                      )}
+                    </section>
+                  </FadeContent>
+                )}
+
+                {/* ALL MENU VIEW (Default view showing Chef's Picks Showcase + Seasonal Banner + ALL Categories) */}
+                {selectedCategory === null && (
+                  <>
+                    {/* 1. Chef's Picks Editorial Photo-Forward Showcase */}
+                    {chefPicks.length > 0 && (
+                      <section className="space-y-3.5 pt-1">
+                        <div className="flex items-end justify-between border-b border-[#E5DDD1]/90 pb-2.5">
+                          <div className="space-y-0.5">
+                            <ShinyText
+                              text="House Favorites"
+                              color="#8E6314"
+                              shineColor="#E8BC68"
+                              speed={2.6}
+                              delay={2.5}
+                              disabled={hasAnyOverlayOpen}
+                              className="font-mono text-[10px] uppercase tracking-[0.18em] font-bold"
+                            />
+                            <h2 className="font-serif text-[23px] sm:text-[27px] font-bold text-[#1D1612] leading-tight">
+                              Chef&apos;s Picks
+                            </h2>
+                          </div>
+                          {chefPicks.length > 3 && (
+                            <button
+                              onClick={() => setShowAllChefPicks((showAll) => !showAll)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#FAF3E6] border border-[#ECD7A9]/80 px-3 py-1 text-xs font-semibold text-[#7B4E35] hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+                            >
+                              <span>{showAllChefPicks ? "Show Rail" : `View All (${chefPicks.length})`}</span>
+                              <ArrowRight size={13} />
+                            </button>
+                          )}
+                        </div>
+
+                        <div
+                          className={
+                            showAllChefPicks
+                              ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4"
+                              : "flex gap-3 overflow-x-auto snap-x snap-mandatory -mx-[clamp(10px,3vw,16px)] px-[clamp(10px,3vw,16px)] pb-1.5 no-scrollbar md:mx-0 md:px-0 md:grid md:grid-cols-3 md:gap-4 md:overflow-visible"
+                          }
+                        >
+                          {(showAllChefPicks ? chefPicks : chefPicks.slice(0, 6)).map((item) => (
+                            <div
+                              key={item.id}
+                              className={
+                                showAllChefPicks
+                                  ? "min-w-0"
+                                  : "w-[74vw] max-w-[276px] sm:w-[260px] md:w-auto shrink-0 snap-start"
+                              }
+                            >
+                              <ChefPickCard
+                                item={item}
+                                cartQty={cartQtyMap.get(item.id) ?? 0}
+                                onAdd={(sourceEl) => handleQuickAdd(item, sourceEl)}
+                                onRemove={() => cart.remove(item.id)}
+                                onClick={() => setSelectedItem(item)}
+                                isFavorite={favoritesSet.has(item.id)}
+                                onToggleFavorite={(e) => toggleFavorite(item.id, e)}
+                              />
+                            </div>
+                          ))}
+                        </div>
                       </section>
                     )}
-
-                    {/* 2. Seasonal Specials Banner */}
-                    <SeasonalPendulumCard
-                      charmImage={DEFAULT_SEASONAL_DISH}
-                      ctaLabel={settings?.discoverButtonLabel?.trim() || "Fine, Show Me"}
-                      paused={hasAnyOverlayOpen}
-                      onAction={() => {
-                        const targetCategory =
-                          (settings?.discoverCategoryId
-                            ? sortedCategories.find((c) => c.id === Number(settings.discoverCategoryId))
-                            : undefined) ??
-                          sortedCategories.find((c) => c.name.toLowerCase().includes("snack")) ??
-                          sortedCategories[0];
-                        if (targetCategory) {
-                          setSelectedCategory(targetCategory.id);
-                          window.scrollTo({ top: 0, behavior: "smooth" });
-                        }
-                      }}
-                    />
-
-                    {/* 2b. Interactive LiquidDrag Cravings Card */}
-                    {(() => {
-                      const activeLiquidFood =
-                        LIQUID_SARCASTIC_FOODS[liquidFoodIndex] ?? LIQUID_SARCASTIC_FOODS[0];
-                      return (
-                        <section
-                          aria-label="Mood & Cravings Showcase"
-                          className="rounded-[20px] sm:rounded-[24px] border border-[#E5DDD1] overflow-hidden shadow-2xs bg-[#FFFDF9]"
-                        >
-                          <div className="w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-[19/10] min-h-[248px] max-h-[400px]">
-                            {!showOpeningLoader && (
-                              <LiquidDrag
-                                items={LIQUID_SARCASTIC_FOODS}
-                                initialIndex={0}
-                                duration={0.85}
-                                dragSensitivity={1}
-                                distortion={1}
-                                dispersion={1}
-                                shine={1}
-                                titleSize={0.92}
-                                imageSize={0.88}
-                                rotateImages={false}
-                                fontFamily="'Plus Jakarta Sans', 'Playfair Display', sans-serif"
-                                fontWeight={800}
-                                maxDpr={1.5}
-                                autoPlayMs={4200}
-                                paused={hasAnyOverlayOpen}
-                                draggable
-                                keyboard
-                                showArrows
-                                loop
-                                onIndexChange={setLiquidFoodIndex}
-                                ariaLabel="Sarcastic cafe cravings carousel"
-                              />
-                            )}
-                          </div>
-
-                          <div className="px-4 sm:px-6 py-3 border-t border-[#E5DDD1] flex items-center justify-between gap-3 bg-[#FFFDF9]">
-                            <p className="text-[12px] sm:text-[13px] font-medium text-[#29231F] leading-snug">
-                              {activeLiquidFood.tagline}
-                            </p>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#766B61] hidden xs:inline sm:inline">
-                                Swipe
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {LIQUID_SARCASTIC_FOODS.map((food, idx) => (
-                                  <span
-                                    key={food.title}
-                                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                                      idx === liquidFoodIndex
-                                        ? "w-5 bg-[#7B4E35]"
-                                        : "w-1.5 bg-[#29231F]/20"
-                                    }`}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </section>
-                      );
-                    })()}
 
                     {/* 3. Render Each Category Section With All Its Items */}
                     {sortedCategories.length > 0 ? (
@@ -3060,26 +3391,31 @@ export default function MenuPage() {
                         const catItems = categoryItemsMap.get(cat.id) || [];
                         if (catItems.length === 0) return null;
                         return (
-                          <section key={cat.id} className="space-y-3 pt-2 content-auto">
-                            <div className="flex items-center justify-between border-b border-[#E5DDD1] pb-2">
-                              <div className="flex items-center gap-2">
-                                <div className="text-[#7B4E35]">
-                                  {getCategoryIcon(cat.name, 18)}
+                          <section key={cat.id} className="space-y-3.5 pt-2 content-auto">
+                            <div className="flex items-center justify-between border-b border-[#E5DDD1]/90 pb-2.5">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#FAF2E3] to-[#EFE0C7] border border-[#E3CFAF] flex items-center justify-center text-[#7B4E35] shadow-2xs">
+                                  {getCategoryIcon(cat.name, 17)}
                                 </div>
-                                <h2 className="font-serif text-[20px] sm:text-[24px] font-bold text-[#29231F]">
-                                  {cat.name}
-                                </h2>
+                                <div>
+                                  <h2 className="font-serif text-[21px] sm:text-[25px] font-bold text-[#1D1612] leading-tight">
+                                    {cat.name}
+                                  </h2>
+                                  <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[#766B61]">
+                                    {catItems.length} {catItems.length === 1 ? "dish" : "curated dishes"}
+                                  </p>
+                                </div>
                               </div>
                               <button
                                 onClick={() => setSelectedCategory(cat.id)}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#7B4E35] hover:underline"
+                                className="inline-flex items-center gap-1 rounded-full bg-[#FAF4EA] border border-[#E2D5C1] px-3 py-1 text-xs font-semibold text-[#7B4E35] hover:bg-[#EFE7DA] transition-colors cursor-pointer"
                               >
-                                <span>View ({catItems.length})</span>
+                                <span>Explore</span>
                                 <ArrowRight size={12} />
                               </button>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
                               {catItems.map((item) => (
                                 <FoodCard
                                   key={item.id}
@@ -3104,7 +3440,7 @@ export default function MenuPage() {
                             All Menu Items ({filtered.length})
                           </h2>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
                           {sortedFiltered.map((item) => (
                             <FoodCard
                               key={item.id}
@@ -3125,6 +3461,7 @@ export default function MenuPage() {
               </>
             )}
           </div>
+          </ClickSpark>
 
           {/* ==================================================== */}
           {/* 6. FIXED BOTTOM GOOEY NAVIGATION BAR                 */}
@@ -3200,23 +3537,47 @@ export default function MenuPage() {
                 <button
                   type="button"
                   onClick={() => setCartOpen(true)}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#29231F] text-white shadow-xl cursor-pointer hover:bg-[#1E150F] btn-smooth-press text-left"
+                  className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#1E1713]/95 backdrop-blur-md text-white border border-[#D4A84D]/25 shadow-[0_16px_36px_-10px_rgba(25,20,16,0.55)] cursor-pointer hover:bg-[#19120E] btn-smooth-press text-left"
                 >
                   <div className="flex items-center gap-2.5">
                     <div
-                      key={cart.count}
                       data-cafe-cart-drop-target="true"
-                      className="cafe-qty-pop w-7 h-7 rounded-full bg-[#7B4E35] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 tabular-nums"
+                      className="min-w-7 h-7 px-1.5 rounded-full bg-[#7B4E35] border border-[#D4A84D]/40 flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
                     >
-                      {cart.count}
+                      <Counter
+                        value={cart.count}
+                        fontSize={12}
+                        fontWeight={700}
+                        textColor="#FFFFFF"
+                        motionBlur={false}
+                        intro={false}
+                        duration={0.35}
+                        bounce={0.2}
+                        fade={0.18}
+                      />
                     </div>
                     <div>
                       <p className="text-xs font-bold leading-tight">View Current Order</p>
-                      <p className="text-[10px] text-stone-300">Tap to review & checkout</p>
+                      <p className="text-[10px] text-stone-300">Tap to review &amp; checkout</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-serif font-bold text-sm">{formatINR(cart.total)}</span>
+                    <span className="font-serif font-bold text-sm text-[#FFFDF9]">
+                      <Counter
+                        value={Math.round(cart.total * 100) / 100}
+                        locale="en-IN"
+                        prefix="₹"
+                        decimals={Number.isInteger(Math.round(cart.total * 100) / 100) ? 0 : 2}
+                        fontSize={14}
+                        fontWeight={700}
+                        textColor="#FFFDF9"
+                        motionBlur={false}
+                        intro={false}
+                        duration={0.42}
+                        bounce={0.14}
+                        fade={0.18}
+                      />
+                    </span>
                     <ArrowRight size={14} className="text-[#D4A84D]" />
                   </div>
                 </button>
@@ -3652,28 +4013,41 @@ export default function MenuPage() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isPlacingOrder || cart.items.length === 0}
-                      onClick={() => handlePlaceOrder()}
-                      className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      {isPlacingOrder ? (
-                        <span>Sending to Kitchen...</span>
-                      ) : isPickupMode ? (
-                        <span>
-                          Place Pickup Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
-                        </span>
-                      ) : !hasTable ? (
+                    {!isPickupMode && !hasTable ? (
+                      <button
+                        type="button"
+                        disabled={isPlacingOrder || cart.items.length === 0}
+                        onClick={() => handlePlaceOrder()}
+                        className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633D28] active:scale-[0.98] transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                      >
                         <span>
                           Scan Table QR to Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
                         </span>
-                      ) : (
-                        <span>
-                          Place Order • {formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}
-                        </span>
-                      )}
-                    </button>
+                      </button>
+                    ) : (
+                      <SlideCommit
+                        key={`slide-${isPickupMode ? "pickup" : tableNumber ?? "t"}-${packOrderRequested ? "pack" : "dine"}`}
+                        fullWidth
+                        height={54}
+                        radius={27}
+                        trackColor="#231C18"
+                        handleColor="#FAF2E4"
+                        successColor="#2E6F40"
+                        dangerColor="#D64545"
+                        speed={55}
+                        returnBounce={0.35}
+                        holdMs={1200}
+                        disabled={isPlacingOrder || cart.items.length === 0}
+                        label={`Slide to order • ${formatINR(Math.max(0, Math.round((cart.total - (appliedOffer?.discountAmount || 0)) * 100) / 100))}`}
+                        doneLabel={packOrderRequested && !isPickupMode ? "Choose items" : "Ordered"}
+                        errorLabel={slideOrderError}
+                        onConfirm={() => handlePlaceOrder({ throwOnError: true })}
+                        onError={(reason) => {
+                          const msg = reason instanceof Error ? reason.message : "Order failed";
+                          setSlideOrderError(msg.length > 28 ? "Order failed, try again" : msg);
+                        }}
+                      />
+                    )}
                   </div>
                 )}
               </div>

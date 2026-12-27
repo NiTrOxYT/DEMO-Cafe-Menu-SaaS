@@ -48,6 +48,7 @@ import {
 } from "@/lib/analytics/types";
 import { AnalyticsRawData, AnalyticsService } from "@/lib/analytics/service";
 import { calculateAnalytics, calculateScopedExpenses } from "@/lib/analytics/calculations";
+import { createCategoryLookup } from "@/lib/analytics/categories";
 import { formatDateKey, getIndiaDateParts, getOrderDate, makeIndiaDate } from "@/lib/analytics/date-utils";
 import {
   buildOrderNetRevenueMap,
@@ -288,13 +289,34 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
 
   function handleExportExcel() {
     const netMap = buildOrderNetRevenueMap(analytics.scopedOrders);
-    const istDate = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+    const categoryLookup = createCategoryLookup(rawData?.categories ?? [], rawData?.menuItems ?? []);
+    const round2 = (n: number) => Math.round(n * 100) / 100;
 
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    const getIstMeta = (dt: Date) => {
+      const { year, month, day } = getIndiaDateParts(dt);
+      const isoDate = `${year}-${pad2(month + 1)}-${pad2(day)}`;
+      const isoMonth = `${year}-${pad2(month + 1)}`;
+      const weekday = dt.toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
+      const time24 = dt.toLocaleTimeString("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+      const hour = Number(time24.split(":")[0] || 0) % 24;
+      const shift =
+        hour < 12
+          ? "Morning (Before 12)"
+          : hour < 16
+            ? "Afternoon (12-16)"
+            : hour < 20
+              ? "Evening (16-20)"
+              : "Night (20+)";
+      return { isoDate, isoMonth, weekday, time24, hour, shift };
+    };
+
+    const istDate = formatDateKey(new Date());
     const rangeLabel =
       range === "custom"
         ? `Custom (${customFrom || "Start"} to ${customTo || "Today"})`
@@ -308,16 +330,265 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
         new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
         "",
       ],
-      ["Gross Revenue (INR)", Math.round(analytics.grossRevenue), "Excludes cancelled & closed unpaid"],
-      ["Business Expenses (INR)", Math.round(totalExpenses * 100) / 100, `${scopedExpenses.length} expense entries`],
-      ["Net Income (After Expenses, INR)", Math.round(netIncomeAfterExpenses * 100) / 100, "Gross Revenue minus Business Expenses"],
-      ["Paid Revenue (INR)", Math.round(analytics.paidRevenue), "Collected Cash + UPI + Other"],
-      ["Pending Revenue (INR)", Math.round(analytics.pendingRevenue), "Active unpaid sessions"],
-      ["Cancelled Value (INR)", Math.round(analytics.cancelledValue), "Excluded from revenue"],
+      ["Gross Revenue (INR)", round2(analytics.grossRevenue), "Excludes cancelled & closed unpaid"],
+      ["Business Expenses (INR)", round2(totalExpenses), `${scopedExpenses.length} expense entries`],
+      ["Net Income (After Expenses, INR)", round2(netIncomeAfterExpenses), "Gross Revenue minus Business Expenses"],
+      ["Paid Revenue (INR)", round2(analytics.paidRevenue), "Collected Cash + UPI + Other"],
+      ["Pending Revenue (INR)", round2(analytics.pendingRevenue), "Active unpaid sessions"],
+      ["Cancelled Value (INR)", round2(analytics.cancelledValue), "Excluded from revenue"],
       ["Total Orders", analytics.scopedOrders.length, ""],
       ["Completed Orders", analytics.completedOrders.length, ""],
-      ["Average Order Value (INR)", Math.round(analytics.avgOrder), ""],
+      ["Average Order Value (INR)", round2(analytics.avgOrder), ""],
+      ["Avg Items / Order", round2(analytics.avgItems), ""],
       ["Completion Rate (%)", Math.round(analytics.completionRate * 10) / 10, ""],
+      ["Peak Hour", analytics.peakHour, ""],
+    ];
+
+    const orderRows: ExcelCellValue[][] = [
+      [
+        "Order #",
+        "Order ID",
+        "Session ID",
+        "Date (YYYY-MM-DD)",
+        "Month",
+        "Weekday",
+        "Time (IST 24h)",
+        "Hour (0-23)",
+        "Shift",
+        "Channel",
+        "Table / Walk-in",
+        "Guest",
+        "Status",
+        "Revenue Included",
+        "Paid",
+        "Payment Mode",
+        "Cash Paid (INR)",
+        "UPI Paid (INR)",
+        "Item Count",
+        "Items",
+        "Subtotal (INR)",
+        "Discount (INR)",
+        "Tax (INR)",
+        "Order Total (INR)",
+        "Net Revenue (INR)",
+        "Promo Code",
+        "Notes",
+      ],
+    ];
+
+    const orderItemRows: ExcelCellValue[][] = [
+      [
+        "Order #",
+        "Order ID",
+        "Session ID",
+        "Date (YYYY-MM-DD)",
+        "Month",
+        "Weekday",
+        "Time (IST 24h)",
+        "Hour (0-23)",
+        "Shift",
+        "Channel",
+        "Table / Walk-in",
+        "Guest",
+        "Order Status",
+        "Revenue Included",
+        "Paid",
+        "Payment Mode",
+        "Category",
+        "Item Name",
+        "Serve Mode",
+        "Qty",
+        "Unit Price (INR)",
+        "Line Gross (INR)",
+        "Allocated Discount (INR)",
+        "Net Revenue (INR)",
+        "Promo Code",
+      ],
+    ];
+
+    const hourlyBuckets = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      allOrders: 0,
+      includedOrders: 0,
+      revenue: 0,
+    }));
+
+    for (const order of analytics.scopedOrders) {
+      const dt = getOrderDate(order);
+      const { isoDate, isoMonth, weekday, time24, hour, shift } = getIstMeta(dt);
+      const isCancelled = isCancelledOrder(order);
+      const isClosedUnpaid = isClosedUnpaidOrder(order);
+      const isIncluded = !isCancelled && !isClosedUnpaid;
+      const isPaid = isRevenueOrder(order);
+      const netRev = isIncluded
+        ? round2(netMap.get(order.id) ?? getOrderTotal(order))
+        : 0;
+      const split = getOrderPaymentSplit(order, netRev);
+      const tableDisplay = formatTableDisplay(getTableLabel(order));
+      const channel =
+        tableDisplay === "Pickup" || Boolean(order.pickup_time) ? "Pickup" : "Dine-In";
+      const guestName = order.guest_name || order.customer_name || order.customerName || "Guest";
+      const paymentMode = getOrderPaymentMode(order);
+      const items = order.order_items ?? [];
+      const itemCount = items.reduce((sum, it) => sum + Number(it?.quantity ?? 1), 0);
+      const itemsText = items
+        .map(
+          (it) =>
+            `${Number(it?.quantity ?? 1)} x ${it?.item_name || it?.name || it?.menu_items?.name || "Item"} @ ${Number(it?.price ?? 0)}`,
+        )
+        .join("; ");
+      const orderNum = getOrderDisplayNumber(order);
+      const discountAmt = Number(order.discount ?? 0);
+
+      hourlyBuckets[hour].allOrders += 1;
+      if (isIncluded) {
+        hourlyBuckets[hour].includedOrders += 1;
+        hourlyBuckets[hour].revenue += netRev;
+      }
+
+      orderRows.push([
+        orderNum,
+        order.id,
+        order.session_id ? Number(order.session_id) : "",
+        isoDate,
+        isoMonth,
+        weekday,
+        time24,
+        hour,
+        shift,
+        channel,
+        tableDisplay,
+        guestName,
+        order.status || "unknown",
+        isIncluded,
+        isPaid ? "Paid" : "Unpaid",
+        paymentMode,
+        split.cashAmount,
+        split.upiAmount,
+        itemCount,
+        itemsText,
+        round2(Number(order.subtotal ?? 0)),
+        round2(discountAmt),
+        round2(Number(order.tax ?? 0)),
+        round2(getOrderTotal(order)),
+        netRev,
+        order.promo_code || "",
+        order.notes || "",
+      ]);
+
+      const rawGrossLines = items.map((it) => {
+        const qty = Number(it?.quantity ?? 1);
+        const unitPrice = Number(it?.price ?? 0);
+        return { it, qty, unitPrice, lineGross: round2(qty * unitPrice) };
+      });
+      const totalLineGross = rawGrossLines.reduce((s, x) => s + x.lineGross, 0);
+      let remainingDiscount = discountAmt;
+      let remainingNet = netRev;
+
+      rawGrossLines.forEach(({ it, qty, unitPrice, lineGross }, idx) => {
+        const isLast = idx === rawGrossLines.length - 1;
+        const share = totalLineGross > 0 ? lineGross / totalLineGross : 1 / Math.max(1, rawGrossLines.length);
+        const allocDiscount = isLast ? round2(remainingDiscount) : round2(discountAmt * share);
+        remainingDiscount = round2(remainingDiscount - allocDiscount);
+
+        const itemNetRev = !isIncluded
+          ? 0
+          : isLast
+            ? round2(remainingNet)
+            : round2(netRev * share);
+        remainingNet = round2(remainingNet - itemNetRev);
+
+        const itemName = it?.item_name || it?.name || it?.menu_items?.name || "Item";
+        const category = categoryLookup.resolve(it);
+        const rawInstr = String(it?.special_instructions || "").toUpperCase();
+        const serveMode =
+          channel === "Pickup"
+            ? "Pickup"
+            : rawInstr.includes("PACK") || String(order.notes || "").includes("Pack: Whole order")
+              ? "Pack"
+              : "Dine-In";
+
+        orderItemRows.push([
+          orderNum,
+          order.id,
+          order.session_id ? Number(order.session_id) : "",
+          isoDate,
+          isoMonth,
+          weekday,
+          time24,
+          hour,
+          shift,
+          channel,
+          tableDisplay,
+          guestName,
+          order.status || "unknown",
+          isIncluded,
+          isPaid ? "Paid" : "Unpaid",
+          paymentMode,
+          category,
+          itemName,
+          serveMode,
+          qty,
+          round2(unitPrice),
+          lineGross,
+          allocDiscount,
+          itemNetRev,
+          order.promo_code || "",
+        ]);
+      });
+    }
+
+    const itemPerformanceRows: ExcelCellValue[][] = [
+      ["Rank", "Category", "Item Name", "Orders Count", "Units Sold", "Net Revenue (INR)", "Avg Rev / Unit (INR)"],
+      ...analytics.itemsByOrder.map((it, idx) => [
+        idx + 1,
+        it.category || "Other",
+        it.name,
+        it.orders,
+        it.quantity,
+        round2(it.revenue),
+        it.quantity > 0 ? round2(it.revenue / it.quantity) : 0,
+      ]),
+    ];
+
+    const categoryRows: ExcelCellValue[][] = [
+      ["Category", "Orders", "Items Sold", "Net Revenue (INR)", "Share (%)"],
+      ...analytics.categories.map((c) => [
+        c.name,
+        c.ordersCount,
+        c.itemsCount ?? 0,
+        round2(c.revenue),
+        c.percent,
+      ]),
+    ];
+
+    const hourlyRows: ExcelCellValue[][] = [
+      ["Hour (0-23)", "Time Slot", "Shift", "All Orders", "Included Orders", "Net Revenue (INR)", "Avg Order (INR)"],
+      ...hourlyBuckets.map((h) => [
+        h.hour,
+        `${pad2(h.hour)}:00 - ${pad2((h.hour + 1) % 24)}:00`,
+        h.hour < 12
+          ? "Morning (Before 12)"
+          : h.hour < 16
+            ? "Afternoon (12-16)"
+            : h.hour < 20
+              ? "Evening (16-20)"
+              : "Night (20+)",
+        h.allOrders,
+        h.includedOrders,
+        round2(h.revenue),
+        h.includedOrders > 0 ? round2(h.revenue / h.includedOrders) : 0,
+      ]),
+    ];
+
+    const trendRows: ExcelCellValue[][] = [
+      ["Period", "Orders", "Paid Revenue (INR)", "Avg Order Value (INR)"],
+      ...analytics.dayTrend.map((d) => [
+        d.label,
+        d.orders,
+        round2(d.revenue),
+        d.orders > 0 ? round2(d.revenue / d.orders) : 0,
+      ]),
     ];
 
     const paymentModeRows: ExcelCellValue[][] = [
@@ -325,83 +596,26 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
       ...analytics.paymentModes.map((m) => [
         m.mode,
         m.orders,
-        Math.round(m.revenue * 100) / 100,
+        round2(m.revenue),
         m.mode === "Unpaid" ? 0 : m.percent,
       ]),
     ];
 
-    const orderRows: ExcelCellValue[][] = [
-      [
-        "Order #",
-        "DB ID",
-        "Date (IST)",
-        "Time (IST)",
-        "Table / Walk-in",
-        "Guest",
-        "Status",
-        "Paid",
-        "Payment Mode",
-        "Cash Paid (INR)",
-        "UPI Paid (INR)",
-        "Items",
-        "Subtotal (INR)",
-        "Discount (INR)",
-        "Tax (INR)",
-        "Order Total (INR)",
-        "Net Revenue (INR)",
-        "Notes",
-      ],
-      ...analytics.scopedOrders.map((order) => {
-        const dt = getOrderDate(order);
-        const isPaid = isRevenueOrder(order);
-        const netRev =
-          isCancelledOrder(order) || isClosedUnpaidOrder(order)
-            ? 0
-            : Math.round((netMap.get(order.id) ?? getOrderTotal(order)) * 100) / 100;
-        const split = getOrderPaymentSplit(order, netRev);
-        const itemsText = (order.order_items ?? [])
-          .map(
-            (it) =>
-              `${Number(it?.quantity ?? 1)} x ${it?.item_name || it?.name || it?.menu_items?.name || "Item"} @ ${Number(it?.price ?? 0)}`,
-          )
-          .join("; ");
-
+    const expenseRows: ExcelCellValue[][] = [
+      ["Expense ID", "Date (YYYY-MM-DD)", "Month", "Category", "Title", "Amount (INR)", "Notes", "Recorded By"],
+      ...scopedExpenses.map((exp) => {
+        const expDateStr = String(exp.expenseDate || "").slice(0, 10);
         return [
-          getOrderDisplayNumber(order),
-          order.id,
-          dt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
-          dt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }),
-          formatTableDisplay(getTableLabel(order)),
-          order.guest_name || order.customer_name || order.customerName || "Guest",
-          order.status || "unknown",
-          isPaid ? "Paid" : "Unpaid",
-          getOrderPaymentMode(order),
-          split.cashAmount,
-          split.upiAmount,
-          itemsText,
-          Number(order.subtotal ?? 0),
-          Number(order.discount ?? 0),
-          Number(order.tax ?? 0),
-          getOrderTotal(order),
-          netRev,
-          order.notes || "",
+          exp.id,
+          expDateStr,
+          expDateStr.slice(0, 7),
+          exp.category || "Other",
+          exp.title,
+          round2(Number(exp.amount || 0)),
+          exp.notes || "",
+          exp.createdBy || "",
         ];
       }),
-    ];
-
-    const itemRows: ExcelCellValue[][] = [
-      ["Item Name", "Quantity Sold", "Orders", "Net Revenue (INR)"],
-      ...analytics.revenueItems.map((it) => [
-        it.name,
-        it.quantity,
-        it.orders,
-        Math.round(it.revenue * 100) / 100,
-      ]),
-    ];
-
-    const trendRows: ExcelCellValue[][] = [
-      ["Period", "Orders", "Paid Revenue (INR)"],
-      ...analytics.dayTrend.map((d) => [d.label, d.orders, Math.round(d.revenue * 100) / 100]),
     ];
 
     const fileRangeSlug =
@@ -409,11 +623,15 @@ export default function AnalyticsPage({ isActive = true }: { isActive?: boolean 
         ? `custom-${customFrom || "start"}-to-${customTo || "today"}`
         : range;
     downloadXlsxWorkbook(`kusum-kunja-analytics-${fileRangeSlug}-${istDate}.xlsx`, [
-      { name: "Summary", rows: summaryRows },
-      { name: "Payment Modes", rows: paymentModeRows },
+      { name: "Summary", rows: summaryRows, autoFilter: false },
+      { name: "Order Items", rows: orderItemRows },
       { name: "Orders", rows: orderRows },
-      { name: "Top Items", rows: itemRows },
+      { name: "Item Performance", rows: itemPerformanceRows },
+      { name: "Categories", rows: categoryRows },
+      { name: "Hourly Demand", rows: hourlyRows },
       { name: "Daily Trend", rows: trendRows },
+      { name: "Payment Modes", rows: paymentModeRows },
+      { name: "Expenses", rows: expenseRows },
     ]);
   }
 

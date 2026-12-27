@@ -3,6 +3,10 @@ export type ExcelCellValue = string | number | boolean | null | undefined;
 export interface ExcelSheet {
   name: string;
   rows: ExcelCellValue[][];
+  /** Add Excel column filter dropdowns on row 1 (default: true when >= 2 columns) */
+  autoFilter?: boolean;
+  /** Freeze row 1 header so labels remain visible while scrolling (default: true) */
+  freezeHeader?: boolean;
 }
 
 const CRC_TABLE = (() => {
@@ -58,14 +62,25 @@ function sanitizeSheetName(name: string, index: number, used: Set<string>): stri
   return candidate;
 }
 
-function buildWorksheetXml(rows: ExcelCellValue[][]): string {
+function buildWorksheetXml(sheet: ExcelSheet): string {
+  const { rows } = sheet;
+  const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
+  const useAutoFilter = sheet.autoFilter !== false && rows.length > 0 && maxCols > 1;
+  const freezeHeader = sheet.freezeHeader !== false && rows.length > 0;
+
   const colWidths: number[] = [];
-  for (const row of rows) {
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const row = rows[rIdx];
+    const headerPad = rIdx === 0 && useAutoFilter ? 4 : 0;
     row.forEach((cell, cIdx) => {
-      const len = cell === null || cell === undefined ? 0 : String(cell).length;
+      const len = (cell === null || cell === undefined ? 0 : String(cell).length) + headerPad;
       colWidths[cIdx] = Math.min(48, Math.max(colWidths[cIdx] || 10, len + 3));
     });
   }
+
+  const sheetViewsXml = freezeHeader
+    ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+    : "";
 
   const colsXml =
     colWidths.length > 0
@@ -94,11 +109,17 @@ function buildWorksheetXml(rows: ExcelCellValue[][]): string {
     })
     .join("");
 
+  const autoFilterXml = useAutoFilter
+    ? `<autoFilter ref="A1:${colLetters(maxCols - 1)}${rows.length}"/>`
+    : "";
+
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    sheetViewsXml +
     colsXml +
     `<sheetData>${rowsXml}</sheetData>` +
+    autoFilterXml +
     `</worksheet>`
   );
 }
@@ -172,8 +193,8 @@ export function buildXlsxBytes(rawSheets: ExcelSheet[]): Uint8Array {
   const encoder = new TextEncoder();
   const usedNames = new Set<string>();
   const sheets = rawSheets.map((s, i) => ({
+    ...s,
     name: sanitizeSheetName(s.name, i, usedNames),
-    rows: s.rows,
   }));
 
   const contentTypes =
@@ -246,7 +267,7 @@ export function buildXlsxBytes(rawSheets: ExcelSheet[]): Uint8Array {
     { path: "xl/styles.xml", data: encoder.encode(stylesXml) },
     ...sheets.map((s, i) => ({
       path: `xl/worksheets/sheet${i + 1}.xml`,
-      data: encoder.encode(buildWorksheetXml(s.rows)),
+      data: encoder.encode(buildWorksheetXml(s)),
     })),
   ];
 

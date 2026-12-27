@@ -12,6 +12,7 @@ export interface OrderItem {
   name?: string | null;
   price?: number | string | null;
   quantity?: number | string | null;
+  special_instructions?: string | null;
   menu_items?: { name?: string | null } | null;
 }
 
@@ -29,6 +30,7 @@ export interface Order {
   table_id?: number | string | null;
   table_number?: string | null;
   tableNumber?: string | null;
+  pickup_time?: string | null;
   customer_name?: string | null;
   customerName?: string | null;
   guest_name?: string | null;

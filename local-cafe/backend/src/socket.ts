@@ -301,19 +301,26 @@ export function initSocket(server: HTTPServer): SocketIOServer {
           return;
         }
 
-        const effectiveGuestToken = guestToken || parsed.guest_token;
-        if (!effectiveGuestToken) {
+        const candidateTokens = [
+          guestToken,
+          parsed.guest_token,
+          ...Object.entries(parsed)
+            .filter(([key]) => key.startsWith("guest_token_"))
+            .map(([, val]) => val),
+        ].filter((t): t is string => Boolean(t));
+
+        if (candidateTokens.length === 0) {
           socket.emit("error", { message: "guestToken is required to join session room" });
           return;
         }
 
-        const hash = hashGuestToken(effectiveGuestToken);
+        const candidateHashes = Array.from(new Set(candidateTokens.map((t) => hashGuestToken(t))));
         const res = await query(`
           SELECT m.id, m.session_id, s.status, s.table_number
           FROM table_session_members m
           JOIN table_sessions s ON m.session_id = s.id
-          WHERE m.session_id = $1 AND m.guest_token_hash = $2 AND s.status = 'active'
-        `, [sessionId, hash]);
+          WHERE m.session_id = $1 AND m.guest_token_hash = ANY($2::text[]) AND s.status = 'active'
+        `, [sessionId, candidateHashes]);
 
         if (res.rows.length === 0) {
           socket.emit("error", { message: "Invalid or expired table session membership" });
@@ -365,6 +372,24 @@ export function broadcastSessionUpdated(session: any) {
   if (!io) return;
   io.to("admin").emit("session:updated", session);
   io.to(`session:${session.id}`).emit("session:updated", session);
+}
+
+export function broadcastSessionPartnerScan(sessionId: number, tableNumber: string) {
+  if (!io) return;
+  io.to(`session:${sessionId}`).emit("session:partner_scan", {
+    sessionId,
+    tableNumber,
+    requestedAt: Date.now(),
+  });
+}
+
+export function broadcastSessionCartUpdated(sessionId: number, items: any[]) {
+  if (!io) return;
+  io.to(`session:${sessionId}`).emit("session:cart_updated", {
+    sessionId,
+    items,
+    updatedAt: Date.now(),
+  });
 }
 
 export function broadcastSessionFinished(sessionId: number, tableNumber: string) {

@@ -242,7 +242,12 @@ export async function runMigrations() {
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS cash_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS manual_discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS join_code TEXT;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS cart_items JSONB NOT NULL DEFAULT '[]'::jsonb;
       CREATE INDEX IF NOT EXISTS idx_table_sessions_is_paid ON table_sessions(is_paid);
+
+      -- Relax party_size constraint up to 20 guests so partners can pair dynamically without pre-selecting party size (idempotent)
+      ALTER TABLE table_sessions DROP CONSTRAINT IF EXISTS table_sessions_party_size_check;
+      ALTER TABLE table_sessions ADD CONSTRAINT table_sessions_party_size_check CHECK (party_size BETWEEN 1 AND 20);
 
       -- Update table_sessions status check to permit 'closed' alongside 'active' and 'finished' (idempotent)
       ALTER TABLE table_sessions DROP CONSTRAINT IF EXISTS table_sessions_status_check;

@@ -18,12 +18,109 @@ import {
 import {
   broadcastSessionCreated,
   broadcastSessionUpdated,
+  broadcastSessionPartnerScan,
+  broadcastSessionCartUpdated,
   broadcastSessionFinished,
   broadcastSessionClosed,
   getSessionAutoCloseAt,
 } from "../socket.js";
 
 const router = Router();
+
+const PARTNER_SCAN_TTL_MS = 15 * 60 * 1000;
+const pendingPartnerScans = new Map<number, number>();
+
+function markPartnerScanPending(sessionId: number): void {
+  pendingPartnerScans.set(sessionId, Date.now() + PARTNER_SCAN_TTL_MS);
+}
+
+function clearPartnerScanPending(sessionId: number): void {
+  pendingPartnerScans.delete(sessionId);
+}
+
+function hasPartnerScanPending(sessionId: number): boolean {
+  const expiresAt = pendingPartnerScans.get(sessionId);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    pendingPartnerScans.delete(sessionId);
+    return false;
+  }
+  return true;
+}
+
+interface SharedCartItem {
+  id: number;
+  name: string;
+  price: number;
+  quantity: number;
+  imageUrl?: string;
+  sizeLabel?: string;
+}
+
+function normalizeCartItems(raw: any): SharedCartItem[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: SharedCartItem[] = [];
+  for (const row of raw) {
+    const id = Number(row?.id);
+    const price = Number(row?.price);
+    const quantity = Math.min(99, Math.max(0, Math.floor(Number(row?.quantity))));
+    const name = typeof row?.name === "string" ? row.name.trim() : "";
+    if (!Number.isInteger(id) || id <= 0 || !Number.isFinite(price) || price < 0 || quantity <= 0 || !name) {
+      continue;
+    }
+    clean.push({
+      id,
+      name,
+      price,
+      quantity,
+      ...(typeof row?.imageUrl === "string" && row.imageUrl ? { imageUrl: row.imageUrl } : {}),
+      ...(typeof row?.sizeLabel === "string" && row.sizeLabel ? { sizeLabel: row.sizeLabel } : {}),
+    });
+  }
+  return clean;
+}
+
+function applyCartMutation(current: SharedCartItem[], body: any): SharedCartItem[] | null {
+  const action = body?.action;
+  if (action === "clear") return [];
+
+  if (action === "add") {
+    const rawItem = body?.item;
+    const id = Number(rawItem?.id);
+    const price = Number(rawItem?.price);
+    const name = typeof rawItem?.name === "string" ? rawItem.name.trim() : "";
+    if (!Number.isInteger(id) || id <= 0 || !Number.isFinite(price) || price < 0 || !name) {
+      return null;
+    }
+    const sizeLabel = typeof rawItem?.sizeLabel === "string" && rawItem.sizeLabel ? rawItem.sizeLabel : undefined;
+    const imageUrl = typeof rawItem?.imageUrl === "string" && rawItem.imageUrl ? rawItem.imageUrl : undefined;
+    const existing = current.find((i) => i.id === id && (i.sizeLabel || "") === (sizeLabel || ""));
+    if (existing) {
+      return current.map((i) =>
+        i.id === id && (i.sizeLabel || "") === (sizeLabel || "")
+          ? { ...i, quantity: Math.min(99, i.quantity + 1) }
+          : i
+      );
+    }
+    return [...current, { id, name, price, quantity: 1, ...(imageUrl ? { imageUrl } : {}), ...(sizeLabel ? { sizeLabel } : {}) }];
+  }
+
+  if (action === "remove") {
+    const id = Number(body?.id);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    const hasSizeLabel = body?.sizeLabel !== undefined;
+    const sizeLabel = typeof body?.sizeLabel === "string" ? body.sizeLabel : "";
+    const targetIdx = hasSizeLabel
+      ? current.findIndex((i) => i.id === id && (i.sizeLabel || "") === sizeLabel)
+      : current.map((i) => i.id).lastIndexOf(id);
+    if (targetIdx === -1) return current;
+    const target = current[targetIdx];
+    if (target.quantity <= 1) return current.filter((_, idx) => idx !== targetIdx);
+    return current.map((i, idx) => (idx === targetIdx ? { ...i, quantity: i.quantity - 1 } : i));
+  }
+
+  return null;
+}
 
 const joinAttemptLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
@@ -53,7 +150,7 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
     const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await query(
-      `SELECT id, cafe_id, table_number, party_size, status, join_code, created_at
+      `SELECT id, cafe_id, table_number, party_size, status, join_code, cart_items, created_at
        FROM table_sessions
        WHERE table_number = $1 AND status = 'active'
        ORDER BY created_at DESC
@@ -74,7 +171,7 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
       [session.id]
     );
     const membersCount = parseInt(membersCountRes.rows[0]?.count || "0", 10);
-    const isFull = membersCount >= session.party_size;
+    const isFull = membersCount >= 20;
 
     // Check if current guest is already a member
     let isMember = false;
@@ -94,6 +191,12 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
       }
     }
 
+    // Notify first guest's device that a partner just scanned this table's QR
+    if (!isMember && !isFull && String(req.query.silent || "") !== "1") {
+      markPartnerScanPending(session.id);
+      broadcastSessionPartnerScan(session.id, session.table_number);
+    }
+
     res.json({
       active: true,
       session: {
@@ -107,7 +210,9 @@ router.get("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, async
       membersCount,
       isFull,
       isMember,
+      partnerScanPending: isMember ? hasPartnerScanPending(session.id) : false,
       requiresJoinCode: !isMember && !isFull && Boolean(session.join_code),
+      ...(isMember ? { cartItems: normalizeCartItems(session.cart_items) } : {}),
       member: memberData
         ? {
             id: memberData.id,
@@ -133,10 +238,10 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
     const tableNumber = String(req.params.tableNumber).trim();
     const { partySize, guestName } = req.body || {};
 
-    const size = parseInt(String(partySize), 10);
-    if (![1, 2, 3, 4].includes(size)) {
+    const size = partySize !== undefined && partySize !== null ? parseInt(String(partySize), 10) : 1;
+    if (!Number.isInteger(size) || size < 1 || size > 20) {
       res.status(400).json({
-        error: "Invalid party size. Allowed choices are exactly: 1, 2, 3, 4.",
+        error: "Invalid party size. Allowed range is 1 to 20.",
       });
       return;
     }
@@ -211,6 +316,7 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
         guestName: member.guest_name,
       },
       membersCount: 1,
+      cartItems: [],
     });
   } catch (err: any) {
     await client.query("ROLLBACK");
@@ -235,7 +341,7 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
     const guestToken = getGuestTokenFromRequest(req, tableNumber);
 
     const sessionRes = await client.query(
-      `SELECT id, table_number, party_size, status, join_code, created_at
+      `SELECT id, table_number, party_size, status, join_code, cart_items, created_at
        FROM table_sessions
        WHERE table_number = $1 AND status = 'active'
        ORDER BY created_at DESC
@@ -285,6 +391,7 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
             guestName: member.guest_name,
           },
           membersCount: parseInt(countRes.rows[0]?.count || "1", 10),
+          cartItems: normalizeCartItems(session.cart_items),
           alreadyMember: true,
         });
         return;
@@ -313,7 +420,7 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
 
     // Lock session row to prevent race conditions on simultaneous joins
     const lockRes = await client.query(
-      "SELECT id, party_size FROM table_sessions WHERE id = $1 AND status = 'active' FOR UPDATE",
+      "SELECT id, party_size, cart_items FROM table_sessions WHERE id = $1 AND status = 'active' FOR UPDATE",
       [session.id]
     );
 
@@ -329,8 +436,8 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
     );
     const currentMembers = parseInt(currentMembersRes.rows[0]?.count || "0", 10);
 
-    // Strictly enforce capacity
-    if (currentMembers >= session.party_size) {
+    // Safety cap against abuse; party_size expands dynamically as partners pair via QR or 4-digit code
+    if (currentMembers >= 20) {
       await client.query("ROLLBACK");
       res.status(403).json({
         error: "This table session is full",
@@ -343,27 +450,36 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
 
     // Add new member
     const { token: plainToken, hash: tokenHash } = generateGuestToken();
-    const guestNumber = currentMembers + 1;
+    const newMembersCount = currentMembers + 1;
 
     const insertMemberRes = await client.query(
       `INSERT INTO table_session_members (
         session_id, guest_token_hash, guest_name, is_first_guest, created_at
       ) VALUES ($1, $2, $3, false, NOW())
       RETURNING *`,
-      [session.id, tokenHash, guestName || `Guest ${guestNumber}`]
+      [session.id, tokenHash, guestName || `Guest ${newMembersCount}`]
     );
     const newMember = insertMemberRes.rows[0];
 
-    await client.query("COMMIT");
+    const updatedSessRes = await client.query(
+      `UPDATE table_sessions
+       SET party_size = GREATEST(party_size, $1)
+       WHERE id = $2
+       RETURNING party_size`,
+      [newMembersCount, session.id]
+    );
+    const updatedPartySize = Number(updatedSessRes.rows[0]?.party_size || newMembersCount);
 
-    const newMembersCount = currentMembers + 1;
+    await client.query("COMMIT");
+    clearPartnerScanPending(session.id);
 
     // Broadcast session member update to other guests and admin
     broadcastSessionUpdated({
       id: session.id,
       tableNumber: session.table_number,
-      partySize: session.party_size,
+      partySize: updatedPartySize,
       membersCount: newMembersCount,
+      partnerScanPending: false,
       status: session.status,
     });
 
@@ -374,7 +490,7 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
       session: {
         id: session.id,
         tableNumber: session.table_number,
-        partySize: session.party_size,
+        partySize: updatedPartySize,
         status: session.status,
         joinCode: session.join_code,
         createdAt: session.created_at,
@@ -387,10 +503,89 @@ router.post("/tables/:tableNumber/session/join", joinAttemptLimiter, requireCust
         guestName: newMember.guest_name,
       },
       membersCount: newMembersCount,
+      cartItems: normalizeCartItems(lockRes.rows[0]?.cart_items),
     });
   } catch (err: any) {
     await client.query("ROLLBACK");
     res.status(500).json({ error: "Failed to join table session", details: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+/**
+ * POST /api/sessions/:id/cart
+ * Atomically mutates the shared cart for an active table session and broadcasts updates to all paired devices.
+ */
+router.post("/sessions/:id/cart", async (req: Request, res: Response) => {
+  const client = await pool.connect();
+  try {
+    const sessionId = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(sessionId) || sessionId <= 0) {
+      res.status(400).json({ error: "Invalid session ID" });
+      return;
+    }
+
+    const sessionRes = await client.query(
+      "SELECT id, table_number, status FROM table_sessions WHERE id = $1",
+      [sessionId]
+    );
+    if (sessionRes.rows.length === 0) {
+      res.status(404).json({ error: "Session not found" });
+      return;
+    }
+    const session = sessionRes.rows[0];
+    if (session.status !== "active") {
+      res.status(403).json({ error: "This table session has ended." });
+      return;
+    }
+
+    const guestToken = getGuestTokenFromRequest(req, String(session.table_number));
+    if (!guestToken) {
+      res.status(401).json({ error: "Guest token required to update table cart" });
+      return;
+    }
+
+    const hash = hashGuestToken(guestToken);
+    const memberRes = await client.query(
+      "SELECT id FROM table_session_members WHERE session_id = $1 AND guest_token_hash = $2",
+      [sessionId, hash]
+    );
+    if (memberRes.rows.length === 0) {
+      res.status(403).json({ error: "Access denied. Not a member of this table session." });
+      return;
+    }
+
+    await client.query("BEGIN");
+    const lockedRes = await client.query(
+      "SELECT cart_items FROM table_sessions WHERE id = $1 AND status = 'active' FOR UPDATE",
+      [sessionId]
+    );
+    if (lockedRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(403).json({ error: "Table session is no longer active." });
+      return;
+    }
+
+    const currentItems = normalizeCartItems(lockedRes.rows[0].cart_items);
+    const nextItems = applyCartMutation(currentItems, req.body);
+    if (!nextItems) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Invalid cart action" });
+      return;
+    }
+
+    await client.query(
+      "UPDATE table_sessions SET cart_items = $1::jsonb WHERE id = $2",
+      [JSON.stringify(nextItems), sessionId]
+    );
+    await client.query("COMMIT");
+
+    broadcastSessionCartUpdated(sessionId, nextItems);
+    res.json({ items: nextItems });
+  } catch (err: any) {
+    await client.query("ROLLBACK").catch(() => {});
+    res.status(500).json({ error: "Failed to update shared cart", details: err.message });
   } finally {
     client.release();
   }

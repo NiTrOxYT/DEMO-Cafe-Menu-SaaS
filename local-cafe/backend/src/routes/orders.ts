@@ -17,6 +17,7 @@ import {
   broadcastOrderItemServedChanged,
   broadcastOrderDeleted,
   broadcastSessionCreated,
+  broadcastSessionCartUpdated,
 } from "../socket.js";
 import { validateOfferCode, validateOfferById } from "./offers.js";
 import { deductOrderRawMaterials, reverseOrderRawMaterials } from "./rawMaterials.js";
@@ -1374,6 +1375,14 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
     // 3. Deduct stock for tracked menu items (validates sufficient stock, applies transactionally)
     await deductOrderInventory(client, order.id, items, appliedOfferId);
 
+    // 4. Clear shared session cart when a dine-in guest places an order
+    if (resolvedSessionId) {
+      await client.query(
+        "UPDATE table_sessions SET cart_items = '[]'::jsonb WHERE id = $1",
+        [resolvedSessionId]
+      );
+    }
+
     await client.query("COMMIT");
 
     order.order_items = insertedItems;
@@ -1388,6 +1397,9 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
         status: createdPickupSession.status,
         createdAt: createdPickupSession.created_at,
       });
+    }
+    if (resolvedSessionId) {
+      broadcastSessionCartUpdated(resolvedSessionId, []);
     }
     broadcastOrderCreated(order);
     void sendNewOrderPushNotification(order, "new");

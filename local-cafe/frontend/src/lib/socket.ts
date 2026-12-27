@@ -164,6 +164,22 @@ export function onSessionUpdated(callback: (session: any) => void): () => void {
   return () => { s.off("session:updated", callback); };
 }
 
+export function onSessionPartnerScan(
+  callback: (data: { sessionId: number; tableNumber: string; requestedAt: number }) => void,
+): () => void {
+  const s = getSocket();
+  s.on("session:partner_scan", callback);
+  return () => { s.off("session:partner_scan", callback); };
+}
+
+export function onSessionCartUpdated(
+  callback: (data: { sessionId: number; items: any[]; updatedAt: number }) => void,
+): () => void {
+  const s = getSocket();
+  s.on("session:cart_updated", callback);
+  return () => { s.off("session:cart_updated", callback); };
+}
+
 export function onSessionFinished(callback: (data: { sessionId: number; tableNumber: string }) => void): () => void {
   const s = getSocket();
   s.on("session:finished", callback);

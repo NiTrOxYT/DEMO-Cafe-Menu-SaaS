@@ -154,7 +154,9 @@ export interface TableSessionStatusResponse {
   membersCount?: number;
   isFull?: boolean;
   isMember?: boolean;
+  partnerScanPending?: boolean;
   requiresJoinCode?: boolean;
+  cartItems?: any[];
   member?: {
     id: number;
     isFirstGuest: boolean;
@@ -684,18 +686,23 @@ export async function deleteOrder(id: number): Promise<any> {
 // TABLE SESSIONS
 // ==========================================
 
-export async function getTableSession(tableNumber: string, guestToken?: string): Promise<TableSessionStatusResponse> {
+export async function getTableSession(
+  tableNumber: string,
+  guestToken?: string,
+  silent?: boolean
+): Promise<TableSessionStatusResponse> {
   const headers: Record<string, string> = {};
   if (guestToken) headers["x-guest-token"] = guestToken;
-  return request(`/api/tables/${encodeURIComponent(tableNumber)}/session`, { headers });
+  const query = silent ? "?silent=1" : "";
+  return request(`/api/tables/${encodeURIComponent(tableNumber)}/session${query}`, { headers });
 }
 
 export async function createTableSession(
   tableNumber: string,
-  partySize: number,
+  partySize: number = 1,
   guestName?: string
-): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number }> {
-  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number }>(
+): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; cartItems?: any[] }> {
+  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; cartItems?: any[] }>(
     `/api/tables/${encodeURIComponent(tableNumber)}/session`,
     {
       method: "POST",
@@ -713,10 +720,10 @@ export async function joinTableSession(
   guestToken?: string,
   guestName?: string,
   joinCode?: string
-): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; alreadyMember?: boolean }> {
+): Promise<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; cartItems?: any[]; alreadyMember?: boolean }> {
   const headers: Record<string, string> = {};
   if (guestToken) headers["x-guest-token"] = guestToken;
-  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; alreadyMember?: boolean }>(
+  const data = await request<{ session: TableSession; guestToken: string; customerToken?: string; member: any; membersCount: number; cartItems?: any[]; alreadyMember?: boolean }>(
     `/api/tables/${encodeURIComponent(tableNumber)}/session/join`,
     {
       method: "POST",
@@ -728,6 +735,23 @@ export async function joinTableSession(
     setCustomerAccessToken(data.customerToken);
   }
   return data;
+}
+
+export async function mutateSessionCart(
+  sessionId: number,
+  payload:
+    | { action: "add"; item: { id: number; name: string; price: number; imageUrl?: string; sizeLabel?: string } }
+    | { action: "remove"; id: number; sizeLabel?: string }
+    | { action: "clear" },
+  guestToken?: string
+): Promise<{ items: any[] }> {
+  const headers: Record<string, string> = {};
+  if (guestToken) headers["x-guest-token"] = guestToken;
+  return request(`/api/sessions/${sessionId}/cart`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function getSessionOrders(sessionId: number, guestToken?: string): Promise<Order[]> {

@@ -6,6 +6,7 @@ import {
   getTableSession,
   createTableSession,
   joinTableSession,
+  mutateSessionCart,
   getSessionOrders,
   cancelOrder,
   getOffers,
@@ -43,6 +44,7 @@ import SlideCommit from "@/components/SlideCommit";
 const Grainient = lazy(() => import("@/components/ui/grainient"));
 const PromotionCardView = lazy(() => import("@/components/PromotionCardView"));
 const OffersGiftOverlay = lazy(() => import("@/components/OffersGiftOverlay"));
+const TablePairingScreen = lazy(() => import("@/components/TablePairingScreen"));
 import {
   joinOrderRoom,
   joinSessionRoom,
@@ -51,6 +53,8 @@ import {
   onOrderUpdated,
   onOrderCreated,
   onSessionFinished,
+  onSessionPartnerScan,
+  onSessionCartUpdated,
   onSessionUpdated,
   onSocketConnect,
 } from "@/lib/socket";
@@ -110,6 +114,7 @@ import {
   Users,
   QrCode,
   Phone,
+  Copy,
 } from "lucide-react";
 
 // --- Color System Tokens ---
@@ -407,53 +412,121 @@ function getCustomerReviewKey(): string {
   return reviewerKey;
 }
 
-// --- Custom Cart Hook ---
+// --- Custom Cart Hook (local + live shared table-session sync) ---
 function useCart() {
   const [items, setItems] = useState<CartItem[]>([]);
+  const syncTargetRef = useRef<{ sessionId: number | null; guestToken: string }>({
+    sessionId: null,
+    guestToken: "",
+  });
+  const pendingMutationsRef = useRef(0);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
 
-  const add = useCallback((item: MenuItem, sizeOption?: { label: string; price: number }) => {
-    const sizeLabel = sizeOption?.label;
-    const itemPrice = sizeOption ? sizeOption.price : item.price;
-    setItems((prev) => {
-      const existing = prev.find((i) => i.id === item.id && (i.sizeLabel || "") === (sizeLabel || ""));
-      if (existing)
-        return prev.map((i) =>
-          i.id === item.id && (i.sizeLabel || "") === (sizeLabel || "")
-            ? { ...i, quantity: i.quantity + 1 }
-            : i,
-        );
-      return [
-        ...prev,
-        {
+  const setSyncTarget = useCallback((sessionId: number | null, guestToken: string = "") => {
+    syncTargetRef.current = { sessionId, guestToken };
+  }, []);
+
+  const replaceItems = useCallback((nextItems: CartItem[], force = false) => {
+    if (!force && pendingMutationsRef.current > 0) return;
+    setItems(Array.isArray(nextItems) ? nextItems : []);
+  }, []);
+
+  const enqueueMutation = useCallback(
+    (
+      payload:
+        | { action: "add"; item: { id: number; name: string; price: number; imageUrl?: string; sizeLabel?: string } }
+        | { action: "remove"; id: number; sizeLabel?: string }
+        | { action: "clear" },
+    ) => {
+      const target = syncTargetRef.current;
+      if (!target.sessionId) return;
+      const sid = target.sessionId;
+      const token = target.guestToken;
+      pendingMutationsRef.current += 1;
+      queueRef.current = queueRef.current
+        .then(async () => {
+          const res = await mutateSessionCart(sid, payload, token);
+          pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+          if (pendingMutationsRef.current === 0 && Array.isArray(res?.items) && syncTargetRef.current.sessionId === sid) {
+            setItems(res.items);
+          }
+        })
+        .catch(() => {
+          pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+        });
+    },
+    [],
+  );
+
+  const add = useCallback(
+    (item: MenuItem, sizeOption?: { label: string; price: number }) => {
+      const sizeLabel = sizeOption?.label;
+      const itemPrice = sizeOption ? sizeOption.price : item.price;
+      setItems((prev) => {
+        const existing = prev.find((i) => i.id === item.id && (i.sizeLabel || "") === (sizeLabel || ""));
+        if (existing)
+          return prev.map((i) =>
+            i.id === item.id && (i.sizeLabel || "") === (sizeLabel || "")
+              ? { ...i, quantity: i.quantity + 1 }
+              : i,
+          );
+        return [
+          ...prev,
+          {
+            id: item.id,
+            name: item.name,
+            price: itemPrice,
+            quantity: 1,
+            imageUrl: item.imageUrl,
+            sizeLabel,
+          },
+        ];
+      });
+      enqueueMutation({
+        action: "add",
+        item: {
           id: item.id,
           name: item.name,
           price: itemPrice,
-          quantity: 1,
           imageUrl: item.imageUrl,
           sizeLabel,
         },
-      ];
-    });
-  }, []);
+      });
+    },
+    [enqueueMutation],
+  );
 
-  const remove = useCallback((id: number, sizeLabel?: string) => {
-    setItems((prev) => {
-      const targetIdx =
-        sizeLabel !== undefined
-          ? prev.findIndex((i) => i.id === id && (i.sizeLabel || "") === (sizeLabel || ""))
-          : prev.map((i) => i.id).lastIndexOf(id);
-      if (targetIdx === -1) return prev;
-      const existing = prev[targetIdx];
-      if (existing.quantity === 1) return prev.filter((_, idx) => idx !== targetIdx);
-      return prev.map((i, idx) => (idx === targetIdx ? { ...i, quantity: i.quantity - 1 } : i));
-    });
-  }, []);
+  const remove = useCallback(
+    (id: number, sizeLabel?: string) => {
+      setItems((prev) => {
+        const targetIdx =
+          sizeLabel !== undefined
+            ? prev.findIndex((i) => i.id === id && (i.sizeLabel || "") === (sizeLabel || ""))
+            : prev.map((i) => i.id).lastIndexOf(id);
+        if (targetIdx === -1) return prev;
+        const existing = prev[targetIdx];
+        if (existing.quantity === 1) return prev.filter((_, idx) => idx !== targetIdx);
+        return prev.map((i, idx) => (idx === targetIdx ? { ...i, quantity: i.quantity - 1 } : i));
+      });
+      enqueueMutation({ action: "remove", id, sizeLabel });
+    },
+    [enqueueMutation],
+  );
 
-  const clear = useCallback(() => setItems([]), []);
+  const clear = useCallback(
+    (localOnly = false) => {
+      setItems([]);
+      if (!localOnly) {
+        enqueueMutation({ action: "clear" });
+      }
+    },
+    [enqueueMutation],
+  );
+
   const total = items.reduce((s, i) => s + i.price * i.quantity, 0);
   const count = items.reduce((s, i) => s + i.quantity, 0);
 
-  return { items, add, remove, clear, total, count };
+  return { items, add, remove, clear, replaceItems, setSyncTarget, total, count };
 }
 
 // ==========================================
@@ -1124,6 +1197,11 @@ export default function MenuPage() {
   };
 
   const cart = useCart();
+  const {
+    replaceItems: replaceCartItems,
+    clear: clearCart,
+    setSyncTarget: setCartSyncTarget,
+  } = cart;
 
   // State
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
@@ -1222,6 +1300,8 @@ export default function MenuPage() {
       setCurrentTableNumber(t);
       setJoinCodeInput("");
       setJoinCodeError(null);
+      cart.clear(true);
+      cart.setSyncTarget(null, "");
       const cleanUrl = `${window.location.pathname}?table=${encodeURIComponent(t)}`;
       window.history.replaceState({}, document.title, cleanUrl);
       setShowNoTableModal(false);
@@ -1300,7 +1380,14 @@ export default function MenuPage() {
   };
 
   // Table Session State
-  const [sessionStatus, setSessionStatus] = useState<"loading" | "needs_party_size" | "needs_join_code" | "active" | "full" | "finished" | "none">(
+  // ponytail: capture ?join=CODE on first render before verifyLocationAndAccess strips query params
+  const pendingPairCodeRef = useRef<string>(
+    typeof window !== "undefined"
+      ? (new URLSearchParams(window.location.search).get("join") || "").replace(/\D/g, "").slice(0, 4)
+      : ""
+  );
+  const sessionGuestTokenRef = useRef<string>("");
+  const [sessionStatus, setSessionStatus] = useState<"loading" | "needs_join_code" | "active" | "full" | "finished" | "none">(
     hasTable ? "loading" : "none"
   );
   const [joinCodeInput, setJoinCodeInput] = useState<string>("");
@@ -1308,9 +1395,12 @@ export default function MenuPage() {
   const [sessionData, setSessionData] = useState<TableSession | null>(null);
   const [sessionMember, setSessionMember] = useState<{ id: number; isFirstGuest: boolean; guestName?: string } | null>(null);
   const [sessionMembersCount, setSessionMembersCount] = useState<number>(1);
+  const [partnerScanPending, setPartnerScanPending] = useState<boolean>(false);
+  const [showPairPartnerModal, setShowPairPartnerModal] = useState<boolean>(false);
+  const [pairQrDataUrl, setPairQrDataUrl] = useState<string>("");
+  const [pairCodeCopied, setPairCodeCopied] = useState<boolean>(false);
   const [sessionOrders, setSessionOrders] = useState<Order[]>([]);
   const [cancellingOrderId, setCancellingOrderId] = useState<number | null>(null);
-  const [selectedPartySize, setSelectedPartySize] = useState<number>(2);
   const [isJoiningSession, setIsJoiningSession] = useState<boolean>(false);
   const [orderNotes, setOrderNotes] = useState<string>("");
   const [packOrderRequested, setPackOrderRequested] = useState<boolean>(false);
@@ -1670,25 +1760,66 @@ export default function MenuPage() {
     setSessionStatus("loading");
 
     try {
-      const res = await getTableSession(tableNumber, "");
+      const pendingJoinCode = pendingPairCodeRef.current;
+      const res = await getTableSession(tableNumber, sessionGuestTokenRef.current, Boolean(pendingJoinCode));
 
-      // Case 1: No active session exists for this table -> first guest sets party size
+      // Case 1: No active session exists -> first guest starts session immediately (no party-size gate)
       if (!res.active) {
         localStorage.removeItem(`table_guest_token_${tableNumber}`);
-        setSessionData(null);
-        setSessionMember(null);
-        setSessionOrders([]);
-        setSessionStatus("needs_party_size");
+        pendingPairCodeRef.current = "";
+        setPartnerScanPending(false);
+        setShowPairPartnerModal(false);
+        try {
+          const createRes = await createTableSession(tableNumber, 1);
+          sessionGuestTokenRef.current = createRes.guestToken || "";
+          cart.setSyncTarget(createRes.session.id, sessionGuestTokenRef.current);
+          cart.replaceItems(createRes.cartItems || [], true);
+          setSessionData(createRes.session);
+          setSessionMember(createRes.member);
+          setSessionMembersCount(createRes.membersCount || 1);
+          setSessionStatus("active");
+          joinSessionRoom(createRes.session.id, sessionGuestTokenRef.current);
+          fetchSessionOrders(createRes.session.id);
+        } catch (createErr: any) {
+          if (createErr?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(createErr?.message || "")) {
+            await verifyLocationAndAccess(false);
+            return;
+          }
+          // Concurrent session creation race: check once silently without infinite recursion
+          const retry = await getTableSession(tableNumber, sessionGuestTokenRef.current, true);
+          if (retry.active && retry.session) {
+            setSessionData(retry.session);
+            setSessionMembersCount(retry.membersCount || 1);
+            if (retry.isMember) {
+              cart.setSyncTarget(retry.session.id, sessionGuestTokenRef.current);
+              cart.replaceItems(retry.cartItems || [], true);
+              setSessionMember(retry.member || null);
+              setPartnerScanPending(Boolean(retry.partnerScanPending));
+              setSessionStatus("active");
+              joinSessionRoom(retry.session.id, sessionGuestTokenRef.current);
+              fetchSessionOrders(retry.session.id);
+            } else {
+              cart.setSyncTarget(null, "");
+              setSessionStatus(retry.isFull ? "full" : "needs_join_code");
+            }
+          } else {
+            setSessionStatus("active");
+          }
+        }
         return;
       }
 
       // Case 2: Active session exists and guest is already a member
       if (res.isMember && res.session) {
+        pendingPairCodeRef.current = "";
+        cart.setSyncTarget(res.session.id, sessionGuestTokenRef.current);
+        cart.replaceItems(res.cartItems || [], true);
         setSessionData(res.session);
         setSessionMember(res.member || null);
         setSessionMembersCount(res.membersCount || 1);
+        setPartnerScanPending(Boolean(res.partnerScanPending));
         setSessionStatus("active");
-        joinSessionRoom(res.session.id, "");
+        joinSessionRoom(res.session.id, sessionGuestTokenRef.current);
         fetchSessionOrders(res.session.id);
         return;
       }
@@ -1696,18 +1827,48 @@ export default function MenuPage() {
       // Case 3: Active session exists, but current device doesn't have a valid member token yet
       if (res.session) {
         if (res.isFull) {
+          pendingPairCodeRef.current = "";
+          cart.setSyncTarget(null, "");
           setSessionData(res.session);
           setSessionMembersCount(res.membersCount || res.session.partySize);
           setSessionStatus("full");
           return;
         }
 
-        // Security: Never auto-join outsiders (old bookmarks or guests at other tables).
-        // Require the 4-digit Table Code shown on the companion's phone (or by staff).
+        // If arriving via first guest's Pair QR (?table=X&join=CODE), pair immediately
+        if (pendingJoinCode.length === 4) {
+          pendingPairCodeRef.current = "";
+          try {
+            const joinRes = await joinTableSession(tableNumber, "", undefined, pendingJoinCode);
+            sessionGuestTokenRef.current = joinRes.guestToken || "";
+            cart.setSyncTarget(joinRes.session.id, sessionGuestTokenRef.current);
+            cart.replaceItems(joinRes.cartItems || [], true);
+            setSessionData(joinRes.session);
+            setSessionMember(joinRes.member);
+            setSessionMembersCount(joinRes.membersCount);
+            setJoinCodeInput("");
+            setJoinCodeError(null);
+            setSessionStatus("active");
+            joinSessionRoom(joinRes.session.id, sessionGuestTokenRef.current);
+            fetchSessionOrders(joinRes.session.id);
+            return;
+          } catch (autoErr: any) {
+            if (autoErr?.message?.includes("full") || autoErr?.code === "SESSION_FULL") {
+              setSessionData(res.session);
+              setSessionMembersCount(res.membersCount || res.session.partySize);
+              setSessionStatus("full");
+              return;
+            }
+            setJoinCodeError(autoErr?.message || "Pairing QR expired or invalid. Enter the 4-digit code shown on your companion's phone.");
+          }
+        } else {
+          setJoinCodeError(null);
+        }
+
+        // Partner scanned printed table QR after first guest -> show full-page pairing instructions + 4-digit code input
         setSessionData(res.session);
         setSessionMembersCount(res.membersCount || 1);
         setJoinCodeInput("");
-        setJoinCodeError(null);
         setSessionStatus("needs_join_code");
       }
     } catch (err: any) {
@@ -1716,56 +1877,57 @@ export default function MenuPage() {
     }
   }, [hasTable, tableNumber, fetchSessionOrders]);
 
-  const handleJoinWithCode = async () => {
-    const code = joinCodeInput.trim();
+  const handleJoinWithCode = async (overrideCode?: string) => {
+    const code = (overrideCode ?? joinCodeInput).trim();
     if (!code || isJoiningSession) return;
 
     setIsJoiningSession(true);
     setJoinCodeError(null);
     try {
       const joinRes = await joinTableSession(tableNumber, "", undefined, code);
+      sessionGuestTokenRef.current = joinRes.guestToken || "";
+      cart.setSyncTarget(joinRes.session.id, sessionGuestTokenRef.current);
+      cart.replaceItems(joinRes.cartItems || [], true);
       setSessionData(joinRes.session);
       setSessionMember(joinRes.member);
       setSessionMembersCount(joinRes.membersCount);
       setSessionStatus("active");
       setJoinCodeInput("");
-      joinSessionRoom(joinRes.session.id, "");
+      joinSessionRoom(joinRes.session.id, sessionGuestTokenRef.current);
       fetchSessionOrders(joinRes.session.id);
     } catch (joinErr: any) {
       if (joinErr?.message?.includes("full") || joinErr?.code === "SESSION_FULL") {
         setSessionStatus("full");
       } else {
-        setJoinCodeError(joinErr?.message || "Incorrect Table Code. Please check the 4-digit code.");
+        setJoinCodeError(joinErr?.message || "Incorrect pairing code. Please check the 4-digit code.");
       }
     } finally {
       setIsJoiningSession(false);
     }
   };
 
-  const handleConfirmPartySize = async (size?: number) => {
-    const chosenSize = size ?? selectedPartySize;
-    if (!chosenSize || chosenSize < 1 || chosenSize > 4 || isJoiningSession) return;
-
-    setIsJoiningSession(true);
-    try {
-      const createRes = await createTableSession(tableNumber, chosenSize);
-      setSessionData(createRes.session);
-      setSessionMember(createRes.member);
-      setSessionMembersCount(1);
-      setSessionStatus("active");
-      joinSessionRoom(createRes.session.id, "");
-      fetchSessionOrders(createRes.session.id);
-    } catch (err: any) {
-      if (err?.code === "SESSION_TOKEN_REQUIRED" || /session token/i.test(err?.message || "")) {
-        await verifyLocationAndAccess(false);
-        return;
-      }
-      // If session was created concurrently, re-init to join it
-      initSession();
-    } finally {
-      setIsJoiningSession(false);
-    }
-  };
+  useEffect(() => {
+    if (!showPairPartnerModal || !sessionData?.joinCode || !tableNumber) return;
+    let cancelled = false;
+    const pairUrl = `${window.location.origin}/?table=${encodeURIComponent(tableNumber)}&join=${encodeURIComponent(sessionData.joinCode)}`;
+    import("qrcode")
+      .then((QRCode) =>
+        QRCode.toDataURL(pairUrl, {
+          width: 240,
+          margin: 1,
+          color: { dark: "#29231F", light: "#FFFDF9" },
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setPairQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPairQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPairPartnerModal, sessionData?.joinCode, tableNumber]);
 
   const handleCancelOrder = async (orderId: number) => {
     if (!window.confirm("Are you sure you want to cancel your order?")) return;
@@ -1969,7 +2131,7 @@ export default function MenuPage() {
       }
 
       const placedItemCount = cart.count;
-      cart.clear();
+      cart.clear(!isPickupMode && Boolean(sessionData?.id));
       setAppliedOffer(null);
       setSelectedOfferId(null);
       setAppliedPromoCode(null);
@@ -2086,6 +2248,8 @@ export default function MenuPage() {
     const unsubSessionFinished = onSessionFinished(({ sessionId, tableNumber: finishedTable }) => {
       if ((sessionData && sessionData.id === sessionId) || tableNumber === finishedTable) {
         setSessionStatus("finished");
+        setCartSyncTarget(null, "");
+        clearCart(true);
         localStorage.removeItem(`table_guest_token_${tableNumber}`);
         localStorage.removeItem(`activeOrderId_${tableNumber}`);
         setActiveOrderId(null);
@@ -2094,10 +2258,32 @@ export default function MenuPage() {
       }
     });
 
-    // Listen for member count updates
+    // Listen for member count updates & cleared partner-scan prompts
     const unsubSessionUpdated = onSessionUpdated((updatedSession) => {
       if (sessionData && sessionData.id === updatedSession.id) {
-        setSessionMembersCount(updatedSession.membersCount);
+        setSessionMembersCount((prev) => {
+          if (updatedSession.membersCount > prev) {
+            setShowPairPartnerModal(false);
+          }
+          return updatedSession.membersCount;
+        });
+        if (typeof updatedSession.partnerScanPending === "boolean") {
+          setPartnerScanPending(updatedSession.partnerScanPending);
+        }
+      }
+    });
+
+    // Listen for partner scans at the same table so the first guest's header reveals the Pair QR button
+    const unsubPartnerScan = onSessionPartnerScan((payload) => {
+      if (sessionData && sessionData.id === payload.sessionId) {
+        setPartnerScanPending(true);
+      }
+    });
+
+    // Listen for live shared cart updates from other devices paired to this table session
+    const unsubCartUpdated = onSessionCartUpdated((payload) => {
+      if (sessionData && sessionData.id === payload.sessionId && Array.isArray(payload.items)) {
+        replaceCartItems(payload.items);
       }
     });
 
@@ -2134,29 +2320,71 @@ export default function MenuPage() {
       }
     });
 
+    const syncSessionState = () => {
+      if (!sessionData?.id || !tableNumber) return;
+      getTableSession(tableNumber, sessionGuestTokenRef.current, true)
+        .then((res) => {
+          if (!res.active) return;
+          if (res.isMember) {
+            if (sessionMember?.isFirstGuest && typeof res.partnerScanPending === "boolean") {
+              setPartnerScanPending(res.partnerScanPending);
+            }
+            if (Array.isArray(res.cartItems)) {
+              replaceCartItems(res.cartItems);
+            }
+          }
+          if (typeof res.membersCount === "number") {
+            setSessionMembersCount(res.membersCount);
+          }
+        })
+        .catch(() => {});
+    };
+
     const unsubConnect = onSocketConnect(() => {
       if (sessionData?.id) {
-        joinSessionRoom(sessionData.id, "");
+        joinSessionRoom(sessionData.id, sessionGuestTokenRef.current);
         fetchSessionOrders(sessionData.id);
+        syncSessionState();
       }
     });
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncSessionState();
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     const interval = setInterval(() => {
       if (sessionData?.id) {
         fetchSessionOrders(sessionData.id);
+        syncSessionState();
       }
-    }, 20000);
+    }, 8000);
 
     return () => {
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
       unsubSessionFinished();
       unsubSessionUpdated();
+      unsubPartnerScan();
+      unsubCartUpdated();
       unsubOrderCreated();
       unsubOrderUpdated();
       unsubStatus();
       unsubConnect();
     };
-  }, [gateStatus, hasTable, tableNumber, sessionData?.id, initSession, fetchSessionOrders]);
+  }, [
+    gateStatus,
+    isPickupMode,
+    hasTable,
+    tableNumber,
+    sessionData?.id,
+    sessionMember?.isFirstGuest,
+    initSession,
+    fetchSessionOrders,
+    replaceCartItems,
+    clearCart,
+    setCartSyncTarget,
+  ]);
 
   const rawCategories = useMemo(() => {
     return Array.isArray(categories) ? categories : [];
@@ -2357,7 +2585,8 @@ export default function MenuPage() {
     showActiveOrderModal ||
     showBillModal ||
     showNoTableModal ||
-    (hasTable && ["needs_party_size", "needs_join_code", "full", "finished"].includes(sessionStatus)),
+    showPairPartnerModal ||
+    (hasTable && ["needs_join_code", "full", "finished"].includes(sessionStatus)),
   );
 
   // Prevent background page scroll cleanly without position:fixed full-page layout thrash
@@ -2449,8 +2678,8 @@ export default function MenuPage() {
                       <span>T{tableNumber}</span>
                       {sessionData && (
                         <span>
-                          · {sessionMembersCount}/{sessionData.partySize}
-                          <span className="hidden sm:inline"> Guests</span>
+                          · {sessionMembersCount}
+                          <span className="hidden sm:inline"> {sessionMembersCount === 1 ? "Guest" : "Guests"}</span>
                         </span>
                       )}
                       {sessionData?.joinCode && (
@@ -2474,6 +2703,23 @@ export default function MenuPage() {
 
             {/* Right Header Controls */}
             <div className="flex items-center gap-[clamp(4px,1.4vw,8px)] sm:gap-2.5 shrink-0">
+              {/* Pair Partner QR Button (appears beside Search on first guest's phone when a partner scans table QR) */}
+              {hasTable && sessionStatus === "active" && sessionMember?.isFirstGuest && partnerScanPending && sessionData?.joinCode && (
+                <button
+                  type="button"
+                  onClick={() => setShowPairPartnerModal(true)}
+                  className="relative w-[clamp(32px,8.6vw,38px)] h-[clamp(32px,8.6vw,38px)] sm:w-10 sm:h-10 rounded-full bg-[#7B4E35] border border-[#633E2B] flex items-center justify-center text-[#FFFDF9] shadow-sm hover:bg-[#633E2B] btn-smooth-press cursor-pointer"
+                  aria-label="Show pairing QR and code for partner"
+                  title="Pair partner's phone"
+                >
+                  <QrCode size={15} />
+                  <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5" aria-hidden="true">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D97706] opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#ECD7A9] border border-[#7B4E35]" />
+                  </span>
+                </button>
+              )}
+
               {/* Single Search Trigger */}
               <button
                 type="button"
@@ -3609,7 +3855,7 @@ export default function MenuPage() {
                       <p className="text-xs text-[#766B61] flex items-center gap-1.5 mt-0.5">
                         <span>Table {tableNumber}</span>
                         {sessionData && (
-                          <span>• Party of {sessionData.partySize} ({sessionMembersCount} Joined)</span>
+                          <span>• {sessionMembersCount} {sessionMembersCount === 1 ? "Guest" : "Guests"}</span>
                         )}
                         {sessionData?.joinCode && (
                           <span className="font-semibold text-[#1E4B2C] bg-[#EFF5EE] px-2 py-0.5 rounded-full">
@@ -4796,7 +5042,7 @@ export default function MenuPage() {
                       <p className="text-[11px] text-[#766B61]">
                         {isPickupMode
                           ? `${restaurantName} • Self-Pickup${activeOrderData?.pickup_time ? ` (${activeOrderData.pickup_time})` : ""}`
-                          : `Table ${tableNumber || 1} • ${sessionData ? `Party of ${sessionData.partySize} (${sessionMembersCount} Joined)` : restaurantName}`}
+                          : `Table ${tableNumber || 1} • ${sessionData ? `${sessionMembersCount} ${sessionMembersCount === 1 ? "Guest" : "Guests"} Joined` : restaurantName}`}
                       </p>
                     </div>
                   </div>
@@ -5111,163 +5357,109 @@ export default function MenuPage() {
           )}
 
           {/* ==================================================== */}
-          {/* 1. PARTY SIZE SELECTION (FIRST GUEST SCAN FLOW)      */}
+          {/* 1. PAIR PARTNER QR + 4-DIGIT CODE MODAL (FIRST GUEST)*/}
           {/* ==================================================== */}
-          {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_party_size" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/65 p-4 flex items-center justify-center min-h-[100dvh]">
-              <div className="w-full max-w-sm my-auto bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 sm:p-7 text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] animate-in fade-in zoom-in-95 duration-200">
-                <div className="w-14 h-14 rounded-2xl bg-[#FAF3E6] border border-[#ECD7A9] flex items-center justify-center mx-auto text-2xl shadow-xs">
-                  ☕
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
-                    Table {tableNumber}
-                  </span>
-                  <h2 className="font-serif text-2xl font-bold text-[#29231F] pt-1">
-                    How many people are in your party?
-                  </h2>
-                  <p className="text-xs text-[#766B61] leading-relaxed">
-                    Select your party size and tap Confirm to begin your table session. Guests scanning after you will join this session.
-                  </p>
-                </div>
-
-                {/* Exactly 4 Choices: 1, 2, 3, 4 */}
-                <div className="grid grid-cols-4 gap-2.5 pt-1">
-                  {[1, 2, 3, 4].map((size) => {
-                    const isSelected = selectedPartySize === size;
-                    return (
-                      <button
-                        key={size}
-                        type="button"
-                        onClick={() => setSelectedPartySize(size)}
-                        className={`group relative flex flex-col items-center justify-center py-3.5 rounded-2xl border-2 transition-all shadow-xs cursor-pointer active:scale-95 ${isSelected
-                            ? "border-[#7B4E35] bg-[#FAF3E6] ring-2 ring-[#7B4E35]/25"
-                            : "border-[#E5DDD1] bg-[#F8F5EF] hover:border-[#7B4E35]/60 hover:bg-[#FAF3E6]/60"
-                          }`}
-                      >
-                        <span className={`font-serif text-2xl font-bold ${isSelected ? "text-[#7B4E35]" : "text-[#29231F]"}`}>
-                          {size}
-                        </span>
-                        <span className={`text-[9px] font-bold uppercase tracking-wider mt-0.5 ${isSelected ? "text-[#7B4E35]" : "text-[#766B61]"}`}>
-                          {size === 1 ? "Solo" : size === 2 ? "Duo" : size === 3 ? "Trio" : "Party"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Prominent Confirm Button */}
-                <div className="pt-2">
+          {showPairPartnerModal && sessionData?.joinCode && (
+            <div
+              className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/65 p-4 flex items-center justify-center min-h-[100dvh]"
+              onClick={() => setShowPairPartnerModal(false)}
+            >
+              {/* Concentric radii: outer rounded-[28px] + p-4 (16px) -> inner rounded-[12px] */}
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="pair-partner-title"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-[28px] border border-[#E5DDD1] shadow-[0_22px_50px_rgba(25,20,16,0.28)] p-4 space-y-3 text-center animate-in fade-in zoom-in-95 duration-200"
+              >
+                <div className="flex items-start justify-between gap-2 px-1 pt-1">
+                  <div className="text-left min-w-0">
+                    <span className="text-[10px] uppercase font-bold tracking-[0.18em] text-[#7B4E35] bg-[#FAF3E6] border border-[#ECD7A9] px-2.5 py-0.5 rounded-full inline-block">
+                      Table {tableNumber}
+                    </span>
+                    <h2 id="pair-partner-title" className="font-serif text-[21px] font-bold text-[#29231F] mt-1.5 leading-tight">
+                      Pair Your Partner&apos;s Phone
+                    </h2>
+                    <p className="text-xs text-[#6B5F54] mt-0.5 leading-snug">
+                      Let them scan this QR to join directly, or share the 4-digit code below.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    disabled={!selectedPartySize || isJoiningSession}
-                    onClick={() => handleConfirmPartySize(selectedPartySize)}
-                    className="w-full min-h-[48px] py-3.5 rounded-full bg-[#7B4E35] text-white font-bold text-sm hover:bg-[#633E2B] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                    onClick={() => setShowPairPartnerModal(false)}
+                    className="w-8 h-8 rounded-full bg-[#F8F5EF] border border-[#E5DDD1] flex items-center justify-center text-[#5C4E42] hover:text-[#29231F] shrink-0 cursor-pointer"
+                    aria-label="Close pairing dialog"
                   >
-                    {isJoiningSession ? (
-                      <span>Joining Table...</span>
-                    ) : (
-                      <span>Confirm • Party of {selectedPartySize}</span>
-                    )}
+                    <X size={15} />
                   </button>
                 </div>
 
-                <div className="pt-1 text-[11px] text-[#766B61]/80">
-                  {restaurantName} • Contactless Dining
+                {/* Inner QR container: rounded-[12px] + p-3 (12px) */}
+                <div className="bg-[#F8F5EF] border border-[#E5DDD1] rounded-[12px] p-3 flex flex-col items-center justify-center">
+                  <div className="w-[196px] h-[196px] bg-[#FFFDF9] rounded-[8px] border border-[#E5DDD1] p-2 flex items-center justify-center">
+                    {pairQrDataUrl ? (
+                      <img
+                        src={pairQrDataUrl}
+                        alt={`QR code to pair with Table ${tableNumber}`}
+                        className="w-full h-full object-contain rounded-[4px]"
+                      />
+                    ) : (
+                      <div className="text-xs text-[#766B61]">Preparing QR…</div>
+                    )}
+                  </div>
+                  <p className="text-[11px] font-medium text-[#6B5F54] mt-2">
+                    Partner scans this QR with their camera
+                  </p>
+                </div>
+
+                {/* 4-digit PIN fallback card: rounded-[12px] + p-3 (12px) */}
+                <div className="bg-[#FAF3E6] border border-[#ECD7A9] rounded-[12px] p-3 flex items-center justify-between gap-3">
+                  <div className="text-left">
+                    <span className="text-[10px] uppercase font-bold tracking-[0.16em] text-[#7B4E35] block">
+                      Or Use 4-Digit Code
+                    </span>
+                    <span className="font-mono text-2xl font-bold tracking-[0.28em] text-[#29231F] block mt-0.5">
+                      {sessionData.joinCode}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(sessionData.joinCode || "");
+                      setPairCodeCopied(true);
+                      setTimeout(() => setPairCodeCopied(false), 1800);
+                    }}
+                    className="h-9 px-3 rounded-[8px] bg-[#FFFDF9] border border-[#E5DDD1] text-xs font-semibold text-[#29231F] hover:bg-[#EFE7DA] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    {pairCodeCopied ? <Check size={13} className="text-[#1E4B2C]" /> : <Copy size={13} />}
+                    <span>{pairCodeCopied ? "Copied" : "Copy"}</span>
+                  </button>
                 </div>
               </div>
             </div>
           )}
 
           {/* ==================================================== */}
-          {/* 1b. JOIN TABLE WITH 4-DIGIT CODE MODAL               */}
+          {/* 1b. PARTNER FULL-PAGE GUIDED PAIRING + CAMERA SCAN   */}
           {/* ==================================================== */}
           {!showOpeningLoader && !showNoTableModal && hasTable && sessionStatus === "needs_join_code" && (
-            <div className="fixed inset-0 z-[150] overflow-y-auto overscroll-contain bg-[#191410]/60 p-4 flex items-center justify-center min-h-[100dvh]">
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="join-code-title"
-                className="w-full max-w-[360px] my-auto bg-[#FFFDF9] rounded-2xl shadow-[0_18px_40px_rgba(41,35,31,0.22)] p-6 space-y-5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 id="join-code-title" className="font-serif text-[21px] font-bold text-[#29231F] leading-tight">
-                      Table {tableNumber} Is Active
-                    </h2>
-                    <p className="text-xs text-[#554A40] mt-1 leading-snug">
-                      Enter the 4-digit Table Code shown on your companion&apos;s phone to join ({sessionMembersCount}/{sessionData?.partySize || 2} seated).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualTableInput("");
-                      setShowNoTableModal(true);
-                    }}
-                    className="text-xs font-medium text-[#7B4E35] hover:underline shrink-0 cursor-pointer"
-                  >
-                    Switch Table
-                  </button>
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleJoinWithCode();
-                  }}
-                  className="space-y-3"
-                >
-                  <div className="space-y-1.5 text-left">
-                    <label htmlFor="join-table-code" className="block text-xs font-medium text-[#554A40]">
-                      4-digit Table Code
-                    </label>
-                    <input
-                      id="join-table-code"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      autoFocus
-                      placeholder="Enter 4-digit code"
-                      value={joinCodeInput}
-                      onChange={(e) => {
-                        setJoinCodeInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                        if (joinCodeError) setJoinCodeError(null);
-                      }}
-                      className="w-full h-12 px-4 rounded-xl border border-[#CFC3B2] bg-white text-center text-xl font-bold tracking-[0.35em] text-[#29231F] placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[#7A6E62] focus:border-[#7B4E35] focus:outline-none focus:ring-2 focus:ring-[#7B4E35]/20"
-                    />
-                  </div>
-
-                  {joinCodeError && (
-                    <p className="text-xs text-rose-700 font-medium" role="alert">
-                      {joinCodeError}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={joinCodeInput.trim().length !== 4 || isJoiningSession}
-                    className="w-full h-11 rounded-xl bg-[#7B4E35] hover:bg-[#633D28] text-white text-sm font-semibold transition-colors disabled:bg-[#E7DED1] disabled:text-[#73675B] disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    {isJoiningSession ? "Joining…" : `Join Table ${tableNumber}`}
-                  </button>
-                </form>
-
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualTableInput("");
-                      setShowNoTableModal(true);
-                    }}
-                    className="text-xs font-medium text-[#5C4E42] hover:text-[#29231F] underline underline-offset-4 cursor-pointer"
-                  >
-                    Wrong table? Pick another table
-                  </button>
-                </div>
-              </div>
-            </div>
+            <Suspense fallback={null}>
+              <TablePairingScreen
+                tableNumber={tableNumber}
+                restaurantName={restaurantName}
+                membersCount={sessionMembersCount}
+                joinCode={joinCodeInput}
+                onJoinCodeChange={setJoinCodeInput}
+                joinCodeError={joinCodeError}
+                onClearError={() => setJoinCodeError(null)}
+                isJoining={isJoiningSession}
+                onSubmitCode={handleJoinWithCode}
+                onSwitchTable={() => {
+                  setManualTableInput("");
+                  setShowNoTableModal(true);
+                }}
+              />
+            </Suspense>
           )}
 
           {/* ==================================================== */}

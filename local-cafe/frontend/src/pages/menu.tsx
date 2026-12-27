@@ -3501,7 +3501,7 @@ export default function MenuPage() {
                 color="#7B4E35"
                 activeTextColor="#FFFDF9"
                 colors={["#7B4E35", "#A86E4D", "#D4A84D"]}
-                size="sm"
+                size="md"
                 frame
                 particleCount={15}
                 spread={52}
@@ -3531,7 +3531,7 @@ export default function MenuPage() {
             <div
               ref={floatingCartBarRef}
               data-cafe-cart-dock="true"
-              className="fixed bottom-[max(4.75rem,calc(4.35rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
+              className="fixed bottom-[max(5.35rem,calc(4.95rem+env(safe-area-inset-bottom)))] left-3 right-3 sm:left-4 sm:right-4 z-[45] max-w-md mx-auto"
             >
               <div data-cafe-cart-bar="true" className="w-full">
                 <button

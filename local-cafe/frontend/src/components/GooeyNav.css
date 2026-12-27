@@ -19,6 +19,14 @@
   --gn-y: 7px;
 }
 
+.gooey-nav--md {
+  --gn-pad: 6px;
+  --gn-gap: 5px;
+  --gn-font: 15px;
+  --gn-x: 18px;
+  --gn-y: 11px;
+}
+
 .gooey-nav--lg {
   --gn-pad: 7px;
   --gn-gap: 6px;
@@ -81,8 +89,16 @@
     --gn-y: 8px;
   }
 
+  .gooey-nav--customer.gooey-nav--md {
+    --gn-pad: 5px;
+    --gn-gap: clamp(2px, 0.8vw, 4px);
+    --gn-font: clamp(12px, 3.35vw, 14px);
+    --gn-x: clamp(9px, 2.8vw, 14px);
+    --gn-y: 10px;
+  }
+
   .gooey-nav--customer .gooey-nav__link {
-    gap: clamp(3px, 1vw, 5px);
+    gap: clamp(4px, 1.3vw, 6px);
   }
 }
 

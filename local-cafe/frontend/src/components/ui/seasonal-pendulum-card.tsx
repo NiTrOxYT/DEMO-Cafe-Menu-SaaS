@@ -580,7 +580,7 @@ export function SeasonalPendulumCard({
       ref={rootRef}
       onPointerMove={onRootMove}
       aria-label="Seasonal Specials"
-      className={`relative overflow-hidden rounded-2xl border border-[#E5DDD1] shadow-md my-2 h-[clamp(228px,64vw,274px)] sm:h-[290px] w-full select-none isolate ${className}`}
+      className={`relative overflow-hidden rounded-[24px] sm:rounded-[28px] border border-[#E5DDD1] shadow-md my-2 h-[clamp(228px,64vw,274px)] sm:h-[290px] w-full select-none isolate ${className}`}
       style={{ background: GREEN_BG, color: GREEN_INK }}
     >
       {renderFace("L")}

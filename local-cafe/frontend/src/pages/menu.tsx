@@ -489,7 +489,7 @@ const ChefPickCard = memo(function ChefPickCard({
   return (
     <article
       onClick={onClick}
-      className={`group relative flex flex-col overflow-hidden rounded-[22px] border cursor-pointer card-smooth-press transition-[transform,box-shadow,border-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
+      className={`group relative flex flex-col overflow-hidden rounded-[24px] sm:rounded-[26px] border cursor-pointer card-smooth-press transition-[transform,box-shadow,border-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
         cartQty > 0
           ? "bg-gradient-to-b from-[#FFFDF9] to-[#F8ECDA] border-[#7B4E35]/65 ring-1 ring-[#7B4E35]/20 shadow-[0_14px_30px_-14px_rgba(123,78,53,0.35)]"
           : "bg-[#FFFDF9] border-[#E4DACB] shadow-[0_8px_22px_-12px_rgba(41,35,31,0.14)] hover:border-[#C9B393]"
@@ -560,8 +560,8 @@ const ChefPickCard = memo(function ChefPickCard({
         )}
       </div>
 
-      {/* Warm Editorial Details + Tactile Footer */}
-      <div className="flex-1 flex flex-col justify-between gap-3 p-3.5 sm:p-4">
+      {/* Warm Editorial Details + Tactile Footer (Outer 24/26px - Pad 12/14px = Inner 12px) */}
+      <div className="flex-1 flex flex-col justify-between gap-3 p-3 sm:p-3.5">
         <div className="space-y-1">
           <h3 className="font-serif font-bold text-[16px] sm:text-[17px] text-[#1D1612] leading-snug line-clamp-1">
             {item.name}
@@ -595,18 +595,18 @@ const ChefPickCard = memo(function ChefPickCard({
               <button
                 type="button"
                 onClick={(e) => onAdd(e.currentTarget)}
-                className="h-8 px-3.5 rounded-xl bg-[#231C18] text-[#FFFDF9] font-bold text-[11px] uppercase tracking-wider shadow-[0_4px_12px_-4px_rgba(35,28,24,0.45)] hover:bg-[#7B4E35] flex items-center gap-1 transition-colors btn-smooth-press shrink-0"
+                className="h-8 px-3.5 rounded-[12px] bg-[#231C18] text-[#FFFDF9] font-bold text-[11px] uppercase tracking-wider shadow-[0_4px_12px_-4px_rgba(35,28,24,0.45)] hover:bg-[#7B4E35] flex items-center gap-1 transition-colors btn-smooth-press shrink-0"
                 aria-label={`Add ${item.name}`}
               >
                 <span>Add</span>
                 <Plus size={12} strokeWidth={2.5} />
               </button>
             ) : (
-              <div className="cafe-stepper-in h-8 min-w-[84px] flex items-center justify-between gap-1.5 bg-[#7B4E35] text-white rounded-xl px-2 shadow-[0_6px_14px_-4px_rgba(123,78,53,0.45)] shrink-0">
+              <div className="cafe-stepper-in h-8 min-w-[84px] flex items-center justify-between gap-1.5 bg-[#7B4E35] text-white rounded-[12px] px-1.5 shadow-[0_6px_14px_-4px_rgba(123,78,53,0.45)] shrink-0">
                 <button
                   type="button"
                   onClick={onRemove}
-                  className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  className="w-5 h-5 rounded-[8px] flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
                   aria-label={`Remove ${item.name}`}
                 >
                   <Minus size={12} strokeWidth={2.5} />
@@ -625,7 +625,7 @@ const ChefPickCard = memo(function ChefPickCard({
                 <button
                   type="button"
                   onClick={(e) => onAdd(e.currentTarget)}
-                  className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  className="w-5 h-5 rounded-[8px] flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
                   aria-label={`Add one more ${item.name}`}
                 >
                   <Plus size={12} strokeWidth={2.5} />
@@ -679,9 +679,9 @@ const FoodCard = memo(function FoodCard({
   return (
     <div
       onClick={onClick}
-      className={`menu-food-card group relative flex items-stretch justify-between gap-3.5 sm:gap-4 rounded-[22px] border p-3.5 sm:p-4 cursor-pointer min-w-0 card-smooth-press transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
+      className={`menu-food-card group relative flex items-stretch justify-between gap-3.5 sm:gap-4 rounded-[28px] border p-3 cursor-pointer min-w-0 card-smooth-press transition-[transform,box-shadow,border-color,background-color] duration-200 ease-out md:hover:-translate-y-0.5 ${
         cartQty > 0
-          ? "bg-gradient-to-br from-[#FFFDF9] via-[#FDF5E8] to-[#F7E8D0] border-[#7B4E35]/60 ring-1 ring-[#7B4E35]/15 shadow-[0_12px_28px_-12px_rgba(123,78,53,0.3)] before:content-[''] before:absolute before:left-0 before:top-4 before:bottom-4 before:w-1 before:rounded-r-full before:bg-[#7B4E35]"
+          ? "bg-gradient-to-br from-[#FFFDF9] via-[#FDF5E8] to-[#F7E8D0] border-[#7B4E35]/60 ring-1 ring-[#7B4E35]/15 shadow-[0_12px_28px_-12px_rgba(123,78,53,0.3)] before:content-[''] before:absolute before:left-0 before:top-6 before:bottom-6 before:w-1 before:rounded-r-full before:bg-[#7B4E35]"
           : "bg-[#FFFDF9] border-[#E4DACB] shadow-[0_2px_12px_-5px_rgba(41,35,31,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] hover:border-[#C6B193] hover:shadow-[0_14px_28px_-14px_rgba(123,78,53,0.22)]"
       }`}
     >
@@ -762,10 +762,10 @@ const FoodCard = memo(function FoodCard({
         </div>
       </div>
 
-      {/* Right Column: Mounted Photo Frame + Cleanly Docked Action Pill */}
+      {/* Right Column: Concentric Photo Frame (Outer 28px - Pad 12px = Frame 16px - Pad 4px = Image 12px) */}
       <div className="shrink-0 w-[clamp(96px,26vw,118px)] sm:w-32 flex flex-col items-center justify-between gap-2">
-        <div className="w-full p-1 rounded-[18px] bg-[#F2E9DA] border border-[#E5D7C3] shadow-2xs">
-          <div className="relative aspect-square w-full rounded-[14px] overflow-hidden bg-[#EFE7DA]">
+        <div className="w-full p-1 rounded-[16px] bg-[#F2E9DA] border border-[#E5D7C3] shadow-2xs">
+          <div className="relative aspect-square w-full rounded-[12px] overflow-hidden bg-[#EFE7DA]">
             <img
               src={imgSrc}
               alt={item.name}
@@ -776,7 +776,7 @@ const FoodCard = memo(function FoodCard({
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#191410]/65 via-[#191410]/20 to-transparent" />
 
             {/* Frosted Rating Pill Inside Bottom-Left of Photo */}
-            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#231C18]/78 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-[#FFFDF9] backdrop-blur-xs">
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-[8px] bg-[#231C18]/78 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-[#FFFDF9] backdrop-blur-xs">
               <Star size={9} fill="#F4C15D" className="text-[#F4C15D]" />
               <span>{(item.reviewCount ?? 0) > 0 ? Number(item.averageRating ?? 0).toFixed(1) : "New"}</span>
             </span>
@@ -785,7 +785,7 @@ const FoodCard = memo(function FoodCard({
             <button
               type="button"
               onClick={onToggleFavorite}
-              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#231C18]/55 flex items-center justify-center text-white hover:text-[#FF6B6B] transition-colors z-10 btn-smooth-press-sm"
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-[8px] bg-[#231C18]/55 flex items-center justify-center text-white hover:text-[#FF6B6B] transition-colors z-10 btn-smooth-press-sm"
               aria-label="Favorite"
             >
               <Heart size={11.5} fill={isFavorite ? "#FF5A5F" : "none"} strokeWidth={2} />
@@ -801,25 +801,25 @@ const FoodCard = memo(function FoodCard({
           </div>
         </div>
 
-        {/* Cleanly Docked Action Pill Underneath Frame */}
+        {/* Cleanly Docked Action Pill Underneath Frame (Outer 28px - Pad 12px = 16px) */}
         {item.available && (
           <div onClick={(e) => e.stopPropagation()} className="w-full">
             {cartQty === 0 ? (
               <button
                 type="button"
                 onClick={(e) => onAdd(e.currentTarget)}
-                className="h-8 w-full px-3 rounded-xl bg-[#FAF2E4] border border-[#7B4E35]/40 text-[#6F432B] font-bold text-[11.5px] tracking-wider uppercase shadow-2xs hover:bg-[#231C18] hover:text-white hover:border-[#231C18] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
+                className="h-8 w-full px-3 rounded-[16px] bg-[#FAF2E4] border border-[#7B4E35]/40 text-[#6F432B] font-bold text-[11.5px] tracking-wider uppercase shadow-2xs hover:bg-[#231C18] hover:text-white hover:border-[#231C18] flex items-center justify-center gap-1 transition-colors btn-smooth-press"
                 aria-label={`Add ${item.name}`}
               >
                 <span>Add</span>
                 <Plus size={12} strokeWidth={2.5} />
               </button>
             ) : (
-              <div className="cafe-stepper-in h-8 w-full flex items-center justify-between gap-1 bg-[#231C18] text-white rounded-xl px-2 shadow-[0_6px_14px_-5px_rgba(35,28,24,0.45)]">
+              <div className="cafe-stepper-in h-8 w-full flex items-center justify-between gap-1 bg-[#231C18] text-white rounded-[16px] p-1 shadow-[0_6px_14px_-5px_rgba(35,28,24,0.45)]">
                 <button
                   type="button"
                   onClick={onRemove}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  className="w-6 h-6 rounded-[12px] flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
                   aria-label={`Remove ${item.name}`}
                 >
                   <Minus size={12} strokeWidth={2.5} />
@@ -838,7 +838,7 @@ const FoodCard = memo(function FoodCard({
                 <button
                   type="button"
                   onClick={(e) => onAdd(e.currentTarget)}
-                  className="w-6 h-6 rounded-lg flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
+                  className="w-6 h-6 rounded-[12px] flex items-center justify-center hover:bg-white/15 btn-smooth-press-sm"
                   aria-label={`Add one more ${item.name}`}
                 >
                   <Plus size={12} strokeWidth={2.5} />
@@ -2679,7 +2679,7 @@ export default function MenuPage() {
                                 <div
                                   key={item.id}
                                   onClick={() => setSelectedItem(item)}
-                                  className="flex items-center justify-between gap-3.5 p-3 rounded-2xl bg-[#FFFDF9] border border-[#E5DDD1] hover:border-[#D4C3AE] transition-colors cursor-pointer"
+                                  className="flex items-center justify-between gap-3.5 p-2.5 rounded-[22px] bg-[#FFFDF9] border border-[#E5DDD1] hover:border-[#D4C3AE] transition-colors cursor-pointer"
                                 >
                                   <div className="min-w-0 flex-1 space-y-1">
                                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -2732,14 +2732,14 @@ export default function MenuPage() {
                                       src={getImageSrc(item.imageUrl, item.name)}
                                       alt={item.name}
                                       loading="lazy"
-                                      className="w-[84px] h-[84px] rounded-xl object-cover bg-[#EFE7DA] border border-[#E5DDD1]"
+                                      className="w-[84px] h-[84px] rounded-[12px] object-cover bg-[#EFE7DA] border border-[#E5DDD1]"
                                     />
                                     <div
                                       className="absolute -bottom-1 left-1/2 -translate-x-1/2"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {qty > 0 && !hasSizes ? (
-                                        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#7B4E35] text-white text-xs font-bold shadow-sm">
+                                        <div className="inline-flex items-center gap-2 px-2 py-1 rounded-[10px] bg-[#7B4E35] text-white text-xs font-bold shadow-sm">
                                           <button
                                             type="button"
                                             onClick={() => cart.remove(item.id)}
@@ -3032,7 +3032,7 @@ export default function MenuPage() {
               return (
                 <section
                   aria-label="Mood & Cravings Showcase"
-                  className="rounded-[20px] sm:rounded-[24px] border border-[#E5DDD1] overflow-hidden shadow-2xs bg-[#FFFDF9]"
+                  className="rounded-[24px] sm:rounded-[28px] border border-[#E5DDD1] overflow-hidden shadow-2xs bg-[#FFFDF9]"
                 >
                   <div className="w-full aspect-[4/3] sm:aspect-[16/10] md:aspect-[19/10] min-h-[248px] max-h-[400px]">
                     {!showOpeningLoader && (
@@ -3094,7 +3094,7 @@ export default function MenuPage() {
             {categoriesWithItems.length > 0 && (
               <section
                 id="category-scroller"
-                className="rounded-[22px] bg-[#FFFDF9]/95 border border-[#E4DACB] p-2.5 sm:p-3.5 shadow-[0_8px_24px_-12px_rgba(41,35,31,0.12)] space-y-2.5"
+                className="rounded-[26px] sm:rounded-[28px] bg-[#FFFDF9]/95 border border-[#E4DACB] p-2.5 sm:p-3 shadow-[0_8px_24px_-12px_rgba(41,35,31,0.12)] space-y-2.5"
               >
                 <div
                   ref={categoryBarRef}
@@ -3110,14 +3110,14 @@ export default function MenuPage() {
                       <button
                         key={cat.name + idx}
                         onClick={() => setSelectedCategory(cat.id)}
-                        className={`menu-cat-pill group inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full flex-shrink-0 btn-smooth-press transition-all duration-200 ${
+                        className={`menu-cat-pill group inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-[16px] flex-shrink-0 btn-smooth-press transition-all duration-200 ${
                           isSelected
                             ? "bg-[#231C18] text-[#FFFDF9] shadow-[0_8px_18px_-8px_rgba(35,28,24,0.65)] ring-1 ring-[#D4A84D]/35"
                             : "bg-[#F7F0E4] text-[#29231F] border border-[#E6D9C5] hover:border-[#C9B393] hover:bg-[#F1E6D4]"
                         }`}
                       >
                         <span
-                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          className={`w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0 transition-colors ${
                             isSelected
                               ? "bg-[#7B4E35] text-[#FFFDF9]"
                               : "bg-[#FFFDF9] text-[#7B4E35] border border-[#E6D9C5]"
@@ -3130,7 +3130,7 @@ export default function MenuPage() {
                         </span>
                         {catCount > 0 && (
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none tabular-nums ${
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-[8px] leading-none tabular-nums ${
                               isSelected
                                 ? "bg-white/15 text-[#F4D9A6]"
                                 : "bg-[#EAE0CE] text-[#6B5E52]"
@@ -3537,12 +3537,12 @@ export default function MenuPage() {
                 <button
                   type="button"
                   onClick={() => setCartOpen(true)}
-                  className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#1E1713]/95 backdrop-blur-md text-white border border-[#D4A84D]/25 shadow-[0_16px_36px_-10px_rgba(25,20,16,0.55)] cursor-pointer hover:bg-[#19120E] btn-smooth-press text-left"
+                  className="w-full flex items-center justify-between p-2.5 pr-3.5 rounded-[24px] bg-[#1E1713]/95 backdrop-blur-md text-white border border-[#D4A84D]/25 shadow-[0_16px_36px_-10px_rgba(25,20,16,0.55)] cursor-pointer hover:bg-[#19120E] btn-smooth-press text-left"
                 >
                   <div className="flex items-center gap-2.5">
                     <div
                       data-cafe-cart-drop-target="true"
-                      className="min-w-7 h-7 px-1.5 rounded-full bg-[#7B4E35] border border-[#D4A84D]/40 flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
+                      className="min-w-7 h-7 px-1.5 rounded-[14px] bg-[#7B4E35] border border-[#D4A84D]/40 flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
                     >
                       <Counter
                         value={cart.count}
@@ -3645,8 +3645,8 @@ export default function MenuPage() {
                     <>
                       <div className="space-y-2.5">
                         {cart.items.map((i) => (
-                          <div key={`${i.id}-${i.sizeLabel || "base"}`} className="flex justify-between items-center p-3 rounded-2xl bg-[#F8F5EF] border border-[#E5DDD1]">
-                            <div className="flex-1 pr-3">
+                          <div key={`${i.id}-${i.sizeLabel || "base"}`} className="flex justify-between items-center p-2.5 rounded-[22px] bg-[#F8F5EF] border border-[#E5DDD1]">
+                            <div className="flex-1 pr-3 pl-1">
                               <p className="font-serif font-bold text-sm text-[#29231F] leading-snug">
                                 {i.name}
                                 {i.sizeLabel && (
@@ -3657,7 +3657,7 @@ export default function MenuPage() {
                               </p>
                               <p className="text-xs font-semibold text-[#7B4E35] mt-0.5">{formatINR(i.price)}</p>
                             </div>
-                            <div className="flex items-center gap-2 bg-white rounded-full px-2.5 py-1 border border-[#E5DDD1] shadow-2xs">
+                            <div className="flex items-center gap-2 bg-white rounded-[12px] px-2 py-1 border border-[#E5DDD1] shadow-2xs">
                               <button
                                 type="button"
                                 onClick={() => cart.remove(i.id, i.sizeLabel)}
@@ -4069,7 +4069,7 @@ export default function MenuPage() {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="pack-confirm-title"
-                className="cafe-modal-enter w-full sm:max-w-md max-h-[85dvh] flex flex-col bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl border border-[#E5DDD1] shadow-2xl overflow-hidden"
+                className="cafe-modal-enter w-full sm:max-w-md max-h-[85dvh] flex flex-col bg-[#FFFDF9] rounded-t-[28px] sm:rounded-[28px] border border-[#E5DDD1] shadow-2xl overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="px-5 py-4 border-b border-[#E5DDD1] flex items-start justify-between gap-3">
@@ -4132,7 +4132,7 @@ export default function MenuPage() {
                   );
                 })()}
 
-                <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 py-3 space-y-2">
+                <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-3 space-y-2">
                   {cart.items.map((item) => {
                     const key = getCartItemPackKey(item);
                     const isPacked = Boolean(packSelectedKeys[key]);
@@ -4146,14 +4146,14 @@ export default function MenuPage() {
                             [key]: !prev[key],
                           }))
                         }
-                        className={`w-full flex items-center gap-3 p-2.5 rounded-2xl border text-left transition-colors cursor-pointer ${
+                        className={`w-full flex items-center gap-3 p-2 rounded-[16px] border text-left transition-colors cursor-pointer ${
                           isPacked
                             ? "bg-[#FDF6EE] border-[#7B4E35]/50"
                             : "bg-[#F8F5EF] border-[#E5DDD1]"
                         }`}
                       >
                         <span
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          className={`w-5 h-5 rounded-[6px] border flex items-center justify-center shrink-0 transition-colors ${
                             isPacked
                               ? "bg-[#7B4E35] border-[#7B4E35] text-white"
                               : "bg-white border-[#C8BEB0] text-transparent"
@@ -4164,7 +4164,7 @@ export default function MenuPage() {
                         <img
                           src={getImageSrc(item.imageUrl, item.name)}
                           alt={item.name}
-                          className="w-10 h-10 rounded-xl object-cover bg-[#EFE7DA] shrink-0"
+                          className="w-10 h-10 rounded-[8px] object-cover bg-[#EFE7DA] shrink-0"
                         />
                         <div className="flex-1 min-w-0">
                           <p className="font-serif font-bold text-xs sm:text-sm text-[#29231F] truncate">
@@ -4225,14 +4225,14 @@ export default function MenuPage() {
               <div
                 role="dialog"
                 aria-modal="true"
-                className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[#FFFDF9] rounded-3xl border border-[#E5DDD1] shadow-2xl p-5 space-y-4"
+                className="cafe-modal-enter w-full max-w-sm max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y bg-[#FFFDF9] rounded-[28px] border border-[#E5DDD1] shadow-2xl p-3.5 sm:p-4 space-y-4"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFE7DA]">
+                <div className="relative aspect-[4/3] rounded-[14px] sm:rounded-[12px] overflow-hidden bg-[#EFE7DA]">
                   <img src={getImageSrc(selectedItem.imageUrl, selectedItem.name)} alt={selectedItem.name} className="w-full h-full object-cover" />
                   <button
                     onClick={() => setSelectedItem(null)}
-                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/30 text-white flex items-center justify-center"
+                    className="absolute top-2 right-2 w-7 h-7 rounded-[8px] bg-black/30 text-white flex items-center justify-center"
                   >
                     <X size={14} />
                   </button>

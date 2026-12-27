@@ -76,6 +76,7 @@ export interface OrderItem {
   price: number;
   variations?: any;
   special_instructions?: string | null;
+  is_served?: boolean;
   kot_id?: number | null;
   kot_status?: "PENDING" | "PROCESSING" | "PRINTED" | "FAILED" | "UNCERTAIN" | null;
   kot_number?: string | null;
@@ -643,6 +644,17 @@ export async function updateOrderStatus(id: number, status: string): Promise<Ord
   });
 }
 
+export async function updateOrderItemServed(
+  orderId: number,
+  itemId: number,
+  isServed: boolean,
+): Promise<{ orderId: number; itemId: number; is_served: boolean; session_id?: number | null }> {
+  return request(`/api/orders/${orderId}/items/${itemId}/served`, {
+    method: "PATCH",
+    body: JSON.stringify({ isServed }),
+  });
+}
+
 export async function editOrder(
   id: number,
   data: {
@@ -1003,6 +1015,27 @@ export function applyOrderStatusPatchInCache(
               kot_print_error: patch.autoKot.errorMessage ?? null,
             }
           : {}),
+      };
+    });
+  });
+  return prev;
+}
+
+export function applyOrderItemServedPatchInCache(
+  queryClient: QueryClient,
+  patch: { orderId: number; itemId: number; is_served: boolean },
+): Order[] | undefined {
+  const key = getListOrdersQueryKey();
+  const prev = queryClient.getQueryData<Order[]>(key);
+  queryClient.setQueryData<Order[]>(key, (current) => {
+    if (!Array.isArray(current)) return current;
+    return current.map((o) => {
+      if (o.id !== patch.orderId || !Array.isArray(o.order_items)) return o;
+      return {
+        ...o,
+        order_items: o.order_items.map((item) =>
+          item.id === patch.itemId ? { ...item, is_served: patch.is_served } : item,
+        ),
       };
     });
   });

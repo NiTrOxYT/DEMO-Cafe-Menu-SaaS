@@ -138,6 +138,14 @@ export function onOrderStatusChanged(callback: (data: { id: number; status: stri
   return () => { s.off("order:status_changed", callback); };
 }
 
+export function onOrderItemServedChanged(
+  callback: (data: { orderId: number; itemId: number; is_served: boolean; session_id?: number | null }) => void,
+): () => void {
+  const s = getSocket();
+  s.on("order:item_served_changed", callback);
+  return () => { s.off("order:item_served_changed", callback); };
+}
+
 export function onOrderDeleted(callback: (data: { id: number }) => void): () => void {
   const s = getSocket();
   s.on("order:deleted", callback);

@@ -14,6 +14,7 @@ import {
   broadcastOrderCreated,
   broadcastOrderUpdated,
   broadcastOrderStatusChanged,
+  broadcastOrderItemServedChanged,
   broadcastOrderDeleted,
   broadcastSessionCreated,
 } from "../socket.js";
@@ -397,6 +398,7 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
               'price', oi.price,
               'variations', oi.variations,
               'special_instructions', oi.special_instructions,
+              'is_served', COALESCE(oi.is_served, false),
               'kot_id', koi.kot_id,
               'kot_status', kr.status,
               'kot_number', kr.kot_number,
@@ -511,6 +513,7 @@ router.get("/orders/:id", async (req: Request, res: Response) => {
               'item_name', oi.item_name,
               'quantity', oi.quantity,
               'price', oi.price,
+              'is_served', COALESCE(oi.is_served, false),
               'created_at', oi.created_at
             )
           ) FILTER (WHERE oi.id IS NOT NULL),
@@ -2074,6 +2077,57 @@ router.patch("/orders/:id/status", requirePermission("orders"), async (req: Requ
       return;
     }
     res.status(500).json({ error: "Failed to update order status", details: err.message });
+  }
+});
+
+// PATCH /api/orders/:orderId/items/:itemId/served (Admin only - syncs served/green mark across all admins)
+router.patch("/orders/:orderId/items/:itemId/served", requirePermission("orders"), async (req: Request, res: Response) => {
+  try {
+    const orderId = Number.parseInt(String(req.params.orderId), 10);
+    const itemId = Number.parseInt(String(req.params.itemId), 10);
+    if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(itemId) || itemId <= 0) {
+      res.status(400).json({ error: "Invalid orderId or itemId" });
+      return;
+    }
+
+    const isServed = req.body?.isServed;
+    if (typeof isServed !== "boolean") {
+      res.status(400).json({ error: "isServed must be a boolean" });
+      return;
+    }
+
+    const result = await query(
+      `UPDATE order_items oi
+       SET is_served = $1
+       FROM orders o
+       WHERE oi.id = $2
+         AND oi.order_id = $3
+         AND o.id = oi.order_id
+       RETURNING oi.id, oi.order_id, oi.is_served, o.session_id`,
+      [isServed, itemId, orderId],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: "Order item not found" });
+      return;
+    }
+
+    const updated = result.rows[0];
+    broadcastOrderItemServedChanged(
+      Number(updated.order_id),
+      Number(updated.id),
+      Boolean(updated.is_served),
+      updated.session_id ?? null,
+    );
+
+    res.json({
+      orderId: Number(updated.order_id),
+      itemId: Number(updated.id),
+      is_served: Boolean(updated.is_served),
+      session_id: updated.session_id ?? null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to update order item served status", details: err.message });
   }
 });
 

@@ -155,6 +155,7 @@ export async function runMigrations() {
 
       CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
       CREATE INDEX IF NOT EXISTS idx_order_items_menu_item_id ON order_items(menu_item_id);
+      ALTER TABLE order_items ADD COLUMN IF NOT EXISTS is_served BOOLEAN NOT NULL DEFAULT FALSE;
 
       -- 4. Loyalty Program & Admin Authentication
       CREATE TABLE IF NOT EXISTS rewards_users (

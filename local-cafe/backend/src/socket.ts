@@ -415,6 +415,21 @@ export function broadcastOrderStatusChanged(id: number, status: string, isActive
   }
 }
 
+export function broadcastOrderItemServedChanged(
+  orderId: number,
+  itemId: number,
+  isServed: boolean,
+  sessionId?: number | null,
+) {
+  if (!io) return;
+  io.to("admin").emit("order:item_served_changed", {
+    orderId,
+    itemId,
+    is_served: isServed,
+    session_id: sessionId ?? null,
+  });
+}
+
 export function broadcastOrderDeleted(id: number, sessionId?: number) {
   if (!io) return;
   io.to("admin").emit("order:deleted", { id });

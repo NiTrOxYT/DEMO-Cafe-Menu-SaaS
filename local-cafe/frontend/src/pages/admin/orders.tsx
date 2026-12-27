@@ -7,6 +7,7 @@ import {
   useListOrders,
   getListOrdersQueryKey,
   applyOrderStatusPatchInCache,
+  applyOrderItemServedPatchInCache,
   upsertOrderInCache,
   removeOrderFromCache,
   applyPrintJobUpdateInCache,
@@ -14,6 +15,7 @@ import {
   isCashierRole,
   isLiveSessionOrder,
   updateOrderStatus as apiUpdateOrderStatus,
+  updateOrderItemServed as apiUpdateOrderItemServed,
   deleteOrder as apiDeleteOrder,
   getActiveSessions,
   payTableSession,
@@ -33,6 +35,7 @@ import {
   onOrderCreated,
   onOrderUpdated,
   onOrderStatusChanged,
+  onOrderItemServedChanged,
   onOrderDeleted,
   onSessionCreated,
   onSessionUpdated,
@@ -264,38 +267,38 @@ export default function OrdersPage({
   const bellOpenRef = useRef(false);
   bellOpenRef.current = bellOpen;
   const baselineMaxOrderIdRef = useRef<number | null>(null);
-  const [servedHintItemIds, setServedHintItemIds] = useState<Record<number, boolean>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const saved = localStorage.getItem("admin_orders_served_item_hints");
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  const toggleItemServedHint = useCallback((itemId: number) => {
-    setServedHintItemIds((prev) => {
-      const next = { ...prev };
-      if (next[itemId]) {
-        delete next[itemId];
-      } else {
-        next[itemId] = true;
-      }
-      try {
-        const keys = Object.keys(next);
-        if (keys.length > 500) {
-          for (const k of keys.slice(0, keys.length - 500)) {
-            delete next[Number(k)];
-          }
-        }
-        localStorage.setItem("admin_orders_served_item_hints", JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
-  }, []);
+  const pendingServedItemIdsRef = useRef<Set<number>>(new Set());
   const { toast } = useToast();
+  const toggleItemServedHint = useCallback(
+    async (orderId: number, itemId: number, currentlyServed: boolean) => {
+      if (pendingServedItemIdsRef.current.has(itemId)) return;
+      pendingServedItemIdsRef.current.add(itemId);
+      const nextServed = !currentlyServed;
+      applyOrderItemServedPatchInCache(queryClient, {
+        orderId,
+        itemId,
+        is_served: nextServed,
+      });
+      try {
+        const result = await apiUpdateOrderItemServed(orderId, itemId, nextServed);
+        applyOrderItemServedPatchInCache(queryClient, result);
+      } catch (err: any) {
+        applyOrderItemServedPatchInCache(queryClient, {
+          orderId,
+          itemId,
+          is_served: currentlyServed,
+        });
+        toast({
+          title: "Failed to update item",
+          description: err?.message || "Could not sync served status. Please try again.",
+          variant: "destructive",
+        });
+      } finally {
+        pendingServedItemIdsRef.current.delete(itemId);
+      }
+    },
+    [queryClient, toast],
+  );
   const ordersScopeRef = useRef<HTMLDivElement>(null);
 
   useGSAP(
@@ -702,6 +705,12 @@ export default function OrdersPage({
       }
     });
 
+    const unsubItemServed = onOrderItemServedChanged((data) => {
+      if (data?.orderId && data?.itemId) {
+        applyOrderItemServedPatchInCache(queryClient, data);
+      }
+    });
+
     const unsubDeleted = onOrderDeleted((data) => {
       if (data?.id) {
         removeOrderFromCache(queryClient, data.id);
@@ -755,6 +764,7 @@ export default function OrdersPage({
       unsubCreated();
       unsubUpdated();
       unsubStatus();
+      unsubItemServed();
       unsubDeleted();
       unsubSessionCreated();
       unsubSessionUpdated();
@@ -1737,12 +1747,12 @@ export default function OrdersPage({
                 <div className="space-y-1 border-t border-border pt-2 text-xs">
                   {order.order_items && order.order_items.length > 0 ? (
                     order.order_items.map((item) => {
-                      const isMarkedServed = Boolean(servedHintItemIds[item.id]);
+                      const isMarkedServed = Boolean(item.is_served);
                       return (
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => toggleItemServedHint(item.id)}
+                          onClick={() => toggleItemServedHint(order.id, item.id, isMarkedServed)}
                           aria-pressed={isMarkedServed}
                           title={
                             isMarkedServed
@@ -2240,7 +2250,7 @@ export default function OrdersPage({
                       ) : (
                         <>
                           {visibleCompactItems.map((item) => {
-                            const isMarkedServed = Boolean(servedHintItemIds[item.id]);
+                            const isMarkedServed = Boolean(item.is_served);
                             return (
                               <div
                                 key={item.id}

@@ -242,6 +242,7 @@ export async function runMigrations() {
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS cash_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS manual_discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS join_code TEXT;
+      ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS created_by TEXT;
       ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS cart_items JSONB NOT NULL DEFAULT '[]'::jsonb;
       CREATE INDEX IF NOT EXISTS idx_table_sessions_is_paid ON table_sessions(is_paid);
 

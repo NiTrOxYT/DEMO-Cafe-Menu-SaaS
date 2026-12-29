@@ -265,8 +265,8 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
     // 1. Create session with a random 4-digit join code so outsiders cannot hijack open slots
     const joinCode = String(crypto.randomInt(1000, 10000));
     const insertSessionRes = await client.query(
-      `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
-       VALUES ($1, $2, 'active', $3, NOW())
+      `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_by, created_at)
+       VALUES ($1, $2, 'active', $3, 'qr', NOW())
        RETURNING *`,
       [tableNumber, size, joinCode]
     );
@@ -293,6 +293,7 @@ router.post("/tables/:tableNumber/session", requireCustomerLocationOrAdmin, asyn
       partySize: session.party_size,
       membersCount: 1,
       status: session.status,
+      createdBy: "qr",
       createdAt: session.created_at,
     });
 
@@ -704,7 +705,7 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
     // Scope all aggregations strictly to active sessions so historical rows are never scanned
     const result = await query(`
       WITH active_sessions AS (
-        SELECT id, table_number, party_size, status, join_code, is_paid, created_at
+        SELECT id, table_number, party_size, status, join_code, created_by, is_paid, created_at
         FROM table_sessions
         WHERE status = 'active'
       ),
@@ -719,6 +720,7 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
           o.session_id,
           COUNT(*) FILTER (WHERE o.status != 'cancelled') AS orders_count,
           COUNT(*) AS any_orders_count,
+          BOOL_OR(o.guest_member_id IS NOT NULL) AS has_guest_member_order,
           COALESCE(SUM(o.total) FILTER (WHERE o.status != 'cancelled'), 0) AS total_amount,
           COUNT(*) FILTER (WHERE o.status NOT IN ('served', 'cancelled', 'completed')) AS unserved_orders_count
         FROM orders o
@@ -747,11 +749,13 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
         s.party_size,
         s.status,
         s.join_code,
+        s.created_by,
         COALESCE(s.is_paid, false) AS is_paid,
         s.created_at,
         COALESCE(m.members_count, 0) AS members_count,
         COALESCE(o.orders_count, 0) AS orders_count,
         COALESCE(o.any_orders_count, 0) AS any_orders_count,
+        COALESCE(o.has_guest_member_order, false) AS has_guest_member_order,
         COALESCE(o.total_amount, 0) AS total_amount,
         COALESCE(o.unserved_orders_count, 0) AS unserved_orders_count,
         COALESCE(k.unprinted_items_count, 0) AS unprinted_items_count,
@@ -767,27 +771,34 @@ router.get("/sessions/active", requirePermission("orders"), async (req: Request,
     `);
 
     res.json(
-      result.rows.map((r) => ({
-        id: r.id,
-        tableNumber: r.table_number,
-        partySize: r.party_size,
-        status: r.status,
-        joinCode: r.join_code || null,
-        isPaid: Boolean(r.is_paid),
-        createdAt: r.created_at,
-        membersCount: parseInt(r.members_count || "0", 10),
-        ordersCount: parseInt(r.orders_count || "0", 10),
-        totalAmount: parseFloat(r.total_amount || "0"),
-        unservedOrdersCount: parseInt(r.unserved_orders_count || "0", 10),
-        unprintedItemsCount: parseInt(r.unprinted_items_count || "0", 10),
-        kotsCount: parseInt(r.kots_count || "0", 10),
-        latestInvoiceNumber: r.latest_invoice_number || null,
-        autoCloseAt: getSessionAutoCloseAt(
-          Number(r.id),
-          r.created_at,
-          parseInt(r.any_orders_count || "0", 10) > 0,
-        ),
-      }))
+      result.rows.map((r) => {
+        const membersCount = parseInt(r.members_count || "0", 10);
+        const createdBy =
+          r.created_by ||
+          (membersCount > 0 || Boolean(r.has_guest_member_order) ? "qr" : "admin");
+        return {
+          id: r.id,
+          tableNumber: r.table_number,
+          partySize: r.party_size,
+          status: r.status,
+          joinCode: r.join_code || null,
+          createdBy,
+          isPaid: Boolean(r.is_paid),
+          createdAt: r.created_at,
+          membersCount,
+          ordersCount: parseInt(r.orders_count || "0", 10),
+          totalAmount: parseFloat(r.total_amount || "0"),
+          unservedOrdersCount: parseInt(r.unserved_orders_count || "0", 10),
+          unprintedItemsCount: parseInt(r.unprinted_items_count || "0", 10),
+          kotsCount: parseInt(r.kots_count || "0", 10),
+          latestInvoiceNumber: r.latest_invoice_number || null,
+          autoCloseAt: getSessionAutoCloseAt(
+            Number(r.id),
+            r.created_at,
+            parseInt(r.any_orders_count || "0", 10) > 0,
+          ),
+        };
+      })
     );
   } catch (err: any) {
     res.status(500).json({ error: "Failed to list active sessions", details: err.message });

@@ -70,6 +70,8 @@ import {
   Pencil,
   Split,
   Bell,
+  QrCode,
+  UserCheck,
 } from "lucide-react";
 import { PrintHistoryDialog } from "@/components/PrintHistoryDialog";
 import { PrintPreviewDialog, PrintPreviewTarget } from "@/components/PrintPreviewDialog";
@@ -160,6 +162,20 @@ function formatOrderDate(dateStr: string) {
 
 function formatOrderTime(dateStr: string) {
   return ORDER_TIME_FMT.format(new Date(dateStr));
+}
+
+function formatSessionLife(startIso?: string | null, endIso?: string | null, nowMs?: number): string | null {
+  if (!startIso) return null;
+  const startMs = new Date(startIso).getTime();
+  if (!Number.isFinite(startMs)) return null;
+  const endMs = endIso ? new Date(endIso).getTime() : (nowMs ?? Date.now());
+  if (!Number.isFinite(endMs)) return null;
+  const totalMins = Math.max(0, Math.floor((endMs - startMs) / 60000));
+  if (totalMins < 1) return "< 1m";
+  if (totalMins < 60) return `${totalMins}m`;
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
 // Audio helper centralized in @/lib/orderSound (plays /sound/order.mp3)
@@ -310,12 +326,12 @@ export default function OrdersPage({
   );
 
   useEffect(() => {
+    if (activeSessions.length === 0) return;
     const hasIdleTimer = activeSessions.some(
       (s) => Boolean(s.autoCloseAt) && (s.ordersCount || 0) === 0,
     );
-    if (!hasIdleTimer) return;
     setCountdownNowMs(Date.now());
-    const id = setInterval(() => setCountdownNowMs(Date.now()), 1000);
+    const id = setInterval(() => setCountdownNowMs(Date.now()), hasIdleTimer ? 1000 : 30000);
     return () => clearInterval(id);
   }, [activeSessions]);
 
@@ -2036,6 +2052,68 @@ export default function OrdersPage({
                   ? "Closing..."
                   : `${Math.floor(autoCloseSec / 60)}:${String(autoCloseSec % 60).padStart(2, "0")}`
                 : null;
+            const sessionOrigin: "qr" | "admin" | "pickup" | null = activeSession
+              ? activeSession.createdBy || (activeSession.membersCount > 0 ? "qr" : "admin")
+              : group.sessionId
+                ? ((group.orders.find((o) => o.session_created_by)?.session_created_by as "qr" | "admin" | "pickup" | undefined) ??
+                  (group.orders.some((o) => o.guest_member_id != null) ? "qr" : "admin"))
+                : null;
+            const sessionStartIso =
+              activeSession?.createdAt ??
+              group.orders.find((o) => o.session_created_at)?.session_created_at ??
+              null;
+            const sessionEndIso = activeSession
+              ? null
+              : group.orders.find((o) => o.session_finished_at)?.session_finished_at ?? null;
+            const sessionLifeLabel =
+              activeSession && sessionStartIso
+                ? formatSessionLife(sessionStartIso, null, countdownNowMs)
+                : sessionStartIso && sessionEndIso
+                  ? formatSessionLife(sessionStartIso, sessionEndIso)
+                  : null;
+            const renderOriginBadge = (compact: boolean) => {
+              if (!sessionOrigin) return null;
+              const iconSize = compact ? 10 : 11;
+              const tone =
+                sessionOrigin === "qr"
+                  ? "bg-sky-50 text-sky-900 border-sky-200"
+                  : sessionOrigin === "admin"
+                    ? "bg-violet-50 text-violet-900 border-violet-200"
+                    : "bg-stone-100 text-stone-800 border-stone-300";
+              const label =
+                sessionOrigin === "qr" ? "QR Scan" : sessionOrigin === "admin" ? "Admin" : "Pickup";
+              return (
+                <span
+                  className={`shrink-0 inline-flex items-center gap-1 font-semibold rounded-full border ${
+                    compact ? "text-[10px] px-2 py-0.5" : "text-[11px] px-2.5 py-0.5"
+                  } ${tone}`}
+                >
+                  {sessionOrigin === "qr" ? (
+                    <QrCode size={iconSize} />
+                  ) : sessionOrigin === "admin" ? (
+                    <UserCheck size={iconSize} />
+                  ) : null}
+                  {label}
+                </span>
+              );
+            };
+
+            const renderLifeBadge = (compact: boolean) => {
+              if (!sessionLifeLabel) return null;
+              const iconSize = compact ? 10 : 11;
+              return (
+                <span
+                  title={sessionStartIso ? `Opened at ${formatOrderTime(sessionStartIso)}` : undefined}
+                  className={`shrink-0 inline-flex items-center gap-1 font-semibold rounded-full bg-stone-100 text-stone-800 border border-stone-200 tabular-nums ${
+                    compact ? "text-[10px] px-2 py-0.5" : "text-[11px] px-2.5 py-0.5"
+                  }`}
+                >
+                  <Clock size={iconSize} />
+                  {activeSession ? `Open ${sessionLifeLabel}` : `Lasted ${sessionLifeLabel}`}
+                </span>
+              );
+            };
+
             const isExpanded = expandedGroupKey === group.groupKey;
             const trimmedTableNum = group.tableNumber.trim();
             const isNumericTable = /^\d+$/.test(trimmedTableNum);
@@ -2200,10 +2278,12 @@ export default function OrdersPage({
                   className="md:hidden w-full text-left space-y-2 focus:outline-none"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <span className="font-sans text-[15px] font-bold tracking-[-0.01em] text-foreground truncate">
                         {sessionTitle}
                       </span>
+                      {renderOriginBadge(true)}
+                      {renderLifeBadge(true)}
                       {unservedCount > 0 ? (
                         <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 border border-amber-500/30 tabular-nums">
                           {unservedCount} active
@@ -2362,6 +2442,8 @@ export default function OrdersPage({
                       )}
                       {activeSession ? (
                         <>
+                          {renderOriginBadge(false)}
+                          {renderLifeBadge(false)}
                           <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] flex items-center gap-1 tabular-nums">
                             <Users size={12} />
                             {activeSession.membersCount}/{activeSession.partySize} Guests
@@ -2385,9 +2467,13 @@ export default function OrdersPage({
                           )}
                         </>
                       ) : (
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
-                          {group.statusLabel || "Past Session"} {group.sessionId ? `(#${group.sessionId})` : ""}
-                        </span>
+                        <>
+                          {renderOriginBadge(false)}
+                          {renderLifeBadge(false)}
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
+                            {group.statusLabel || "Past Session"} {group.sessionId ? `(#${group.sessionId})` : ""}
+                          </span>
+                        </>
                       )}
                     </div>
                     <div className="flex items-center gap-2.5 text-xs text-[#5E544B] tabular-nums">
@@ -2466,6 +2552,8 @@ export default function OrdersPage({
                               Rename
                             </button>
                           )}
+                          {renderOriginBadge(true)}
+                          {renderLifeBadge(true)}
                           <span className="font-semibold px-2 py-0.5 rounded-full bg-[#FAF3E6] text-[#8E6314] border border-[#ECD7A9] inline-flex items-center gap-1">
                             <Users size={11} />
                             {activeSession.membersCount}/{activeSession.partySize} Guests

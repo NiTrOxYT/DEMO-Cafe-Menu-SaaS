@@ -115,6 +115,9 @@ export interface Order {
   orderAccessToken?: string;
   session_id?: number | null;
   session_status?: string | null;
+  session_created_at?: string | null;
+  session_finished_at?: string | null;
+  session_created_by?: string | null;
   session_is_paid?: boolean;
   session_payment_method?: string | null;
   session_upi_amount?: number | string | null;
@@ -170,6 +173,7 @@ export interface ActiveTableSessionSummary {
   partySize: number;
   status: string;
   joinCode?: string | null;
+  createdBy?: "qr" | "admin" | "pickup";
   createdAt: string;
   membersCount: number;
   ordersCount: number;

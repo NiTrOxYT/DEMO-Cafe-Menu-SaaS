@@ -440,6 +440,9 @@ router.get("/orders", requirePermission("orders", "overview"), async (req: Reque
         o.guest_member_id,
         m.guest_name,
         s.status AS session_status,
+        s.created_at AS session_created_at,
+        s.finished_at AS session_finished_at,
+        s.created_by AS session_created_by,
         COALESCE(s.is_paid, false) AS session_is_paid,
         s.payment_method AS session_payment_method,
         COALESCE(s.upi_amount, 0) AS session_upi_amount,
@@ -835,8 +838,8 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
       } else {
         const joinCode = String(crypto.randomInt(1000, 10000));
         const newSess = await client.query(
-          `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
-           VALUES ($1, 1, 'active', $2, NOW())
+          `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_by, created_at)
+           VALUES ($1, 1, 'active', $2, 'admin', NOW())
            RETURNING *`,
           [resolvedTableNumber, joinCode],
         );
@@ -858,8 +861,8 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
       }
       const joinCode = String(crypto.randomInt(1000, 10000));
       const newSess = await client.query(
-        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
-         VALUES ($1, 1, 'active', $2, NOW())
+        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_by, created_at)
+         VALUES ($1, 1, 'active', $2, 'admin', NOW())
          RETURNING *`,
         [resolvedTableNumber, joinCode],
       );
@@ -920,6 +923,7 @@ router.post("/orders/manual", requirePermission("orders"), async (req: Request, 
         partySize: createdNewSession.party_size,
         membersCount: 0,
         status: createdNewSession.status,
+        createdBy: "admin",
         createdAt: createdNewSession.created_at,
       });
     }
@@ -1314,8 +1318,8 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
       resolvedTableNumber = pickupLabel;
       const joinCode = String(crypto.randomInt(1000, 10000));
       const newPickupSess = await client.query(
-        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_at)
-         VALUES ($1, 1, 'active', $2, NOW())
+        `INSERT INTO table_sessions (table_number, party_size, status, join_code, created_by, created_at)
+         VALUES ($1, 1, 'active', $2, 'pickup', NOW())
          RETURNING *`,
         [pickupLabel, joinCode]
       );
@@ -1395,6 +1399,7 @@ router.post("/orders", orderCreateLimiter, requireCustomerLocationOrAdmin, async
         partySize: createdPickupSession.party_size,
         membersCount: 0,
         status: createdPickupSession.status,
+        createdBy: "pickup",
         createdAt: createdPickupSession.created_at,
       });
     }
